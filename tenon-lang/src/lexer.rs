@@ -172,6 +172,11 @@ pub(crate) fn prefix_key(s: &str) -> String {
     format!("{s}{PREFIX_MARK}")
 }
 
+/// `prefix_key` interned.
+pub(crate) fn prefix_sym(s: &str) -> super::sym::Sym {
+    super::sym::Sym::of_fmt(format_args!("{s}{PREFIX_MARK}"))
+}
+
 /// Whether `name` is an operator's name: a run of symbol characters, or the key of a prefix
 /// one; `M.SYM` too.
 pub(crate) fn is_operator_name(name: &str) -> bool {

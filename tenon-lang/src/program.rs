@@ -29,7 +29,7 @@ pub struct Compiled {
     /// The imports of the program's own text, in order.
     pub(crate) imports: Vec<Import>,
     /// The modules read, in order, each the sequence of its top-level statements (`Top::seq`).
-    pub(crate) seqs: Vec<String>,
+    pub(crate) seqs: Vec<super::sym::Sym>,
     /// The dictionary of `show` by which its value is written, which the check gives.
     pub(crate) shows: super::ast::Cell,
     /// The type of its value, which the check gives.
@@ -57,18 +57,20 @@ pub struct Import {
 impl Compiled {
     /// The body of the function of the full name `name`, without the last parameter it starts from.
     pub(crate) fn body(&self, name: &str) -> Option<&super::ast::Pipe> {
-        self.defs.iter().find(|d| d.is(name)).map(|d| &*d.pipeline)
+        let name = super::sym::Full::find(name)?;
+        self.defs.iter().find(|d| d.is_full(name)).map(|d| &*d.pipeline)
     }
 
     /// The signature of the latest `def` named `name` (short or full), else the type of the global variable a top-level item of that name defines or of the
     /// function variable a top-level step binds.
     pub fn signature(&self, name: &str) -> Option<String> {
+        let full = super::sym::Full::find(name);
         self.in_names(|| {
-            if let Some(d) = self.defs.iter().rev().find(|d| !d.method && (d.name == name || d.full() == name)) {
+            if let Some(d) = self.defs.iter().rev().find(|d| !d.method && (d.name == name || Some(d.full()) == full)) {
                 return Some(super::defs::sig_comment(d, false));
             }
             self.program.iter().rev().find_map(|t| match &t.pipe {
-                Pipe::Bind(Slot::Global(i), _, _) if t.defines && (var(*i).name == name || var(*i).full() == name) => super::vars::type_of(*i).map(|t| t.to_string()),
+                Pipe::Bind(Slot::Global(i), _, _) if t.defines && (var(*i).name == name || Some(var(*i).full()) == full) => super::vars::type_of(*i).map(|t| t.to_string()),
                 Pipe::Bind(Slot::Local(n, Holds::Fn(t, _)), _, _) if n == name => Some(t.to_string()),
                 _ => None,
             })

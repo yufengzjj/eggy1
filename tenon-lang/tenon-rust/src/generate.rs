@@ -11,7 +11,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
-use tenon_lang::Carrier;
+use tenon_lang::{Carrier, Full, Sym};
 use tenon_lang::ir::*;
 
 type R<T> = Result<T, String>;
@@ -38,8 +38,8 @@ struct Gen<'p> {
     dict_out: String,
     /// The type of the dictionary of each trait and Rust type a host function is given, and the
     /// type of a value with it (`tenon_lang::Apply`) and its result.
-    dict_types: HashMap<(String, String), String>,
-    apply_types: HashMap<(String, String), (String, String)>,
+    dict_types: HashMap<(Full, String), String>,
+    apply_types: HashMap<(Full, String), (String, String)>,
     takes_cx: Vec<bool>,
     /// For each function, the functions taking function parameters that it calls and that call it
     /// back, itself included where it calls itself: a function argument whose Rust type is made
@@ -158,7 +158,7 @@ impl<'p> Gen<'p> {
                 continue;
             }
             if word(&g.ty) {
-                read.push(format!("({:?}, rt::global({i}, &G{i}))", g.name));
+                read.push(format!("({:?}, rt::global({i}, &G{i}))", g.name.to_string()));
                 continue;
             }
             let mut s = Shapes::default();
@@ -169,7 +169,7 @@ impl<'p> Gen<'p> {
             let t = self.rty(&g.ty)?;
             writeln!(globals, "fn value_g{i}() -> tenon_lang::Value {{ rt::Conv::value(&g{i}()) }}").unwrap();
             writeln!(globals, "fn bind_g{i}(v: tenon_lang::Value) {{ set_g{i}(<{t} as rt::Conv>::of(&v)) }}").unwrap();
-            read.push(format!("({:?}, rt::global_value({i}, value_g{i}, bind_g{i}))", g.name));
+            read.push(format!("({:?}, rt::global_value({i}, value_g{i}, bind_g{i}))", g.name.to_string()));
         }
         writeln!(globals, "/// The global variables hosts read, by full name.\npub static GLOBALS: [(&str, tenon_lang::Global); {}] = [{}];", read.len(), read.join(", ")).unwrap();
         writeln!(globals, "/// The global variable of full name `name` that hosts read, as `Start::global` gives it.\npub fn global(name: &str) -> Option<tenon_lang::Global> {{\n    GLOBALS.iter().find(|(n, _)| *n == name).map(|(_, g)| *g)\n}}\n").unwrap();
@@ -204,7 +204,7 @@ impl<'p> Gen<'p> {
             };
             let t = self.rty(&g.ty)?;
             writeln!(fields, "    g{i}: Option<{t}>,").unwrap();
-            writeln!(arms, "            {:?} => self.g{i} = Some({v}),", g.name).unwrap();
+            writeln!(arms, "            {:?} => self.g{i} = Some({v}),", g.name.to_string()).unwrap();
         }
         let set = |kind: &str, t: &str, arms: &str| {
             format!("    /// Gives the variable of full name `name`, of a type carried by {kind}, the value `v`; false where the program has none.\n    pub fn set_{kind}(&mut self, name: &str, v: {t}) -> bool {{\n        match name {{\n{arms}            _ => return false,\n        }}\n        true\n    }}\n")
@@ -394,9 +394,9 @@ impl<'p> Gen<'p> {
     /// The zero-sized type that implements the Rust trait of the trait `tr` for the Rust type of
     /// `t`, each method calling the dictionary function of that method (`dict_fn`), or for a trait
     /// without a role the `extern` method of the implementation for `t`.
-    fn dict_type(&mut self, tr: &str, t: &Ty) -> R<String> {
+    fn dict_type(&mut self, tr: Full, t: &Ty) -> R<String> {
         let rt = self.rty(t)?;
-        let key = (tr.to_string(), rt.clone());
+        let key = (tr, rt.clone());
         if let Some(n) = self.dict_types.get(&key) {
             return Ok(n.clone());
         }
@@ -417,11 +417,11 @@ impl<'p> Gen<'p> {
                 None => {
                     let full = extern_methods(tr, k).into_iter().find(|(_, h)| head_matches(h, t)).map(|(f, _)| f);
                     let full = full.ok_or_else(|| format!("no dictionary of {tr} for {} for the Rust backend", ty_text(t)))?;
-                    if extern_decl(&full).is_none_or(|d| !d.wheres.is_empty()) {
+                    if extern_decl(full).is_none_or(|d| !d.wheres.is_empty()) {
                         return Err(format!("the method {full} of a trait without a role takes dictionaries"));
                     }
                     let args: Vec<String> = xs.iter().map(|x| format!("rt::Pass::pass({x})")).collect();
-                    format!("rt::Wrap(rt::host(cx, {}, ({},))).ok()?", host_path(&full)?, args.join(", "))
+                    format!("rt::Wrap(rt::host(cx, {}, ({},))).ok()?", host_path(full)?, args.join(", "))
                 }
             };
             let r = self.rty(&at_type(&rm.result, t))?;
@@ -434,9 +434,9 @@ impl<'p> Gen<'p> {
     /// The type of a reference to a value of type `t` with its dictionary of `tr`
     /// (`tenon_lang::Apply`), whose `apply` runs the methods of one parameter, and their result's
     /// Rust type.
-    fn apply_type(&mut self, tr: &str, t: &Ty) -> R<(String, String)> {
+    fn apply_type(&mut self, tr: Full, t: &Ty) -> R<(String, String)> {
         let rt = self.rty(t)?;
-        let key = (tr.to_string(), rt.clone());
+        let key = (tr, rt.clone());
         if let Some(n) = self.apply_types.get(&key) {
             return Ok(n.clone());
         }
@@ -485,9 +485,9 @@ impl<'p> Gen<'p> {
         }
         let tr = trait_of(m.role())?;
         let lowered = self.p.impls.iter().find(|i| i.tr == tr && head_matches(&i.head, t)).map(|i| (i.head.clone(), i.methods.get(m.index()).cloned()));
-        let read = || extern_methods(&tr, m.index()).into_iter().find(|(_, h)| head_matches(h, t)).map(|(f, h)| (h, Some(MethodImpl::Extern(f))));
+        let read = || extern_methods(tr, m.index()).into_iter().find(|(_, h)| head_matches(h, t)).map(|(f, h)| (h, Some(MethodImpl::Extern(f))));
         let (head, first) = lowered.or_else(read).ok_or_else(|| format!("no implementation of {tr} for {}", ty_text(t)))?;
-        if let Some(MethodImpl::Extern(full)) = &first {
+        if let Some(MethodImpl::Extern(full)) = first {
             let path = host_path(full)?;
             let decl = extern_decl(full).ok_or_else(|| format!("the method {full} without a declaration"))?;
             let mut vars = HashMap::new();
@@ -495,7 +495,7 @@ impl<'p> Gen<'p> {
             let mut args = Vec::new();
             for (v, w) in &decl.wheres {
                 let at = vars.get(v).ok_or_else(|| format!("{full} without the type of its constraint"))?;
-                args.push(format!("&{}", self.dict_type(&w.full(), at)?));
+                args.push(format!("&{}", self.dict_type(w.full_name(), at)?));
             }
             match m {
                 Dm::Show => args.push("rt::Pass::pass(x)".into()),
@@ -1171,7 +1171,7 @@ impl<'f> Fc<'f> {
                 Ok(format!("rt::deeper({cx}, {short:?}, || f{f}({CX_ARG}{f}{CX_ARG}{}))?", args.join(", ")))
             }
             Conv::Builtin { callee, .. } if callee.host.is_none() => {
-                let tag = short_name(&callee.name);
+                let tag = callee.name.name();
                 match out.opt_of() {
                     Some(_) if tag == "some" => Ok(format!("Some({v})")),
                     _ => {
@@ -1262,7 +1262,7 @@ impl<'f> Fc<'f> {
     fn host_call(&mut self, g: &mut Gen, b: &BuiltinCall, args: &[Atom], last: Option<HostLast>, ty: &Ty) -> R<String> {
         let host = b.callee.host.as_ref().ok_or_else(|| format!("the built-in {} without a Rust function", b.callee.name))?;
         let sig = declared(&b.callee).ok_or_else(|| format!("the built-in {} without a declaration", b.callee.name))?;
-        let path = host.path.clone();
+        let path = host.path;
         let mut given = Vec::new();
         let mut tails: Vec<(usize, Atom)> = Vec::new();
         let mut many: Option<(usize, Vec<String>)> = None;
@@ -1273,7 +1273,7 @@ impl<'f> Fc<'f> {
         let each = sig.each();
         for (v, tr) in sig.wheres.iter().filter(|(v, _)| Some(*v) != each) {
             let t = b.types.get(*v as usize).ok_or_else(|| format!("{} without the type of its constraint", b.callee.name))?;
-            given.push(format!("&{}", g.dict_type(&tr.full(), t)?));
+            given.push(format!("&{}", g.dict_type(tr.full_name(), t)?));
         }
         for (k, a) in args.iter().enumerate() {
             let p = sig.param(k).ok_or_else(|| format!("{} takes no argument {k}", b.callee.name))?;
@@ -1385,7 +1385,7 @@ impl<'f> Fc<'f> {
             && sig.each() == Some(v)
         {
             let (_, tr) = sig.wheres.iter().find(|(w, _)| *w == v).ok_or_else(|| format!("{} without the constraint of its arguments", b.callee.name))?;
-            let (n, r) = g.apply_type(&tr.full(), &self.atom_ty(a))?;
+            let (n, r) = g.apply_type(tr.full_name(), &self.atom_ty(a))?;
             let x = self.refer(g, a)?;
             return Ok(format!("&{n}({x}) as &dyn tenon_lang::Apply<{r}>"));
         }
@@ -1464,12 +1464,12 @@ impl<'f> Fc<'f> {
             && subs.is_empty()
             && let Some(MethodImpl::Extern(full)) = g.p.impls.get(*imp as usize).and_then(|i| i.methods.get(m.index))
         {
-            let path = tenon_lang::ir::extern_path(full).ok_or_else(|| format!("the method {full} without a Rust path"))?;
+            let path = tenon_lang::ir::extern_path(*full).ok_or_else(|| format!("the method {full} without a Rust path"))?;
             let mut args = Vec::new();
             for a in &given {
                 args.push(pass_expr(&self.atom_ty(a), &self.refer(g, a)?));
             }
-            let call = self.host_expr(&path, tenon_lang::ir::extern_sig(full).as_ref(), &args);
+            let call = self.host_expr(&path, tenon_lang::ir::extern_sig(*full).as_ref(), &args);
             return Ok(match *ty == Ty::Nothing {
                 true => call,
                 false => back_expr(ty, &call),
@@ -1477,7 +1477,7 @@ impl<'f> Fc<'f> {
         }
         let t = self.atom_ty(given[0]);
         let cx = self.cx();
-        let Some(r) = role_of(&m.tr) else { return Err(format!("the method {} {} of {}", m.tr, m.method, ty_text(&t))) };
+        let Some(r) = role_of(m.tr) else { return Err(format!("the method {} {} of {}", m.tr, m.method, ty_text(&t))) };
         let d = g.dict_fn(Dm::of(r, m.index), &t)?;
         Ok(match r {
             Role::Eq | Role::Ord => format!("({d}({cx}, {}, {})? as u64)", self.refer(g, given[0])?, self.refer(g, given[1])?),
@@ -2451,7 +2451,7 @@ impl Shapes {
 
 /// Whether a sum is `X?`.
 fn is_opt(tags: &[(std::sync::Arc<str>, Option<usize>)]) -> bool {
-    tags.len() == 2 && opt_tags().is_some_and(|o| tags.iter().zip(o).all(|((n, c), (m, carries))| *n == m && c.is_some() == carries))
+    tags.len() == 2 && opt_tags().is_some_and(|o| tags.iter().zip(o).all(|((n, c), (m, carries))| **n == *m && c.is_some() == carries))
 }
 
 /// Whether the head of an implementation, in its letters, matches `t`.
@@ -2489,9 +2489,10 @@ fn matches_ty(p: &Ty, t: &Ty, vars: &mut HashMap<u32, Ty>) -> bool {
 }
 
 /// The Rust path of the `extern` item of full name `full`, as it declares it.
-fn host_path(full: &str) -> R<String> {
+fn host_path(full: Full) -> R<Sym> {
     extern_path(full).ok_or_else(|| format!("the built-in {full} without a Rust path"))
 }
+
 
 /// The declaration of the built-in `c` calls.
 fn declared(c: &Callee) -> Option<&'static tenon_lang::Sig> {
@@ -2536,7 +2537,7 @@ impl Dm {
 }
 
 /// The trait of the role `m`, whose dictionaries `dict_fn` makes.
-fn trait_of(m: Role) -> R<String> {
+fn trait_of(m: Role) -> R<Full> {
     role_trait(m).ok_or_else(|| format!("no trait has the role of {}", method_name(m)))
 }
 
@@ -2554,8 +2555,8 @@ fn method_name(m: Role) -> &'static str {
 }
 
 /// The name of a function as the depth error writes it: its definition's own name.
-fn short_name(full: &str) -> String {
+fn short_name(full: &str) -> &str {
     let full = full.trim_end_matches(" (role)");
-    full.rsplit('.').next().unwrap_or(full).to_string()
+    full.rsplit('.').next().unwrap_or(full)
 }
 

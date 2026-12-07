@@ -185,19 +185,20 @@ impl Session {
     /// its signature and its definition; for a variable its type and value.
     pub fn info(&self, name: &str) -> Result<String, Error> {
         let top = self.prog.top();
+        let w = crate::sym::Sym::of(name);
         if super::names::qualified(name).is_none() {
-            if let Some(t) = top.fn_type(name) {
+            if let Some(t) = top.fn_type(w) {
                 return Ok(format!("{name} is a function variable of the statements so far\n{name}:{t}\n"));
             }
-            if top.has_value(name) {
+            if top.has_value(w) {
                 let (t, v) = self.peek(name)?;
                 return Ok(format!("{name} is a variable of the statements so far\n{name}:{t} = {v}\n"));
             }
         }
         let p = &self.prog.passes;
-        let full = p.in_names(|| crate::names::with(|s| s.resolve(name))).map_err(Error::new)?;
+        let full = p.in_names(|| crate::names::with(|s| s.resolve(w))).map_err(Error::new)?;
         let Some(full) = full else { return Err(Error::new(p.did_you_mean(format!("unknown name {name}"), name, []))) };
-        let (m, n) = crate::names::split(&full);
+        let (m, n) = (full.module.as_str(), full.name.as_str());
         let comment = |kind: &str| {
             let lines: String = self.comment(m, n, kind).iter().map(|l| format!("{l}\n")).collect();
             lines
@@ -206,11 +207,12 @@ impl Session {
             let (sig, def) = p.in_names(|| (crate::defs::sig_comment(d, false), crate::defs::pretty_def(d)));
             return Ok(format!("{name} is a function of module {m}\n{}# {sig}\n{def}\n", comment("(def")));
         }
-        if let Some(b) = crate::builtins::builtin(&full) {
+        if let Some(b) = crate::names::builtin_of(full) {
             return Ok(format!("{name} is a built-in function of module {m}\n# {}\n{}\n", b.sig.doc, b.sig.decl_full()));
         }
-        if p.global(&full).is_some() {
-            let (t, v) = self.peek(&full)?;
+        let text = full.to_string();
+        if p.global(&text).is_some() {
+            let (t, v) = self.peek(&text)?;
             return Ok(format!("{name} is a variable of module {m}\n{}{name}:{t} = {v}\n", comment(n)));
         }
         Err(Error::new(format!("{name} is neither a function nor a variable")))
@@ -231,9 +233,9 @@ impl Session {
         let p = &self.prog.passes;
         let text = match crate::registry::installed().source(m) {
             Some(s) => s.text.to_string(),
-            None if m == p.globals.space.own => self.history.clone(),
+            None if p.globals.space.own == m => self.history.clone(),
             None => {
-                let file = p.globals.space.loaded.iter().rev().find(|(l, ..)| l == m).map(|(_, key, _)| key.clone());
+                let file = p.globals.space.loaded.iter().rev().find(|(l, ..)| *l == m).map(|(_, key, _)| key.clone());
                 file.and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default()
             }
         };
@@ -258,17 +260,17 @@ impl Session {
     /// `--show-builtins` lists a module.
     pub fn browse(&self, m: Option<&str>) -> Result<String, Error> {
         let p = &self.prog.passes;
-        let m = m.unwrap_or(&p.globals.space.own);
-        if !p.in_names(|| crate::names::with(|s| s.is_loaded(m))) {
+        let m = m.unwrap_or(p.globals.space.own.as_str());
+        if !p.in_names(|| crate::names::with(|s| s.is_loaded_text(m))) {
             return Err(Error::new(format!("no module {m}")));
         }
         let mut out = crate::registry::installed().module_listing(m, p);
         let vars = p.variables(m);
         if !vars.is_empty() {
             out += "# variables:\n";
-            let ty = |full: &str| crate::vars::position(full).and_then(crate::vars::type_of).map(|t| t.to_string()).unwrap_or_default();
+            let ty = |full: &str| crate::sym::Full::find(full).and_then(crate::vars::position).and_then(crate::vars::type_of).map(|t| t.to_string()).unwrap_or_default();
             for v in vars {
-                let full = crate::names::full(m, v);
+                let full = crate::names::full_text(m, v);
                 out += &format!("{full}:{}\n", p.in_names(|| ty(&full)));
             }
         }
@@ -303,7 +305,7 @@ impl Session {
     pub fn complete(&self, prefix: &str) -> Vec<String> {
         let p = &self.prog.passes;
         let mut out = p.in_names(|| crate::names::with(|s| s.written_names()));
-        out.extend(self.prog.top().names().into_iter().map(|(n, _)| n));
+        out.extend(self.prog.top().names().into_iter().map(|(n, _)| n.to_string()));
         out.retain(|n| n.starts_with(prefix) && !n.contains('#'));
         out.sort();
         out.dedup();

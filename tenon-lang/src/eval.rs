@@ -11,6 +11,7 @@ use super::types::Ty;
 use super::value::Obj;
 use std::any::{Any, TypeId};
 use std::cell::{Cell, RefCell};
+use super::sym::Name;
 use std::rc::Rc;
 
 pub(crate) type Steps = Result<Value, Error>;
@@ -599,11 +600,11 @@ pub(crate) fn values_done(params: &[super::types::Param], args: &[Pipe]) -> bool
 /// The names `p` may read as variables of the run, not those a sequence in it binds before, and
 /// the parameters it reads, by position; inside the body of an `@inline` call too, which shares
 /// the run.
-pub(crate) fn reads(p: &Pipe, names: &mut Vec<String>, params: &mut Vec<usize>) {
+pub(crate) fn reads(p: &Pipe, names: &mut Vec<Name>, params: &mut Vec<usize>) {
     let mut all = |ps: &[Pipe]| ps.iter().for_each(|q| reads(q, names, params));
     match p {
-        Pipe::Name(n) if n == super::ast::GIVEN => {}
-        Pipe::Name(n) | Pipe::Var(Slot::Local(n, _)) => names.push(n.clone()),
+        Pipe::Name(n) if *n == super::ast::given() => {}
+        Pipe::Name(n) | Pipe::Var(Slot::Local(n, _)) => names.push(*n),
         Pipe::Var(Slot::Param(i, _, _)) => params.push(*i),
         Pipe::App(f, ps) => {
             all(ps);
@@ -615,16 +616,16 @@ pub(crate) fn reads(p: &Pipe, names: &mut Vec<String>, params: &mut Vec<usize>) 
                 // under names of its own.
                 let mut own = Vec::new();
                 reads(&c.body, &mut own, &mut Vec::new());
-                own.retain(|n| !binds(&c.body, n) && !c.def.params.iter().any(|q| q.name == *n));
+                own.retain(|n| !binds(&c.body, *n) && !c.def.params.iter().any(|q| *n == q.name));
                 names.append(&mut own);
             }
         }
         Pipe::Seq(ps) => {
-            let mut bound: Vec<&String> = Vec::new();
+            let mut bound: Vec<Name> = Vec::new();
             for q in ps {
                 let mut read = Vec::new();
                 reads(q, &mut read, params);
-                names.extend(read.into_iter().filter(|n| !bound.contains(&n)));
+                names.extend(read.into_iter().filter(|n| !bound.contains(n)));
                 bound.extend(bound_locals(q));
             }
         }
@@ -643,10 +644,10 @@ pub(crate) fn reads(p: &Pipe, names: &mut Vec<String>, params: &mut Vec<usize>) 
 }
 
 /// Whether `p` reads no name `reads` gives that is not in `bound`, and no parameter.
-pub(crate) fn reads_none<'p>(p: &'p Pipe, bound: &mut Vec<&'p str>) -> bool {
+pub(crate) fn reads_none(p: &Pipe, bound: &mut Vec<Name>) -> bool {
     match p {
-        Pipe::Name(n) if n == super::ast::GIVEN => true,
-        Pipe::Name(n) | Pipe::Var(Slot::Local(n, _)) => bound.contains(&n.as_str()),
+        Pipe::Name(n) if *n == super::ast::given() => true,
+        Pipe::Name(n) | Pipe::Var(Slot::Local(n, _)) => bound.contains(n),
         Pipe::Var(Slot::Param(..)) => false,
         Pipe::App(f, ps) => {
             if !ps.iter().all(|q| reads_none(q, bound)) {
@@ -656,7 +657,7 @@ pub(crate) fn reads_none<'p>(p: &'p Pipe, bound: &mut Vec<&'p str>) -> bool {
                 Fun::Def(c) if c.def.inline => {
                     let mut own = Vec::new();
                     reads(&c.body, &mut own, &mut Vec::new());
-                    own.iter().all(|n| bound.contains(&n.as_str()) || binds(&c.body, n) || c.def.params.iter().any(|q| q.name == *n))
+                    own.iter().all(|n| bound.contains(n) || binds(&c.body, *n) || c.def.params.iter().any(|q| *n == q.name))
                 }
                 _ => true,
             }
@@ -669,7 +670,7 @@ pub(crate) fn reads_none<'p>(p: &'p Pipe, bound: &mut Vec<&'p str>) -> bool {
                     none = false;
                     break;
                 }
-                bound.extend(bound_locals(q).into_iter().map(String::as_str));
+                bound.extend(bound_locals(q));
             }
             bound.truncate(mark);
             none
@@ -686,19 +687,19 @@ pub(crate) fn reads_none<'p>(p: &'p Pipe, bound: &mut Vec<&'p str>) -> bool {
 }
 
 /// The local variables the step `q` of a sequence binds for the steps after it.
-pub(crate) fn bound_locals(q: &Pipe) -> Vec<&String> {
+pub(crate) fn bound_locals(q: &Pipe) -> Vec<Name> {
     match q {
-        Pipe::Bind(Slot::Local(n, _), _, _) => vec![n],
-        Pipe::Unpack(slots, _) => slots.iter().filter_map(|x| if let Slot::Local(n, _) = x { Some(n) } else { None }).collect(),
+        Pipe::Bind(Slot::Local(n, _), _, _) => vec![*n],
+        Pipe::Unpack(slots, _) => slots.iter().filter_map(|x| if let Slot::Local(n, _) = x { Some(*n) } else { None }).collect(),
         _ => Vec::new(),
     }
 }
 
 /// Whether `p` binds the local variable `n`, in the bodies of its `@inline` calls too.
-fn binds(p: &Pipe, n: &str) -> bool {
+fn binds(p: &Pipe, n: Name) -> bool {
     super::defs::any(p, true, &mut |q| match q {
-        Pipe::Bind(Slot::Local(m, _), _, _) => m == n,
-        Pipe::Unpack(slots, _) => slots.iter().any(|x| matches!(x, Slot::Local(m, _) if m == n)),
+        Pipe::Bind(Slot::Local(m, _), _, _) => *m == n,
+        Pipe::Unpack(slots, _) => slots.iter().any(|x| matches!(x, Slot::Local(m, _) if *m == n)),
         _ => false,
     })
 }

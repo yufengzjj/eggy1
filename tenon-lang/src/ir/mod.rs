@@ -24,6 +24,7 @@ pub use mono::mono;
 pub use own::ownership;
 pub use text::Text;
 
+use crate::sym::{Full, Sym};
 use std::sync::Arc;
 
 pub type LocalId = u32;
@@ -75,16 +76,16 @@ pub enum Stage {
 /// A global variable: its full name and type.
 #[derive(Clone, Debug)]
 pub struct Global {
-    pub name: String,
+    pub name: Full,
     pub ty: Ty,
 }
 
 /// An implementation of a trait, which a dictionary names, and its methods in the trait's order.
 #[derive(Clone, Debug)]
 pub struct ImplInfo {
-    pub tr: String,
+    pub tr: Full,
     pub head: Ty,
-    pub module: String,
+    pub module: Sym,
     pub methods: Vec<MethodImpl>,
 }
 
@@ -97,7 +98,7 @@ pub enum MethodImpl {
     /// The instances of a `def` that its calls call, each a `Rhs::Call` after `mono`.
     Instances(Vec<FnId>),
     /// An `extern`, by its full name.
-    Extern(String),
+    Extern(Full),
     /// Made by `@derive`.
     Derived,
 }
@@ -105,7 +106,7 @@ pub enum MethodImpl {
 /// Where a node comes from: the module and the step as written.
 #[derive(Clone, Debug, Default)]
 pub struct Span {
-    pub module: Arc<str>,
+    pub module: Sym,
     pub text: Text,
 }
 
@@ -113,7 +114,7 @@ pub struct Span {
 /// definition, or (`Program::main`) the top level.
 #[derive(Clone, Debug)]
 pub struct FnDef {
-    pub name: String,
+    pub name: Sym,
     pub span: Span,
     /// The type variables of its signature (`Ty::Var(k)`, `k < vars`); a larger one is a type
     /// nothing tells. 0 after `mono`.
@@ -139,7 +140,7 @@ pub struct FnDef {
 
 #[derive(Clone, Debug)]
 pub struct DictParam {
-    pub tr: String,
+    pub tr: Full,
     pub var: u32,
 }
 
@@ -169,7 +170,7 @@ pub enum Own {
 
 #[derive(Clone, Debug)]
 pub struct Local {
-    pub name: String,
+    pub name: Sym,
     pub ty: Ty,
     pub kind: LocalKind,
     /// A function argument run in the caller's run assigns it: it is shared, not copied.
@@ -304,8 +305,8 @@ pub struct BuiltinCall {
 /// and result in the declaration's type variables, and the types those stand for.
 #[derive(Clone, Debug)]
 pub struct MethodCall {
-    pub tr: String,
-    pub method: String,
+    pub tr: Full,
+    pub method: Sym,
     pub index: usize,
     pub dict: DictExpr,
     pub types: Vec<Ty>,
@@ -324,7 +325,7 @@ pub struct Case {
 #[derive(Clone, Debug)]
 pub struct Arm {
     /// The tag's name and number; `None` for `_`.
-    pub tag: Option<(Arc<str>, u32)>,
+    pub tag: Option<(Sym, u32)>,
     /// The local the arm starts on: the value the tag carries, nothing, or the whole value.
     pub bind: Option<LocalId>,
     pub form: Form,
@@ -340,7 +341,7 @@ pub enum Form {
 
 #[derive(Clone, Debug)]
 pub struct TagMake {
-    pub name: Arc<str>,
+    pub name: Sym,
     pub id: u32,
     pub value: Option<Atom>,
 }
@@ -424,7 +425,7 @@ pub struct Callee(Arc<CalleeInfo>);
 
 #[derive(Debug)]
 pub struct CalleeInfo {
-    pub name: String,
+    pub name: Full,
     pub id: Option<usize>,
     pub kind: ImplKind,
     pub host: Option<HostFn>,
@@ -445,7 +446,7 @@ pub enum ImplKind {
 /// that registers it), and its parameters and result where the process has them.
 #[derive(Clone, Debug)]
 pub struct HostFn {
-    pub path: String,
+    pub path: Sym,
     /// `None` where the process has no typed host function for it: a library declared without
     /// code (`Library::declared`).
     pub sig: Option<HostSig>,
@@ -482,7 +483,7 @@ pub enum Role {
 /// The Rust trait a library declares for a trait (`rust_trait`): its path and its methods.
 #[derive(Clone, Debug)]
 pub struct RustTrait {
-    pub path: String,
+    pub path: Sym,
     pub methods: Vec<RustMethod>,
 }
 
@@ -491,7 +492,7 @@ pub struct RustTrait {
 /// gives a `Result` of the result.
 #[derive(Clone, Debug)]
 pub struct RustMethod {
-    pub name: String,
+    pub name: Sym,
     pub params: Vec<Ty>,
     pub result: Ty,
 }
@@ -500,12 +501,13 @@ pub struct RustMethod {
 #[derive(Clone, Debug, PartialEq)]
 pub enum DictExpr {
     /// An implementation, with the dictionaries of its context.
-    Impl { tr: String, imp: ImplId, subs: Vec<DictExpr> },
+    Impl { tr: Full, imp: ImplId, subs: Vec<DictExpr> },
     /// The language's own implementation for tuples, by position.
-    Tuple { tr: String, subs: Vec<DictExpr> },
+    Tuple { tr: Full, subs: Vec<DictExpr> },
     /// The dictionary the function it is in is given for its constraint `k`.
     Param(u32),
 }
+
 
 impl std::ops::Deref for Callee {
     type Target = CalleeInfo;

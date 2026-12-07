@@ -11,14 +11,15 @@ use super::elab::{TopNames, parse_assign_on, parse_statement};
 use super::error::Error;
 use super::types::Ty;
 use super::run::{Gives, Top};
-use super::names::{PROGRAM, core, full, split};
+use super::names::{PROGRAM, core, split};
+use super::sym::{Full, Sym};
 use super::vars::{PARSED, Parsed, global_slot, parsed_defines, parsing};
 
 /// The text of the source registered as `name` that `(import "name")` reads: one no library
 /// opens.
 fn importable(name: &str) -> Option<&'static str> {
     let r = super::registry::installed();
-    r.source(name).filter(|s| !r.opened().contains(&s.module)).map(|s| s.text)
+    r.source(name).filter(|s| !r.opened().iter().any(|m| *m == s.module)).map(|s| s.text)
 }
 
 /// A program being read: the passes and steps its items define, the names `def`
@@ -44,8 +45,9 @@ impl Program {
     /// A program with no items yet but those of the prelude, whose own module is `module`.
     pub fn named(module: &str) -> Program {
         let mut passes = prelude_read().0.clone();
-        passes.globals.space.own = module.to_string();
-        passes.globals.space.loaded.push((module.to_string(), String::new(), "the program".into()));
+        let module = Sym::of(module);
+        passes.globals.space.own = module;
+        passes.globals.space.loaded.push((module, String::new(), "the program".into()));
         Program { passes, defs: prelude(), state: Lets::default() }
     }
 
@@ -115,7 +117,7 @@ impl Program {
         let overlaps = || super::overlap::check(&passes.defs);
         parsing(&mut passes.globals.clone(), overlaps).map_err(Error::new)?;
         parsing(&mut passes.globals.clone(), || super::sums::check_defaults(&passes.defs)).map_err(Error::new)?;
-        let unused = lets.defined.iter().filter(|(head, _)| !lets.used.iter().any(|n| head.split(' ').next().is_some_and(|h| h == n || h == split(n).1)));
+        let unused = lets.defined.iter().filter(|(head, _)| !lets.used.iter().any(|n| head.split(' ').next().is_some_and(|h| *n == h || h == split(n).1)));
         let mut notes: Vec<String> = unused
             .map(|(n, k)| match k {
                 DefKind::Inline => format!("(def @inline ({n}) ...) is never used: it runs only where a later item calls it"),
@@ -149,20 +151,20 @@ impl Compiled {
         lets.notes.extend(d.notes.iter().cloned());
         let obs = std::mem::take(&mut d.obs);
         let before = d.before.take();
-        let head = std::iter::once(super::lexer::written_name(&d.name)).chain(d.params.iter().map(|p| p.name.as_str())).chain(d.last.as_deref()).collect::<Vec<_>>().join(" ");
+        let head = std::iter::once(super::lexer::written_name(&d.name)).chain(d.params.iter().map(|p| p.name.as_str())).chain(d.last.map(Sym::as_str)).collect::<Vec<_>>().join(" ");
         let owner = (!obs.is_empty() || before.is_some()).then(|| head.clone());
         let inline = d.kind == DefKind::Inline;
-        let name = full(&d.module, &d.name);
+        let name = Full::new(d.module, d.name);
         let earlier = match d.role {
-            Some(_) => defs.get_role(&name),
-            None => defs.get_full(&name),
+            Some(_) => defs.get_role(name),
+            None => defs.get_full(name),
         };
         // An @inline one of the library stays as the library's own sites read it.
         let replaced = earlier.and_then(|n| n.def.as_ref()).and_then(|e| e.slot).filter(|i| *i >= self.default_defs || earlier.is_some_and(|n| n.run));
         let earlier = earlier.filter(|n| n.run).and_then(|n| n.def.clone());
         let pipe = std::mem::replace(&mut d.pipe, super::ast::given_value());
         let body = std::sync::Arc::new(pipe);
-        let slot = replaced.or_else(|| lets.reserve(&name));
+        let slot = replaced.or_else(|| lets.reserve(name));
         let def = std::sync::Arc::new(Def::of(&d, body, Some(slot.unwrap_or(self.defs.len()))));
         if let Some(head) = owner {
             let before = before.map(|(w, s)| (w, s, def.sig.clone()));
@@ -184,7 +186,7 @@ impl Compiled {
             Some(i) => self.replace_def(i, def.clone()),
             None => self.push_def(def.clone()),
         }
-        let last = if inline { d.last.clone() } else { None };
+        let last = if inline { d.last } else { None };
         defs.insert(name, Named::of(d.kind == DefKind::Run, d.params, def.clone(), last));
         // A @junction or @convert def is not called by name.
         if lets.importing.is_empty() && (declared || earlier.is_none()) && d.role.is_none() {
@@ -205,7 +207,7 @@ impl Compiled {
         let (mut read, mut inline) = (Vec::with_capacity(group.len()), Vec::new());
         for &k in group {
             let item = super::reader::definition(toks(k)?, &items[k].1).map_err(|e| (k, e))?;
-            let name = super::defs::role_defined(&item.head.name, item.head.role.is_some(), defs);
+            let name = super::defs::role_defined(item.head.name, item.head.role.is_some(), defs);
             let name = name.map_err(|e| (k, e))?;
             if item.head.kind == DefKind::Inline {
                 inline.push((k, name, item.head.role.is_some()));
@@ -215,13 +217,13 @@ impl Compiled {
         }
         let mut slots = Vec::with_capacity(read.len());
         for (_, item, name) in &read {
-            let slot = defs.get_full(name).and_then(|n| n.def.as_ref()).and_then(|d| d.slot).or_else(|| lets.reserve(name)).unwrap_or(self.defs.len());
+            let slot = defs.get_full(*name).and_then(|n| n.def.as_ref()).and_then(|d| d.slot).or_else(|| lets.reserve(*name)).unwrap_or(self.defs.len());
             let def = std::sync::Arc::new(super::defs::declared(item, slot));
             match slot == self.defs.len() {
                 true => self.push_def(def.clone()),
                 false => self.replace_def(slot, def.clone()),
             }
-            defs.insert(name.clone(), Named::of(true, def.params.clone(), def, None));
+            defs.insert(*name, Named::of(true, def.params.clone(), def, None));
             slots.push(slot);
         }
         for (k, ..) in &inline {
@@ -246,8 +248,8 @@ impl Compiled {
         let mut inlines = Vec::with_capacity(inline.len());
         for (k, name, role) in &inline {
             let named = match role {
-                true => defs.get_role(name),
-                false => defs.get_full(name),
+                true => defs.get_role(*name),
+                false => defs.get_full(*name),
             };
             let named = named.expect("an @inline function read");
             let d = named.def.clone().expect("its function");
@@ -256,8 +258,8 @@ impl Compiled {
             if let Some(i) = def.slot {
                 self.replace_def(i, def.clone());
             }
-            let last = named.last.clone();
-            defs.insert(name.clone(), Named::of(false, def.params.clone(), def.clone(), last));
+            let last = named.last;
+            defs.insert(*name, Named::of(false, def.params.clone(), def.clone(), last));
             inlines.push(def);
         }
         let settled = super::defs::Settled { real: &real, inline: &inlines };
@@ -331,9 +333,8 @@ impl Compiled {
                 && let Some(new) = new.take()
             {
                 for f in new {
-                    let (module, name) = split(&f);
-                    lets.reserved.push((f.clone(), self.defs.len()));
-                    self.push_def(std::sync::Arc::new(Def::placeholder(name, module)));
+                    lets.reserved.push((f, self.defs.len()));
+                    self.push_def(std::sync::Arc::new(Def::placeholder(f.name, f.module)));
                 }
             }
             let r = match together {
@@ -381,6 +382,7 @@ impl Compiled {
                     }
                 };
                 let (fixity, syms) = super::reader::fixity_item(toks)?;
+                let syms: Vec<Sym> = syms.iter().map(|s| Sym::of(s)).collect();
                 return super::names::with_mut(|s| s.declare(fixity, &syms));
             }
             Some("literal") => {
@@ -402,10 +404,11 @@ impl Compiled {
         }
         let default = lets.in_library();
         let Some((name, val)) = top_assignment(item) else { return self.statement(item, toks, defs, lets) };
+        let name = Sym::of(name);
         let f = super::names::defined(name).map_err(|e| format!("{item}: {e}"))?;
         // A name another module seen here has is defined anew in this one, not assigned there.
-        let elsewhere = super::names::qualified(name).is_some() || super::names::with(|s| s.sees(name));
-        if !(parsed_defines(&f) || elsewhere) {
+        let elsewhere = super::names::qualified(&name).is_some() || super::names::with(|s| s.sees(name));
+        if !(parsed_defines(f) || elsewhere) {
             let lexed;
             let toks = match toks {
                 Some(t) => t,
@@ -419,11 +422,11 @@ impl Compiled {
                 return self.statement(item, Some(toks), defs, lets);
             }
         }
-        if lets.top.has_value(name) && super::names::qualified(name).is_none() {
+        if lets.top.has_value(name) && super::names::qualified(&name).is_none() {
             return Err(format!("{item}: {name} is a local variable of the statements before; NAME = VALUE defines a global variable"));
         }
         let mut used = Vec::new();
-        let r = self.assign_top(&f, val, default, &lets.top, defs, &mut used).map_err(|e| format!("{item}: {e}"));
+        let r = self.assign_top(f, val, default, &lets.top, defs, &mut used).map_err(|e| format!("{item}: {e}"));
         lets.used.extend(used);
         r
     }
@@ -469,9 +472,9 @@ impl Compiled {
         let (key, text, dir, module, registered) = if file.is_file() {
             let text = std::fs::read_to_string(&file).map_err(|e| format!("import \"{path}\": {e}"))?;
             let key = std::fs::canonicalize(&file).map_or_else(|_| file.display().to_string(), |f| f.display().to_string());
-            (key, std::borrow::Cow::Owned(text), file.parent().map(std::path::Path::to_path_buf), module_of(&file)?, false)
+            (key, std::borrow::Cow::Owned(text), file.parent().map(std::path::Path::to_path_buf), Sym::of(&module_of(&file)?), false)
         } else if let Some(text) = importable(path) {
-            (path.to_string(), std::borrow::Cow::Borrowed(text), None, path.to_string(), true)
+            (path.to_string(), std::borrow::Cow::Borrowed(text), None, Sym::of(path), true)
         } else {
             return Err(format!("import \"{path}\": no file {} and no source named {path}", file.display()));
         };
@@ -483,7 +486,7 @@ impl Compiled {
             return Err(format!("module {module} is read from {other} and from {path}"));
         }
         super::names::with_mut(|s| {
-            let edge = (s.own.clone(), module.clone());
+            let edge = (s.own, module);
             if !s.reads.contains(&edge) {
                 s.reads.push(edge);
             }
@@ -491,8 +494,8 @@ impl Compiled {
         let open = |s: &mut super::names::Space| {
             let opens = !qualified && !s.opened.contains(&module);
             if opens {
-                s.open_here(&module)?;
-                s.opened.push(module.clone());
+                s.open_here(module)?;
+                s.opened.push(module);
             }
             Ok::<bool, String>(opens)
         };
@@ -512,7 +515,7 @@ impl Compiled {
         let own = super::names::own();
         let (pre, pre_defs) = prelude_read();
         let library = lets.importing.is_empty() && self.program.len() == pre.program.len() && self.defs.len() == pre.defs.len() && defs.len() == pre_defs.len() && PARSED.with(|g| g.borrow().as_ref().is_none_or(|g| g.vars.len() == pre.globals.vars.len()));
-        let cached = (key.clone(), text.to_string(), own.clone(), qualified);
+        let cached = (key.clone(), text.to_string(), own, qualified);
         if library {
             let mut all = LIBRARIES.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(i) = all.iter().position(|l| l.0 == cached) {
@@ -531,12 +534,12 @@ impl Compiled {
         }
         lets.imported.push(key.clone());
         let outer = super::names::with_mut(|s| {
-            s.loaded.push((module.clone(), key.clone(), path.to_string()));
-            let opened = core().iter().map(|m| m.to_string()).collect();
-            (std::mem::replace(&mut s.own, module.clone()), std::mem::replace(&mut s.opened, opened))
+            s.loaded.push((module, key.clone(), path.to_string()));
+            let opened = core().to_vec();
+            (std::mem::replace(&mut s.own, module), std::mem::replace(&mut s.opened, opened))
         });
         lets.importing.push(Importing { key: key.clone(), dir, library, registered });
-        self.seqs.push(module.clone());
+        self.seqs.push(module);
         let outer_top = std::mem::replace(&mut lets.top, TopNames::start(self.seqs.len()));
         let (steps, defs_from, seq) = (self.program.len(), self.defs.len(), self.seqs.len());
         let r = self.apply_source(&text, defs, lets, true).and_then(|_| self.check_module(seq, defs)).map_err(|e| format!("{path}: {e}"));
@@ -584,7 +587,7 @@ impl Compiled {
         let same = |e: &Top| match (e.defined_slot(), slot) {
             (Some(Slot::Global(i)), Slot::Global(j)) => i == j,
             (Some(Slot::Local(m, _)), Slot::Local(n, _)) => m == n && e.seq == t.seq,
-            (Some(Slot::Global(i)), Slot::Local(n, _)) | (Some(Slot::Local(n, _)), Slot::Global(i)) => super::vars::var(*i).name == n && e.seq == t.seq,
+            (Some(Slot::Global(i)), Slot::Local(n, _)) | (Some(Slot::Local(n, _)), Slot::Global(i)) => *n == super::vars::var(*i).name && e.seq == t.seq,
             _ => false,
         };
         let Some(k) = self.program.iter().position(|e| e.run && same(e)) else {
@@ -603,14 +606,14 @@ impl Compiled {
     /// `name = val` as a top-level item, `name` a full name: the definition of the variable
     /// `name`, in place of an earlier one (`place`). `top`: the local variables the statements
     /// before bound, and whether one gave a value.
-    pub(crate) fn assign_top(&mut self, name: &str, val: &str, default: bool, top: &TopNames, defs: &Defs, used: &mut Vec<String>) -> Result<(), String> {
+    pub(crate) fn assign_top(&mut self, name: Full, val: &str, default: bool, top: &TopNames, defs: &Defs, used: &mut Vec<Sym>) -> Result<(), String> {
         let new = !parsed_defines(name);
         if new {
-            let short = split(name).1;
+            let short = name.name;
             if defs.get_full(name).is_some_and(|d| d.run && d.params.is_empty()) {
                 return Err(format!("{short} is a function: a source file defines it as (def ({short} ...) ...)"));
             }
-            if super::defs::RESERVED.contains(&short) || defs.get_full(name).is_some() || super::builtins::get(name).is_some() {
+            if super::defs::RESERVED.contains(&short.as_str()) || defs.get_full(name).is_some() || super::builtins::get(name).is_some() {
                 return Err(format!("{short} names a function or a definition, not a variable"));
             }
             global_slot(name);
@@ -618,7 +621,7 @@ impl Compiled {
         if new && !default {
             self.defines.push(self.program.len());
         }
-        let pipe = parse_assign_on(name, val, defs, top, used)?;
+        let pipe = parse_assign_on(Sym::of_fmt(format_args!("{name}")), val, defs, top, used)?;
         let Pipe::Bind(Slot::Global(i), e, _) = &pipe else { unreachable!("a definition of a global variable") };
         let previous = top.previous.as_ref().unwrap_or(&Ty::Nothing);
         let module = (top.seq != 0).then(super::names::own);
@@ -627,10 +630,10 @@ impl Compiled {
             if t.has_vars() || !t.is_value() && !matches!(t, Ty::Tuple(_)) {
                 return Err(format!("{} gives {t}: a variable holds a value of one type, which its definition decides", super::ast::stage(e)));
             }
-            let (module, short) = split(name);
+            let (module, short) = (name.module, name.name);
             if let Some(f) = top.fn_type(short).filter(|_| module == super::names::own()) {
                 let was = super::ast::Holds::Fn(f.clone(), Default::default()).what();
-                return Err(super::elab::replaced_kind(short, &was, &t.to_string()));
+                return Err(super::elab::replaced_kind(&short, &was, &t.to_string()));
             }
             super::vars::set_type(*i, t);
         }
@@ -640,7 +643,7 @@ impl Compiled {
 
 /// What each library a program started with gave (`Compiled::import`): the file and its
 /// text, the passes, names, imports, names used and globals.
-type Library = ((String, String, String, bool), Compiled, Defs, Vec<String>, Vec<String>, Parsed);
+type Library = ((String, String, Sym, bool), Compiled, Defs, Vec<String>, Vec<Sym>, Parsed);
 /// The ones used last, the last last.
 static LIBRARIES: std::sync::Mutex<Vec<Library>> = std::sync::Mutex::new(Vec::new());
 pub(crate) const LIBRARIES_KEPT: usize = 8;
@@ -655,16 +658,16 @@ pub(crate) fn libraries_kept() -> usize {
 static PRELUDE: std::sync::LazyLock<Result<(Compiled, Defs), String>> = std::sync::LazyLock::new(|| {
     let (mut passes, mut defs, mut lets) = (Compiled::default(), Defs::default(), Lets::default());
     let mut globals = Parsed::default();
-    globals.space.opened = core().iter().map(|m| m.to_string()).collect();
-    let loaded = core().iter().map(|m| (m.to_string(), m.to_string(), m.to_string()));
+    globals.space.opened = core().to_vec();
+    let loaded = core().iter().map(|m| (*m, m.to_string(), m.to_string()));
     globals.space.loaded = loaded.collect();
     let r = super::registry::installed();
-    let opened = r.sources().iter().filter(|s| r.opened().contains(&s.module));
+    let opened = r.sources().iter().filter(|s| r.opened().iter().any(|m| *m == s.module));
     parsing(&mut globals, || {
         for (m, text) in opened.map(|s| (s.module, s.text)) {
-            super::names::with_mut(|s| s.own = m.to_string());
+            super::names::with_mut(|s| s.own = Sym::of_static(m));
             lets.importing.push(Importing { key: m.to_string(), dir: None, library: true, registered: true });
-            passes.seqs.push(m.to_string());
+            passes.seqs.push(Sym::of_static(m));
             lets.top = TopNames::start(passes.seqs.len());
             let seq = passes.seqs.len();
             let r = passes.apply_source(text, &mut defs, &mut lets, true).and_then(|_| passes.check_module(seq, &defs));
@@ -673,7 +676,7 @@ static PRELUDE: std::sync::LazyLock<Result<(Compiled, Defs), String>> = std::syn
         }
         Ok::<_, String>(())
     })?;
-    globals.space.own = String::new();
+    globals.space.own = super::names::none();
     let mut p = Compiled::default();
     p.defaults = passes.program.len();
     (p.default_globals, p.default_defs) = (globals.vars.len(), passes.defs.len());
@@ -774,11 +777,11 @@ type Lexed<'a> = Result<std::borrow::Cow<'a, [Tok<'a>]>, String>;
 #[derive(Clone, PartialEq)]
 enum Defines {
     /// A `def` that is not `@inline`, of a full name.
-    Function(String),
+    Function(Full),
     /// A `def @inline`, of a full name.
-    Inline(String),
+    Inline(Full),
     /// `NAME = VALUE` of a global variable, by full name.
-    Global(String),
+    Global(Full),
     /// `(import ...)`.
     Import,
     /// `(type ...)` or `(trait ...)`, which the items after it may use.
@@ -799,14 +802,14 @@ enum Defines {
 /// after it, an item that uses one before a later definition of it read first. Where items
 /// other than functions use each other, an error for one of them.
 #[allow(clippy::type_complexity)]
-fn order(items: &[(usize, String)], lexed: &[Lexed<'_>], defs: &Defs) -> Result<(Vec<(Vec<usize>, bool)>, Vec<String>, Vec<Vec<usize>>), (usize, String)> {
+fn order(items: &[(usize, String)], lexed: &[Lexed<'_>], defs: &Defs) -> Result<(Vec<(Vec<usize>, bool)>, Vec<Full>, Vec<Vec<usize>>), (usize, String)> {
     let n = items.len();
     let own = super::names::own();
     let mut kinds = Vec::with_capacity(n);
     // Where each item's body starts: after the head of a `def`, whose parameters it names.
     let mut starts = Vec::with_capacity(n);
-    let mut params: Vec<Vec<String>> = Vec::with_capacity(n);
-    let mut assigned: FastMap<String, ()> = FastMap::default();
+    let mut params: Vec<Vec<Sym>> = Vec::with_capacity(n);
+    let mut assigned: FastMap<Full, ()> = FastMap::default();
     let mut roles = Vec::with_capacity(n);
     for (k, (_, item)) in items.iter().enumerate() {
         let toks = lexed[k].as_deref().unwrap_or(&[]);
@@ -820,7 +823,7 @@ fn order(items: &[(usize, String)], lexed: &[Lexed<'_>], defs: &Defs) -> Result<
             (Defines::Impl, 0)
         } else if item.starts_with("(def") {
             let head = super::reader::head_at(toks, item);
-            let full = head.and_then(|(h, at)| Some((super::names::defined(&h.name).ok()?, h, at)));
+            let full = head.and_then(|(h, at)| Some((super::names::defined(h.name).ok()?, h, at)));
             match full.map(|(f, h, at)| (h.kind, h.role, h.params, f, at)) {
                 Some((kind, r, ps, f, at)) => {
                     own_params = ps;
@@ -829,11 +832,11 @@ fn order(items: &[(usize, String)], lexed: &[Lexed<'_>], defs: &Defs) -> Result<
                 }
                 None => (Defines::Other, 0),
             }
-        } else if let Some(f) = top_assignment(item).and_then(|(name, _)| super::names::defined(name).ok().map(|f| (name, f))).filter(|(name, f)| {
-            let known = assigned.contains_key(f) || parsed_defines(f) || super::names::qualified(name).is_some() || super::names::with(|s| s.sees(name));
+        } else if let Some(f) = top_assignment(item).map(|(name, _)| Sym::of(name)).and_then(|name| super::names::defined(name).ok().map(|f| (name, f))).filter(|(name, f)| {
+            let known = assigned.contains_key(f) || parsed_defines(*f) || super::names::qualified(name).is_some() || super::names::with(|s| s.sees(*name));
             known || !super::reader::statement(toks).is_ok_and(|p| p.stages.len() > 1)
         }) {
-            assigned.insert(f.1.clone(), ());
+            assigned.insert(f.1, ());
             (Defines::Global(f.1), 0)
         } else {
             (Defines::Other, 0)
@@ -843,53 +846,46 @@ fn order(items: &[(usize, String)], lexed: &[Lexed<'_>], defs: &Defs) -> Result<
         starts.push(start);
         params.push(own_params);
     }
-    let (mut functions, mut globals, mut inline) = (FastMap::default(), FastMap::default(), FastMap::<&str, Vec<usize>>::default());
+    let (mut functions, mut globals, mut inline) = (FastMap::<Full, usize>::default(), FastMap::<Full, usize>::default(), FastMap::<Full, Vec<usize>>::default());
     for (k, d) in kinds.iter().enumerate() {
         match d {
             Defines::Function(f) => {
-                functions.entry(f.as_str()).or_insert(k);
+                functions.entry(*f).or_insert(k);
             }
             Defines::Global(f) => {
-                globals.entry(f.as_str()).or_insert(k);
+                globals.entry(*f).or_insert(k);
             }
             // A @junction or @convert def is under no name a program writes.
             Defines::Inline(_) if roles[k] => {}
-            Defines::Inline(f) => inline.entry(f.as_str()).or_default().push(k),
+            Defines::Inline(f) => inline.entry(*f).or_default().push(k),
             _ => {}
         }
     }
-    // Only the names the items define matter here.
-    let names: FastMap<&str, ()> = functions.keys().chain(globals.keys()).chain(inline.keys()).map(|k| (*k, ())).collect();
+    // Only the names the items define matter here, found by the texts of their module and name.
+    let names: FastMap<(&'static str, &'static str), Full> = functions.keys().chain(globals.keys()).chain(inline.keys()).map(|f| ((f.module.as_str(), f.name.as_str()), *f)).collect();
     let (mut firsts, mut own_firsts) = ([false; 256], [false; 256]);
-    for k in names.keys() {
-        firsts[k.as_bytes()[0] as usize] = true;
-        if let Some(n) = k.strip_prefix(own.as_str()).and_then(|r| r.strip_prefix('.')).filter(|n| !n.is_empty()) {
-            own_firsts[n.as_bytes()[0] as usize] = true;
+    for f in names.values() {
+        firsts[f.module.as_bytes().first().map_or(b'.', |b| *b) as usize] = true;
+        if f.module == own && !f.name.is_empty() {
+            own_firsts[f.name.as_bytes()[0] as usize] = true;
         }
     }
-    let mut key = String::new();
-    let mut defined = |w: &str| {
-        let w = match super::names::qualified(w).is_some() {
-            true if !firsts[w.as_bytes()[0] as usize] => return None,
-            true => w,
-            false if !w.is_empty() && !own_firsts[w.as_bytes()[0] as usize] => return None,
-            false => {
-                key.clear();
-                key.push_str(&own);
-                key.push('.');
-                key.push_str(w);
-                &key
-            }
+    let defined = |w: &str| {
+        let key = match super::names::qualified(w) {
+            Some(_) if !firsts[w.as_bytes()[0] as usize] => return None,
+            Some(mn) => mn,
+            None if !w.is_empty() && !own_firsts[w.as_bytes()[0] as usize] => return None,
+            None => (own.as_str(), w),
         };
-        names.get_key_value(w).map(|(k, _)| *k)
+        names.get(&key).copied()
     };
-    let operators = names.keys().any(|k| super::lexer::is_operator_name(k));
-    let mentions: Vec<Vec<&str>> = (0..n)
+    let operators = names.values().any(|f| super::lexer::is_operator_name(&f.name));
+    let mentions: Vec<Vec<Full>> = (0..n)
         .map(|k| {
             let toks = lexed[k].as_deref().unwrap_or(&[]);
             let body = &toks[starts[k].min(toks.len())..];
-            let local = |m: &str| params[k].iter().any(|p| p == m);
-            let mut ns: Vec<&str> = Vec::new();
+            let local = |m: &str| params[k].iter().any(|p| *p == m);
+            let mut ns: Vec<Full> = Vec::new();
             let mut prefixed = String::new();
             for t in body {
                 match t {
@@ -904,20 +900,20 @@ fn order(items: &[(usize, String)], lexed: &[Lexed<'_>], defs: &Defs) -> Result<
                     _ => {}
                 }
             }
-            ns.sort_unstable();
+            ns.sort_unstable_by(|a, b| (a.module.as_str(), a.name.as_str()).cmp(&(b.module.as_str(), b.name.as_str())));
             ns.dedup();
             ns
         })
         .collect();
-    let mut inlines = FastMap::<&str, Vec<usize>>::default();
+    let mut inlines = FastMap::<Full, Vec<usize>>::default();
     for (j, d) in kinds.iter().enumerate() {
         if let Defines::Inline(f) = d {
-            inlines.entry(f.as_str()).or_default().push(j);
+            inlines.entry(*f).or_default().push(j);
         }
     }
-    let mut mentioned = FastMap::<&str, Vec<usize>>::default();
+    let mut mentioned = FastMap::<Full, Vec<usize>>::default();
     for (j, ms) in mentions.iter().enumerate() {
-        for m in ms.iter().filter(|m| inlines.contains_key(**m)) {
+        for m in ms.iter().filter(|m| inlines.contains_key(*m)) {
             mentioned.entry(*m).or_default().push(j);
         }
     }
@@ -942,9 +938,9 @@ fn order(items: &[(usize, String)], lexed: &[Lexed<'_>], defs: &Defs) -> Result<
         }
         match &kinds[k] {
             Defines::Import => import = Some(k),
-            Defines::Function(f) => deps[k].extend(functions.get(f.as_str()).filter(|j| **j != k)),
+            Defines::Function(f) => deps[k].extend(functions.get(f).filter(|j| **j != k)),
             Defines::Inline(f) => {
-                let (by, same) = (mentioned.get(f.as_str()), inlines.get(f.as_str()));
+                let (by, same) = (mentioned.get(f), inlines.get(f));
                 let mut js: Vec<usize> = by.into_iter().chain(same).flatten().copied().filter(|j| *j < k).collect();
                 js.sort_unstable();
                 js.dedup();
@@ -954,14 +950,14 @@ fn order(items: &[(usize, String)], lexed: &[Lexed<'_>], defs: &Defs) -> Result<
         }
         for m in &mentions[k] {
             if let Some(&j) = functions.get(m)
-                && defs.get_full(m).is_none()
+                && defs.get_full(*m).is_none()
                 && (j != k || matches!(kinds[k], Defines::Function(_)))
             {
                 deps[k].push(j);
             }
             match inline.get(m) {
                 Some(js) if let Some(&j) = js.iter().rev().find(|j| **j < k) => deps[k].push(j),
-                Some(_) if body && defs.get_full(m).is_none() => {
+                Some(_) if body && defs.get_full(*m).is_none() => {
                     let what = match matches!(&kinds[k], Defines::Inline(f) if f == m) {
                         true => "it cannot call itself: define it without @inline",
                         false => {
@@ -969,7 +965,7 @@ fn order(items: &[(usize, String)], lexed: &[Lexed<'_>], defs: &Defs) -> Result<
                              without @inline"
                         }
                     };
-                    let e = format!("{} is @inline, a macro put in place where it is written", split(m).1);
+                    let e = format!("{} is @inline, a macro put in place where it is written", m.name);
                     return Err((k, format!("{e}, so {what}")));
                 }
                 _ => {}
@@ -990,13 +986,13 @@ fn order(items: &[(usize, String)], lexed: &[Lexed<'_>], defs: &Defs) -> Result<
         }
         out.push((c, together));
     }
-    let mut seen = FastMap::<(bool, &str), ()>::default();
+    let mut seen = FastMap::<(bool, Full), ()>::default();
     let new = kinds.iter().enumerate().filter_map(|(k, d)| match d {
-        Defines::Function(f) if defs.get_full(f).is_none() && functions.get(f.as_str()) == Some(&k) => Some(f.clone()),
+        Defines::Function(f) if defs.get_full(*f).is_none() && functions.get(f) == Some(&k) => Some(*f),
         Defines::Inline(f) => {
-            let earlier = if roles[k] { defs.get_role(f) } else { defs.get_full(f) };
-            let first = seen.insert((roles[k], f.as_str()), ()).is_none();
-            (earlier.is_none() && first).then(|| f.clone())
+            let earlier = if roles[k] { defs.get_role(*f) } else { defs.get_full(*f) };
+            let first = seen.insert((roles[k], *f), ()).is_none();
+            (earlier.is_none() && first).then_some(*f)
         }
         _ => None,
     });
@@ -1088,7 +1084,7 @@ fn components(deps: &[Vec<usize>]) -> Vec<Vec<usize>> {
 #[derive(Clone, Default)]
 pub(crate) struct Lets {
     pub(crate) defined: Vec<(String, DefKind)>,
-    pub(crate) used: Vec<String>,
+    pub(crate) used: Vec<Sym>,
     /// The warnings of reading the definitions.
     pub(crate) notes: Vec<String>,
     pub(crate) top: TopNames,
@@ -1096,7 +1092,7 @@ pub(crate) struct Lets {
     pub(crate) importing: Vec<Importing>,
     pub(crate) imported: Vec<String>,
     /// The places in the program kept for the functions the source read defines, by full name.
-    pub(crate) reserved: Vec<(String, usize)>,
+    pub(crate) reserved: Vec<(Full, usize)>,
     /// The functions and implementations of the source read whose constraints it settles once
     /// read (`traits::solve`).
     pub(crate) owners: Vec<super::traits::Owner>,
@@ -1124,8 +1120,8 @@ impl Lets {
     }
 
     /// The place kept for the function `f` (`reserved`), taken.
-    fn reserve(&mut self, f: &str) -> Option<usize> {
-        let i = self.reserved.iter().position(|(n, _)| n == f)?;
+    fn reserve(&mut self, f: Full) -> Option<usize> {
+        let i = self.reserved.iter().position(|(n, _)| *n == f)?;
         Some(self.reserved.remove(i).1)
     }
 
@@ -1152,10 +1148,10 @@ fn literal_binds(item: &super::reader::LiteralItem) -> Result<super::names::Bind
     let ty = |t: &str| super::types::Ty::parse_in(t, None).map_err(|e| format!("{w}: {e}"));
     let conv = |f: &str| {
         let m = super::names::split(f).0;
-        if !super::names::with(|s| s.is_loaded(m) || s.own == m) {
+        if !super::names::with(|s| s.is_loaded_text(m) || s.own == m) {
             return Err(format!("{w}: no module {m}"));
         }
-        let b = super::builtins::builtin(f).ok_or_else(|| format!("{w}: unknown function {f}"))?;
+        let b = Full::find(f).and_then(super::builtins::builtin).ok_or_else(|| format!("{w}: unknown function {f}"))?;
         match b.sig.converts_literals() {
             true => Ok(b.sig.result.clone()),
             false => Err(format!("{w}: {f} converts no literals: a function that does is a @pure extern with one @literal parameter")),
@@ -1173,13 +1169,13 @@ fn literal_binds(item: &super::reader::LiteralItem) -> Result<super::names::Bind
             }
             Binds::Numbers(*n, t)
         }
-        LiteralItem::Suffix(n, s, f) => Binds::Suffix(*n, s.clone(), f.clone(), conv(f)?),
+        LiteralItem::Suffix(n, s, f) => Binds::Suffix(*n, Sym::of(s), Full::of_text(f), conv(f)?),
         LiteralItem::Strings(t, f) => {
             let (t, r) = (ty(t)?, conv(f)?);
             if r != t {
                 return Err(format!("{w}: {f} gives {r}, not {t}"));
             }
-            Binds::Strings(t, f.clone())
+            Binds::Strings(t, Full::of_text(f))
         }
     })
 }

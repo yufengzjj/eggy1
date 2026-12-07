@@ -3,19 +3,20 @@
 
 use super::eval::Value;
 use super::source::prelude_names;
+use super::sym::{Full, Sym};
 use super::types::Ty;
 
 /// A variable of the runs on this thread, one the source files define.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Var {
-    pub name: &'static str,
-    pub module: &'static str,
+    pub name: Sym,
+    pub module: Sym,
 }
 
 impl Var {
     /// `MODULE.NAME`.
-    pub fn full(&self) -> String {
-        super::names::full(self.module, self.name)
+    pub fn full(&self) -> Full {
+        Full::new(self.module, self.name)
     }
 
     /// The name as the parse under way writes it (`names::shown`).
@@ -26,16 +27,16 @@ impl Var {
 
 /// The modules and names of the variables, in the order the source files first defined them in
 /// this process; each keeps its position.
-static GLOBALS: std::sync::RwLock<Vec<(&'static str, &'static str)>> = std::sync::RwLock::new(Vec::new());
+static GLOBALS: std::sync::RwLock<Vec<Full>> = std::sync::RwLock::new(Vec::new());
 
 /// The position in `GLOBALS` of each full name.
-type Index = std::sync::RwLock<super::hash::FastMap<&'static str, usize>>;
+type Index = std::sync::RwLock<super::hash::FastMap<Full, usize>>;
 static GLOBAL_INDEX: std::sync::LazyLock<Index> = std::sync::LazyLock::new(Default::default);
 
 /// The variable at position `i`.
 pub fn var(i: usize) -> Var {
-    let (module, name) = GLOBALS.read().unwrap()[i];
-    Var { name, module }
+    let f = GLOBALS.read().unwrap()[i];
+    Var { name: f.name, module: f.module }
 }
 
 /// What a parse defines that its later items and the runs of its program read: the variables
@@ -69,9 +70,9 @@ thread_local! {
 
 /// The position of the variable the name `w` stands for (`names::resolve`) where the source
 /// files of the parse under way, else the prelude, define it.
-pub fn var_index(w: &str) -> Option<usize> {
+pub fn var_index(w: Sym) -> Option<usize> {
     defaults_read();
-    let i = position(&super::names::resolve(w)?)?;
+    let i = position(super::names::resolve(w)?)?;
     is_defined(i).then_some(i)
 }
 
@@ -103,12 +104,12 @@ pub(crate) fn set_type(i: usize, t: Ty) {
 
 /// The position of the variable of the full name `f`, defined or not, whichever source file
 /// defined it.
-pub(crate) fn position(f: &str) -> Option<usize> {
-    GLOBAL_INDEX.read().unwrap().get(f).copied()
+pub(crate) fn position(f: Full) -> Option<usize> {
+    GLOBAL_INDEX.read().unwrap().get(&f).copied()
 }
 
 /// Whether the parse under way has defined the variable of the full name `f`.
-pub(crate) fn parsed_defines(f: &str) -> bool {
+pub(crate) fn parsed_defines(f: Full) -> bool {
     let Some(i) = position(f) else { return false };
     PARSED.with(|p| p.borrow().as_ref().is_some_and(|g| g.vars.contains(&i)))
 }
@@ -134,16 +135,15 @@ pub(crate) fn define(i: usize) {
 
 /// The position of the variable of the full name `f`, given one when it has
 /// none, and recorded as defined by the parse under way.
-pub(crate) fn global_slot(f: &str) -> usize {
+pub(crate) fn global_slot(f: Full) -> usize {
     let i = {
         let mut g = GLOBALS.write().unwrap();
         let mut index = GLOBAL_INDEX.write().unwrap();
-        match index.get(f) {
+        match index.get(&f) {
             Some(i) => *i,
             None => {
-                let full = intern(f);
-                index.insert(full, g.len());
-                g.push(super::names::split(full));
+                index.insert(f, g.len());
+                g.push(f);
                 g.len() - 1
             }
         }
@@ -161,7 +161,7 @@ fn defaults_read() {
 
 /// The names of all variables `var_index` finds, in order.
 pub fn var_names() -> Vec<&'static str> {
-    defined_vars().into_iter().map(|v| v.name).collect()
+    defined_vars().into_iter().map(|v| v.name.as_str()).collect()
 }
 
 /// The variables the parse under way, else the prelude, defines, in the order of their
@@ -176,7 +176,7 @@ pub(crate) fn defined_vars() -> Vec<Var> {
         None => mark(&prelude_names().vars),
     });
     let at = globals.iter().zip(defined).filter(|(_, d)| *d);
-    at.map(|(&(module, name), _)| Var { name, module }).collect()
+    at.map(|(f, _)| Var { name: f.name, module: f.module }).collect()
 }
 
 thread_local! {
@@ -328,16 +328,4 @@ pub(crate) fn with_values<R>(vals: &mut Vec<Value>, f: impl FnOnce() -> R) -> R 
     let r = f();
     swap(vals, &mut saved, &mut kept, &mut depth, &mut top);
     r
-}
-
-/// `s` for as long as the program runs: the name of a variable a source file defines.
-pub(crate) fn intern(s: &str) -> &'static str {
-    static NAMES: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
-    let mut names = NAMES.lock().unwrap();
-    if let Some(n) = names.iter().find(|n| **n == s) {
-        return n;
-    }
-    let n: &'static str = Box::leak(s.to_string().into_boxed_str());
-    names.push(n);
-    n
 }

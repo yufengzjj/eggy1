@@ -49,8 +49,8 @@ impl Top {
     /// The name a whole top-level item `NAME = VALUE` defines, and what it holds.
     pub(crate) fn defined(&self) -> Option<(&str, String)> {
         match self.defined_slot()? {
-            Slot::Global(i) => Some((super::vars::var(*i).name, super::vars::type_of(*i).map_or_else(String::new, |t| t.to_string()))),
-            Slot::Local(n, h) => Some((n, h.what())),
+            Slot::Global(i) => Some((super::vars::var(*i).name.as_str(), super::vars::type_of(*i).map_or_else(String::new, |t| t.to_string()))),
+            Slot::Local(n, h) => Some((n.base.as_str(), h.what())),
             _ => None,
         }
     }

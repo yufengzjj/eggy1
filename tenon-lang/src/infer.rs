@@ -8,6 +8,7 @@ use super::ast::{Cell, Joint, RoleCall};
 
 use super::elab::Elab;
 use super::select::Pick;
+use super::sym::{Full, Name, Sym};
 use super::types::{Sig, Ty};
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -15,7 +16,7 @@ use std::sync::Arc;
 /// A parameter of the function whose body is read, and the type the uses read so far give it.
 #[derive(Clone)]
 pub(crate) struct ParamUse {
-    pub(crate) name: String,
+    pub(crate) name: super::sym::Sym,
     pub(crate) ty: Option<Ty>,
     pub(crate) annotated: bool,
     pub(crate) uses: usize,
@@ -32,13 +33,13 @@ impl ParamUse {
 }
 
 impl<'a> Elab<'a> {
-    pub(crate) fn param(&self, n: &str) -> Option<usize> {
+    pub(crate) fn param(&self, n: super::sym::Sym) -> Option<usize> {
         self.params.iter().position(|p| p.name == n)
     }
 
     /// Records a use of `n` as `ty` where `n` is a parameter; an error where an earlier use
     /// gave it another kind of argument.
-    pub(crate) fn use_param(&mut self, n: &str, ty: Ty) -> Result<(), String> {
+    pub(crate) fn use_param(&mut self, n: super::sym::Sym, ty: Ty) -> Result<(), String> {
         let Some(i) = self.param(n) else { return Ok(()) };
         let p = &mut self.params[i];
         p.uses += 1;
@@ -56,7 +57,7 @@ impl<'a> Elab<'a> {
 
     /// Records `n` written as a step: one with a type must fit a pipeline; one without gets
     /// its type from the check of the body.
-    pub(crate) fn step_param(&mut self, n: &str) -> Result<(), String> {
+    pub(crate) fn step_param(&mut self, n: super::sym::Sym) -> Result<(), String> {
         match self.param(n).and_then(|i| self.params[i].ty.clone()) {
             Some(t) if matches!(t, Ty::Fn(..)) => {
                 self.count_param(n);
@@ -72,14 +73,14 @@ impl<'a> Elab<'a> {
     }
 
     /// Records `n`, a parameter without a type, used as a function.
-    pub(crate) fn called_param(&mut self, n: &str) {
+    pub(crate) fn called_param(&mut self, n: super::sym::Sym) {
         if let Some(i) = self.param(n) {
             self.params[i].function = true;
         }
     }
 
     /// Counts a use of the parameter `n` whose type the check of the body gives.
-    pub(crate) fn count_param(&mut self, n: &str) {
+    pub(crate) fn count_param(&mut self, n: super::sym::Sym) {
         if let Some(i) = self.param(n) {
             self.params[i].uses += 1;
         }
@@ -135,7 +136,7 @@ impl std::fmt::Display for Who {
 /// A function of the group whose bodies are checked together, which a call of it inside them
 /// calls with the types it has there, not generalized.
 pub(crate) struct Own {
-    pub(crate) full: String,
+    pub(crate) full: Full,
     pub(crate) params: Vec<Ty>,
     pub(crate) last: Ty,
     pub(crate) result: Ty,
@@ -230,8 +231,8 @@ type Why<'a> = Box<dyn Fn(&Infer<'a>, Fault, &Ty, &Ty) -> Option<String> + 'a>;
 /// written to it.
 pub(crate) enum Take {
     New(Ty),
-    Again(String, Ty),
-    Fn(String, Ty),
+    Again(Name, Ty),
+    Fn(Name, Ty),
 }
 
 /// `(a, b) = of`, the value `of` of type `ty` unpacked into the variables `slots`, each of
@@ -251,9 +252,9 @@ impl TupleUse<'_> {
             .iter()
             .enumerate()
             .map(|(i, x)| match (x, typed) {
-                (super::ast::Slot::Local(n, _), Some((k, t))) if k == i => format!("{}:{t}", super::ast::written(n)),
-                (super::ast::Slot::Local(n, super::ast::Holds::Fn(t, _)), _) => format!("{}:{t}", super::ast::written(n)),
-                (super::ast::Slot::Local(n, _), _) => super::ast::written(n).to_string(),
+                (super::ast::Slot::Local(n, _), Some((k, t))) if k == i => format!("{}:{t}", n.written()),
+                (super::ast::Slot::Local(n, super::ast::Holds::Fn(t, _)), _) => format!("{}:{t}", n.written()),
+                (super::ast::Slot::Local(n, _), _) => n.written().to_string(),
                 _ => String::new(),
             })
             .collect();
@@ -306,7 +307,7 @@ struct Pending<'a> {
     default: Fallback<'a>,
     base: usize,
     span: usize,
-    locals: Vec<(String, Ty)>,
+    locals: Vec<(Name, Ty)>,
     inside: Vec<Expanding<'a>>,
     /// The body it is in, by its place in the group (`Infer::body`).
     body: usize,
@@ -338,16 +339,16 @@ pub(crate) struct Infer<'a> {
     /// The parameters of the functions checked together, and where those of the body under
     /// check start: its `Slot::Param(i)` is `params[base + i]`.
     pub(crate) params: Vec<Ty>,
-    pub(crate) names: Vec<String>,
+    pub(crate) names: Vec<Sym>,
     pub(crate) base: usize,
     pub(crate) span: usize,
     /// The parameters read as values, by position in `params`.
     pub(crate) values: Vec<usize>,
     /// The local variables that hold a value a step gives, and its type, the latest last.
-    pub(crate) locals: Vec<(String, Ty)>,
+    pub(crate) locals: Vec<(Name, Ty)>,
     pub(crate) own: Vec<Own>,
     /// The module whose top-level statements are checked, where they are not the program's.
-    pub(crate) module: Option<String>,
+    pub(crate) module: Option<Sym>,
     /// The `@convert` of the result of each `def` checked (`At::Out`).
     pub(crate) out: Vec<Option<std::sync::Arc<RoleCall>>>,
     /// The nodes whose types the run reads, and their types.
@@ -360,7 +361,7 @@ pub(crate) struct Infer<'a> {
     /// The local variables bound again while the type they hold is unknown: the name, the
     /// type held, the new one and the step that gives it. The new type must be the one held
     /// once that is known, by the binding before and the uses, as where it is known already.
-    rebinds: Vec<(String, Ty, Ty, String)>,
+    rebinds: Vec<(Name, Ty, Ty, String)>,
     /// What the definition of a global variable without a type gives (`flow::defined_type`).
     pub(crate) defined: Option<Ty>,
     /// The variables that stand for the function values of calls the previous step's output
@@ -598,7 +599,7 @@ impl<'a> Infer<'a> {
             Pick::Many(_) if open => Outcome::Wait,
             Pick::Many(ns) => {
                 let (g, p) = (self.zonk(&s.g), self.zonk(&s.p));
-                Outcome::Error(format!("@convert {} all make {g} {p}: keep one", ns.join(", ")))
+                Outcome::Error(format!("@convert {} all make {g} {p}: keep one", ns.iter().map(|n| n.as_str()).collect::<Vec<_>>().join(", ")))
             }
         }
     }
@@ -635,7 +636,7 @@ impl<'a> Infer<'a> {
             }
             Pick::Many(_) if open => Outcome::Wait,
             Pick::Many(ns) => {
-                let names = ns.join(" and @junction ");
+                let names = ns.iter().map(|n| n.as_str()).collect::<Vec<_>>().join(" and @junction ");
                 let what = (s.what)();
                 let e = format!("{what} gets {g} by @junction {names} alike");
                 let e = format!("{e}: write the type it takes");
@@ -1070,17 +1071,17 @@ impl<'a> Infer<'a> {
 
     /// Records that the local variable `n` of type `had` is bound again to a value of type
     /// `t`, which `from` gives: an error where the two cannot be one type.
-    pub(crate) fn rebind(&mut self, n: &str, had: &Ty, t: &Ty, from: &dyn Fn() -> String) -> Result<(), String> {
+    pub(crate) fn rebind(&mut self, n: Name, had: &Ty, t: &Ty, from: &dyn Fn() -> String) -> Result<(), String> {
         match self.top(had) {
             Ty::Var(_) => {
-                self.rebinds.push((n.to_string(), had.clone(), t.clone(), from()));
+                self.rebinds.push((n, had.clone(), t.clone(), from()));
                 Ok(())
             }
-            _ => self.rebound(n, had, t, from),
+            _ => self.rebound(&n, had, t, from),
         }
     }
 
-    fn rebound(&mut self, n: &str, had: &Ty, t: &Ty, from: &dyn Fn() -> String) -> Result<(), String> {
+    fn rebound(&mut self, n: &Name, had: &Ty, t: &Ty, from: &dyn Fn() -> String) -> Result<(), String> {
         match self.same_type(had, t) {
             true => Ok(()),
             false => {
@@ -1134,7 +1135,7 @@ impl<'a> Infer<'a> {
                     }
                     self.unify(v, p);
                 }
-                Take::Again(n, had) => self.rebind(n, had, p, &from)?,
+                Take::Again(n, had) => self.rebind(*n, had, p, &from)?,
                 Take::Fn(n, f) => {
                     if !self.fn_runs_as(p, f) {
                         return Err(format!("{n} holds {f}; {} gives {}", from(), self.zonk(p)));
@@ -1148,9 +1149,9 @@ impl<'a> Infer<'a> {
     /// An error for a value variable that holds a function value, which only a variable with
     /// its type written holds.
     fn no_fn_values(&self) -> Result<(), String> {
-        for (n, t) in self.locals.iter().filter(|(n, _)| !super::defs::param_local(n) && !super::sums::copy_local(n)) {
+        for (n, t) in self.locals.iter().filter(|(n, _)| !super::defs::param_local(*n) && !super::sums::copy_local(*n)) {
             if let t @ Ty::Fn(..) = self.zonk(t) {
-                let (branch, n) = (super::sums::branch_local(n), super::ast::written(n));
+                let (branch, n) = (super::sums::branch_local(*n), n.written());
                 return Err(match branch {
                     true => format!("{n} holds {t}, a function value: a branch of case binds one where its type is written, as in (TAG {n}:{t})"),
                     false => format!("{n} holds {t}, a function value: a variable holds one where its type is written, as in {n}:{t} = ..."),
@@ -1500,14 +1501,14 @@ impl<'a> Infer<'a> {
     }
 
     /// The type a local variable holds.
-    pub(crate) fn local(&self, n: &str) -> Option<Ty> {
-        self.locals.iter().rev().find(|(m, _)| m == n).map(|(_, t)| t.clone())
+    pub(crate) fn local(&self, n: Name) -> Option<Ty> {
+        self.locals.iter().rev().find(|(m, _)| *m == n).map(|(_, t)| t.clone())
     }
 
-    pub(crate) fn bind_local(&mut self, n: &str, t: Ty) {
-        match self.locals.iter_mut().rev().find(|(m, _)| m == n) {
+    pub(crate) fn bind_local(&mut self, n: Name, t: Ty) {
+        match self.locals.iter_mut().rev().find(|(m, _)| *m == n) {
             Some(slot) => slot.1 = t,
-            None => self.locals.push((n.to_string(), t)),
+            None => self.locals.push((n, t)),
         }
     }
 }

@@ -4,6 +4,7 @@
 //! `elab` from the names it holds.
 
 use super::defs::DefKind;
+use super::sym::Sym;
 use super::types::Ty;
 
 /// A node and the token `at` it is read from.
@@ -17,7 +18,7 @@ pub(crate) struct Syn<'t> {
 pub(crate) enum Node<'t> {
     Num(&'t super::lexer::Number),
     Str(&'t str),
-    Name(&'t str),
+    Name(Sym),
     /// Operands and operators written in a row (`a + b * -c`), as read: no precedence yet,
     /// which `elab` gives by the declarations visible where the item stands.
     Ops(Vec<OpPart<'t>>),
@@ -28,9 +29,9 @@ pub(crate) enum Node<'t> {
     Paren(Pipeline<'t>),
     /// `(a, b, ...)`: the positions of a tuple.
     Tuple(Vec<Pipeline<'t>>),
-    Assign(Lhs<'t>, Box<Syn<'t>>),
+    Assign(Lhs, Box<Syn<'t>>),
     /// `NAME:TYPE` in a pattern of a `case` (`(some f:num->num)`), the type as written.
-    Typed(&'t str, String),
+    Typed(Sym, String),
 }
 
 /// An operand or an operator of `Node::Ops`, each operator with its token.
@@ -45,12 +46,12 @@ pub(crate) enum OpPart<'t> {
 
 /// The left side of an assignment.
 #[derive(Clone, Debug)]
-pub(crate) enum Lhs<'t> {
-    Name(&'t str),
+pub(crate) enum Lhs {
+    Name(Sym),
     /// `NAME:TYPE`, the type as written.
-    Typed(&'t str, String),
+    Typed(Sym, String),
     /// `(a, b, ...)`, each name with the type written for it (`(h:term->num, k)`).
-    Names(Vec<(&'t str, Option<String>)>),
+    Names(Vec<(Sym, Option<String>)>),
 }
 
 /// The items of a step written side by side (`fix 3 p` in `(repeat 3 p)`), and the token that
@@ -74,8 +75,8 @@ pub(crate) struct Head {
     pub(crate) kind: DefKind,
     /// `@junction` or `@convert`, which make it `@inline` too.
     pub(crate) role: Option<super::defs::Role>,
-    pub(crate) name: String,
-    pub(crate) params: Vec<String>,
+    pub(crate) name: Sym,
+    pub(crate) params: Vec<Sym>,
     pub(crate) types: Vec<Option<Ty>>,
 }
 
@@ -89,19 +90,19 @@ pub(crate) struct DefItem<'t> {
 
 impl<'t> Pipeline<'t> {
     /// The names its assignments bind, at any depth.
-    pub(crate) fn assigned(&self, out: &mut Vec<String>) {
+    pub(crate) fn assigned(&self, out: &mut Vec<Sym>) {
         self.stages.iter().flat_map(|s| &s.items).for_each(|x| x.assigned(out));
     }
 }
 
 impl<'t> Syn<'t> {
     /// The names the assignments in it bind, at any depth.
-    pub(crate) fn assigned(&self, out: &mut Vec<String>) {
+    pub(crate) fn assigned(&self, out: &mut Vec<Sym>) {
         match &self.node {
             Node::Assign(lhs, rhs) => {
                 match lhs {
-                    Lhs::Name(n) | Lhs::Typed(n, _) => out.push(n.to_string()),
-                    Lhs::Names(ns) => out.extend(ns.iter().map(|(n, _)| n.to_string())),
+                    Lhs::Name(n) | Lhs::Typed(n, _) => out.push(*n),
+                    Lhs::Names(ns) => out.extend(ns.iter().map(|(n, _)| *n)),
                 }
                 rhs.assigned(out);
             }
@@ -140,7 +141,7 @@ impl<'t> Syn<'t> {
         }
     }
 
-    pub(crate) fn name(&self) -> Option<&'t str> {
+    pub(crate) fn name(&self) -> Option<Sym> {
         match self.node {
             Node::Name(n) => Some(n),
             _ => None,
@@ -169,7 +170,7 @@ impl<'t> Syn<'t> {
     }
 
     /// The name the parentheses start with, `(NAME ...)`, where they hold no `|>`.
-    pub(crate) fn head_name(&self) -> Option<&'t str> {
+    pub(crate) fn head_name(&self) -> Option<Sym> {
         self.head_stage().and_then(|s| s.items[0].name())
     }
 }

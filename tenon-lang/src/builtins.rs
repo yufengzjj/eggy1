@@ -57,11 +57,11 @@ fn one(e: &super::reader::Extern, module: Sym) -> Result<Sig, String> {
     let mut params = Vec::new();
     for (i, (n, t, many)) in e.params.iter().enumerate() {
         if e.literals.contains(&i) {
-            params.push(Param { name: n.to_string(), ty: Ty::Nothing, rep: Rep::One, tail: false, literal: true });
+            params.push(Param { name: *n, ty: Ty::Nothing, rep: Rep::One, tail: false, literal: true });
             continue;
         }
         let ty = Ty::parse_in(t, Some(&mut vars)).map_err(|e| format!("{name}: {e}, in {n}:{t}"))?;
-        params.push(Param { name: n.to_string(), ty, rep: if *many { Rep::Many } else { Rep::One }, tail: e.tails.contains(&i), literal: e.literals.contains(&i) });
+        params.push(Param { name: *n, ty, rep: if *many { Rep::Many } else { Rep::One }, tail: e.tails.contains(&i), literal: e.literals.contains(&i) });
     }
     let result = match &e.result {
         Some(r) => Some(Ty::parse_in(r, Some(&mut vars)).map_err(|e| format!("{name}: {e}"))?),
@@ -87,7 +87,7 @@ fn one(e: &super::reader::Extern, module: Sym) -> Result<Sig, String> {
             _ => return Err(format!("{name}: @tail {n}: only a function parameter is @tail, and {n} is a value")),
         }
     }
-    let sig = |params, last, result| Sig { name: name.to_string(), params, last, result, pure, doc: String::new(), module: module.to_string(), wheres: wheres.clone(), settles: Default::default() };
+    let sig = |params, last, result| Sig { name, params, last, result, pure, doc: String::new(), module, wheres: wheres.clone(), settles: Default::default() };
     let Some(result) = result else {
         let s = sig(params, None, Ty::Nothing);
         let each = s.each().map(|_| s.params.len() - 1);
@@ -141,8 +141,8 @@ pub(crate) fn operands(name: &str, n: usize) -> Result<(), String> {
 }
 
 /// Every declaration, in the order of the sources, and the position of each by its full name,
-/// and by its name where no other module declares it.
-type Table = (Vec<Sig>, Vec<Full>, FastMap<String, usize>);
+/// and by its name in no module where no other module declares it.
+type Table = (Vec<Sig>, Vec<Full>, FastMap<Full, usize>);
 
 static TABLE: LazyLock<Result<Table, String>> = LazyLock::new(|| {
     let mut sigs = Vec::new();
@@ -154,13 +154,13 @@ static TABLE: LazyLock<Result<Table, String>> = LazyLock::new(|| {
             fulls.push(full);
         }
     }
-    let mut index: FastMap<String, usize> = FastMap::default();
-    index.extend(sigs.iter().enumerate().map(|(i, s)| (s.full(), i)));
-    let mut count: FastMap<&str, usize> = Default::default();
-    sigs.iter().for_each(|s| *count.entry(s.name.as_str()).or_default() += 1);
+    let mut index: FastMap<Full, usize> = FastMap::default();
+    index.extend(sigs.iter().enumerate().map(|(i, s)| (s.full_name(), i)));
+    let mut count: FastMap<Sym, usize> = Default::default();
+    sigs.iter().for_each(|s| *count.entry(s.name).or_default() += 1);
     for (i, s) in sigs.iter().enumerate() {
-        if count[s.name.as_str()] == 1 {
-            index.insert(s.name.clone(), i);
+        if count[&s.name] == 1 {
+            index.insert(Full::new(Sym::default(), s.name), i);
         }
     }
     Ok((sigs, fulls, index))
@@ -197,7 +197,7 @@ pub fn all() -> &'static [Sig] {
 
 /// The built-in function of the full name `name`, or of the name where only one module
 /// declares it.
-pub fn get(name: &str) -> Option<SigOf> {
+pub fn get(name: Full) -> Option<SigOf> {
     builtin(name).map(SigOf)
 }
 
@@ -219,8 +219,8 @@ impl std::ops::Deref for SigOf {
 }
 
 /// The position of the built-in function `name` (`get`) in `all`.
-pub fn index(name: &str) -> Option<usize> {
-    table().2.get(name).copied()
+pub fn index(name: Full) -> Option<usize> {
+    table().2.get(&name).copied()
 }
 
 /// The names of the built-in functions a call writes by name, for error messages.
@@ -363,8 +363,8 @@ impl Impl {
 
 /// A built-in function: its declaration and how it runs.
 pub struct Builtin {
-    pub name: &'static str,
-    pub module: &'static str,
+    pub name: Sym,
+    pub module: Sym,
     pub sig: &'static Sig,
     /// Its position in `BUILTINS`, for tables a library keeps beside it.
     pub id: usize,
@@ -427,7 +427,7 @@ impl PartialEq for Builtin {
 
 impl std::fmt::Debug for Builtin {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.write_str(self.name)
+        f.write_str(&self.name)
     }
 }
 
@@ -438,8 +438,8 @@ pub static BUILTINS: LazyLock<Vec<Builtin>> = LazyLock::new(|| {
         let each = sig.each().map(|_| sig.params.len() - 1);
         let value = |i: usize| sig.param(i).is_some_and(|p| !matches!(p.ty, Ty::Fn(..))) && each.is_none_or(|e| i < e);
         Builtin {
-            name: sig.name.as_str(),
-            module: sig.module.as_str(),
+            name: sig.name,
+            module: sig.module,
             sig,
             id,
             imp: imp(id),
@@ -452,10 +452,10 @@ pub static BUILTINS: LazyLock<Vec<Builtin>> = LazyLock::new(|| {
 });
 
 /// The built-in function `name` (`get`).
-pub fn builtin(name: &str) -> Option<BuiltinRef> {
+pub fn builtin(name: Full) -> Option<BuiltinRef> {
     match index(name) {
         Some(i) => Some(BuiltinRef::of(&BUILTINS[i])),
-        None => super::sums::ctor(name).or_else(|| super::traits::method(name)),
+        None => super::sums::ctor_of(name).or_else(|| super::traits::method(name)),
     }
 }
 
@@ -572,8 +572,8 @@ pub(crate) fn made(key: String, sig: Sig, imp: impl FnOnce() -> Impl, values: bo
     let s: &'static Sig = unsafe { &*std::ptr::from_ref::<Sig>(&*sig) };
     let value = |i: usize| values && s.param(i).is_some_and(|p| !matches!(p.ty, Ty::Fn(..)));
     let b = Builtin {
-        name: s.name.as_str(),
-        module: s.module.as_str(),
+        name: s.name,
+        module: s.module,
         sig: s,
         id: usize::MAX,
         imp: imp(),
@@ -593,13 +593,13 @@ pub(crate) fn implementation(full: Full) -> Option<Impl> {
 }
 
 /// Whether the built-in of full name `f` converts literals (`Sig::converts_literals`).
-pub(crate) fn converts_literals(f: &str) -> bool {
-    static CONVERTERS: LazyLock<Vec<String>> = LazyLock::new(|| BUILTINS.iter().filter(|b| b.sig.converts_literals()).map(|b| b.sig.full()).collect());
-    CONVERTERS.iter().any(|c| c == f)
+pub(crate) fn converts_literals(f: Full) -> bool {
+    static CONVERTERS: LazyLock<Vec<Full>> = LazyLock::new(|| BUILTINS.iter().filter(|b| b.sig.converts_literals()).map(|b| b.sig.full_name()).collect());
+    CONVERTERS.contains(&f)
 }
 
 /// The step a built-in function `name` called without arguments is.
-pub fn resolve(name: &str) -> Option<Pipe> {
+pub fn resolve(name: Full) -> Option<Pipe> {
     let b = builtin(name).filter(|b| !matches!(b.imp, Impl::Missing) && !b.sig.required())?;
     Some(Pipe::App(Fun::Builtin(b), Vec::new().into()))
 }

@@ -6,13 +6,20 @@
 
 use super::hash::FastMap;
 use super::lexer::NumForm;
+use super::sym::{Full, Sym};
 use super::vars::{PARSED, Parsed};
 
 /// The module of a program the caller gives as a text, not read from a file.
 pub const PROGRAM: &str = "program";
 
+/// The name with no text, the module of a name that has none.
+pub(crate) fn none() -> Sym {
+    static E: std::sync::LazyLock<Sym> = std::sync::LazyLock::new(|| Sym::of_static(""));
+    *E
+}
+
 /// The modules every program opens: those the installed libraries open, in their order.
-pub fn core() -> &'static [&'static str] {
+pub fn core() -> &'static [Sym] {
     super::registry::installed().opened()
 }
 
@@ -20,26 +27,26 @@ pub fn core() -> &'static [&'static str] {
 /// module read and where from, and which modules define each name that is not built in.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Space {
-    pub own: String,
-    pub opened: Vec<String>,
+    pub own: Sym,
+    pub opened: Vec<Sym>,
     /// Each module read, the key of its source (a file, or a source the host registers) and
     /// how the import wrote it.
-    pub loaded: Vec<(String, String, String)>,
+    pub loaded: Vec<(Sym, String, String)>,
     /// Each import: the module whose text writes it, then the module it reads.
-    pub reads: Vec<(String, String)>,
+    pub reads: Vec<(Sym, Sym)>,
     /// For each name a `def`, `let` or variable defines, the modules it is defined in; shared
     /// by the copies of a parse until one defines more.
-    defined: std::sync::Arc<FastMap<String, Vec<String>>>,
+    defined: std::sync::Arc<FastMap<Sym, Vec<Sym>>>,
     /// For each alias name, the modules that define it.
-    types: std::sync::Arc<FastMap<String, Vec<String>>>,
+    types: std::sync::Arc<FastMap<Sym, Vec<Sym>>>,
     /// The aliases by full name.
-    pub(crate) aliases: std::sync::Arc<FastMap<String, std::sync::Arc<super::sums::Alias>>>,
+    pub(crate) aliases: std::sync::Arc<FastMap<Full, std::sync::Arc<super::sums::Alias>>>,
     /// The tags by full name: the alias and the place of the tag in it.
-    pub(crate) tags: std::sync::Arc<FastMap<String, (std::sync::Arc<super::sums::Alias>, usize)>>,
+    pub(crate) tags: std::sync::Arc<FastMap<Full, (std::sync::Arc<super::sums::Alias>, usize)>>,
     /// The traits by full name.
-    pub(crate) traits: std::sync::Arc<FastMap<String, std::sync::Arc<super::traits::Trait>>>,
+    pub(crate) traits: std::sync::Arc<FastMap<Full, std::sync::Arc<super::traits::Trait>>>,
     /// The methods of the traits by full name.
-    pub(crate) methods: std::sync::Arc<FastMap<String, super::builtins::BuiltinRef>>,
+    pub(crate) methods: std::sync::Arc<FastMap<Full, super::builtins::BuiltinRef>>,
     /// The implementations of every module read, in the order read.
     pub(crate) impls: std::sync::Arc<Vec<std::sync::Arc<super::traits::ImplDef>>>,
     /// Each `(infix ...)` and `(prefix ...)` item read, in the order read.
@@ -48,7 +55,7 @@ pub struct Space {
     pub(crate) literals: std::sync::Arc<Vec<LitBinding>>,
     /// Each import that opened a module: the module whose text writes it, the module, and the
     /// place of the import item (`at`).
-    pub(crate) opened_at: Vec<(String, String, Place)>,
+    pub(crate) opened_at: Vec<(Sym, Sym, Place)>,
     /// The place of the item read, which the declarations before it are seen from; past every
     /// place outside a text read, which sees them all.
     pub(crate) at: Place,
@@ -90,8 +97,8 @@ impl Fixity {
 /// item and that item's position among the module's declaration items.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Declared {
-    pub(crate) module: String,
-    pub(crate) sym: String,
+    pub(crate) module: Sym,
+    pub(crate) sym: Sym,
     pub(crate) fixity: Fixity,
     pub(crate) at: Place,
     pub(crate) item: usize,
@@ -103,7 +110,7 @@ pub(crate) struct Declared {
 pub(crate) struct LitBinding {
     pub(crate) binds: Binds,
     pub(crate) written: String,
-    pub(crate) module: String,
+    pub(crate) module: Sym,
     pub(crate) at: Place,
     pub(crate) item: usize,
 }
@@ -113,8 +120,8 @@ pub(crate) struct LitBinding {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Binds {
     Numbers(NumForm, super::types::Ty),
-    Suffix(NumForm, String, String, super::types::Ty),
-    Strings(super::types::Ty, String),
+    Suffix(NumForm, Sym, Full, super::types::Ty),
+    Strings(super::types::Ty, Full),
 }
 
 /// The kind of literal written: an integer or a float without a suffix, one with this suffix,
@@ -131,7 +138,7 @@ impl Binds {
         match (self, k) {
             (Binds::Numbers(f, _), LitKind::Number(g)) => *f == g,
             (Binds::Strings(..), LitKind::Str) => true,
-            (Binds::Suffix(f, s, ..), LitKind::Suffix(g, x)) => *f == g && s == x,
+            (Binds::Suffix(f, s, ..), LitKind::Suffix(g, x)) => *f == g && *s == x,
             _ => false,
         }
     }
@@ -140,7 +147,7 @@ impl Binds {
 impl Default for Space {
     fn default() -> Space {
         Space {
-            own: String::new(),
+            own: none(),
             opened: Vec::new(),
             loaded: Vec::new(),
             reads: Vec::new(),
@@ -164,14 +171,14 @@ impl Space {
     /// Whether the operator written `sym` (a prefix operator's where `prefix`) is declared in
     /// the module `m` where the item at `at` reads it: its own declarations before that item,
     /// another module's where an import before it opened that module.
-    fn declares_here(&self, d: &Declared, m: &str, at: Place) -> bool {
-        self.seen_from(&d.module, d.at, m, at)
+    fn declares_here(&self, d: &Declared, m: Sym, at: Place) -> bool {
+        self.seen_from(d.module, d.at, m, at)
     }
 
     /// Whether an item of the module `module` at `item_at` is seen in the module `m` where the
     /// item at `at` reads it: one of its own module before that item, another module's where an
     /// import before it opened that module.
-    fn seen_from(&self, module: &str, item_at: Place, m: &str, at: Place) -> bool {
+    fn seen_from(&self, module: Sym, item_at: Place, m: Sym, at: Place) -> bool {
         match module == self.own {
             true => item_at < at,
             false => module == m && self.opened_at.iter().filter(|(o, n, _)| *o == self.own && *n == m).all(|(_, _, p)| *p <= at),
@@ -181,7 +188,7 @@ impl Space {
     /// The `(literal ...)` items that bind literals of the kind `k` where the item read stands:
     /// the one that does, `None` where none does, an error where two do.
     pub(crate) fn literal_binding(&self, k: LitKind, written: &str) -> Result<Option<&LitBinding>, String> {
-        let mut seen = self.literals.iter().filter(|b| b.binds.binds(k) && self.visible().any(|m| self.seen_from(&b.module, b.at, m, self.at)));
+        let mut seen = self.literals.iter().filter(|b| b.binds.binds(k) && self.visible().any(|m| self.seen_from(b.module, b.at, m, self.at)));
         match (seen.next(), seen.next()) {
             (b, None) => Ok(b),
             (Some(a), Some(b)) => {
@@ -199,14 +206,14 @@ impl Space {
     /// Records the `(literal ...)` item read, which binds `binds` and is written `written`.
     pub(crate) fn bind_literals(&mut self, binds: Binds, written: String) {
         let item = self.next_item();
-        let b = LitBinding { binds, written, module: self.own.clone(), at: self.at, item };
+        let b = LitBinding { binds, written, module: self.own, at: self.at, item };
         std::sync::Arc::make_mut(&mut self.literals).push(b);
     }
 
     /// The position the next declaration item of the module read takes among its declaration
     /// items.
     fn next_item(&self) -> usize {
-        let own = |m: &String| *m == self.own;
+        let own = |m: &Sym| *m == self.own;
         let ops = self.declared.iter().filter(|d| own(&d.module)).map(|d| d.item + 1);
         ops.chain(self.literals.iter().filter(|b| own(&b.module)).map(|b| b.item + 1)).max().unwrap_or(0)
     }
@@ -220,8 +227,8 @@ impl Space {
     /// where the item read stands; `None` where no declaration of it is seen there.
     pub(crate) fn fixity_here(&self, w: &str, prefix: bool) -> Result<Option<Fixity>, String> {
         if let Some((m, sym)) = qualified(w) {
-            if !self.is_loaded(m) && m != self.own {
-                return Err(super::warn::unknown(format!("no module {m}"), m, self.modules()));
+            if !self.is_loaded_text(m) && self.own != m {
+                return Err(super::warn::unknown(format!("no module {m}"), m, self.modules().map(Sym::as_str)));
             }
             return Ok(self.declared.iter().find(|d| d.module == m && d.sym == sym && (d.fixity.assoc == Assoc::Prefix) == prefix).map(|d| d.fixity));
         }
@@ -235,20 +242,20 @@ impl Space {
 
     /// The grouping and level of the operator `n` of the module `m`, as printing writes its
     /// calls: the declaration of its symbol seen here, else its module's.
-    pub(crate) fn fixity(&self, m: &str, n: &str, prefix: bool) -> Option<Fixity> {
+    pub(crate) fn fixity(&self, m: Sym, n: &str, prefix: bool) -> Option<Fixity> {
         let sym = super::lexer::written_name(n);
         self.seen_decls(sym, prefix, (usize::MAX, 0)).next().or_else(|| self.declared.iter().find(|d| d.module == m && d.sym == sym && (d.fixity.assoc == Assoc::Prefix) == prefix)).map(|d| d.fixity)
     }
 
     /// Records the declaration item read, `fixity` for `syms`; an error where the item read sees
     /// another declaration of one of them.
-    pub(crate) fn declare(&mut self, fixity: Fixity, syms: &[String]) -> Result<(), String> {
+    pub(crate) fn declare(&mut self, fixity: Fixity, syms: &[Sym]) -> Result<(), String> {
         let prefix = fixity.assoc == Assoc::Prefix;
         let item = self.next_item();
-        for sym in syms {
-            let new = Declared { module: self.own.clone(), sym: sym.clone(), fixity, at: self.at, item };
-            if let Some(d) = self.seen_decls(sym, prefix, self.at).next() {
-                return Err(twice(sym, d, &new));
+        for &sym in syms {
+            let new = Declared { module: self.own, sym, fixity, at: self.at, item };
+            if let Some(d) = self.seen_decls(&sym, prefix, self.at).next() {
+                return Err(twice(&sym, d, &new));
             }
             std::sync::Arc::make_mut(&mut self.declared).push(new);
         }
@@ -257,7 +264,7 @@ impl Space {
 
     /// Records that the import at the item read opens the module `m`; an error where that
     /// makes two declarations of one operator seen.
-    pub(crate) fn open_here(&mut self, m: &str) -> Result<(), String> {
+    pub(crate) fn open_here(&mut self, m: Sym) -> Result<(), String> {
         let at = self.at;
         for d in self.declared.iter().filter(|d| d.module == m) {
             let prefix = d.fixity.assoc == Assoc::Prefix;
@@ -265,17 +272,17 @@ impl Space {
                 return Err(twice(&d.sym, o, d));
             }
         }
-        self.opened_at.push((self.own.clone(), m.to_string(), at));
+        self.opened_at.push((self.own, m, at));
         Ok(())
     }
 
     /// The declaration items of the module `m`, in the order of its source.
-    pub(crate) fn declarations_of(&self, m: &str) -> Vec<String> {
+    pub(crate) fn declarations_of(&self, m: Sym) -> Vec<String> {
         let mut items: Vec<(usize, Fixity, Vec<&str>)> = Vec::new();
         for d in self.declared.iter().filter(|d| d.module == m) {
             match items.iter_mut().find(|(i, ..)| *i == d.item) {
-                Some((.., syms)) => syms.push(&d.sym),
-                None => items.push((d.item, d.fixity, vec![&d.sym])),
+                Some((.., syms)) => syms.push(d.sym.as_str()),
+                None => items.push((d.item, d.fixity, vec![d.sym.as_str()])),
             }
         }
         let mut out: Vec<(usize, String)> = items.iter().map(|(i, f, syms)| (*i, f.item(&syms.join(" ")))).collect();
@@ -285,19 +292,24 @@ impl Space {
     }
 
     /// Whether the module `m` has been read.
-    pub fn is_loaded(&self, m: &str) -> bool {
-        self.loaded.iter().any(|(n, ..)| n == m)
+    pub fn is_loaded(&self, m: Sym) -> bool {
+        self.loaded.iter().any(|(n, ..)| *n == m)
+    }
+
+    /// Whether the module written `m` has been read.
+    pub(crate) fn is_loaded_text(&self, m: &str) -> bool {
+        self.loaded.iter().any(|(n, ..)| *n == m)
     }
 
     /// The modules whose `@junction` and `@convert` definitions apply at the sites of `m`:
     /// `m`, those every program opens, and those `m` reads, directly or through others.
-    pub(crate) fn read_by<'a>(&'a self, m: &'a str) -> Vec<&'a str> {
-        let mut out: Vec<&str> = std::iter::once(m).chain(core().iter().copied()).collect();
+    pub(crate) fn read_by(&self, m: Sym) -> Vec<Sym> {
+        let mut out: Vec<Sym> = std::iter::once(m).chain(core().iter().copied()).collect();
         let mut i = 0;
         while i < out.len() {
             let by = out[i];
-            for (_, r) in self.reads.iter().filter(|(b, _)| b == by) {
-                if !out.contains(&r.as_str()) {
+            for &(_, r) in self.reads.iter().filter(|(b, _)| *b == by) {
+                if !out.contains(&r) {
                     out.push(r);
                 }
             }
@@ -308,41 +320,43 @@ impl Space {
 
     /// The modules a name written without one is looked up in: its own first, then those it
     /// opened.
-    fn visible(&self) -> impl Iterator<Item = &str> {
-        std::iter::once(self.own.as_str()).chain(self.opened.iter().map(String::as_str).filter(move |m| *m != self.own))
+    fn visible(&self) -> impl Iterator<Item = Sym> + '_ {
+        std::iter::once(self.own).chain(self.opened.iter().copied().filter(move |m| *m != self.own))
     }
 
     /// Whether the module `m` has the name `n`: a built-in declared there, or a definition.
-    pub fn has(&self, m: &str, n: &str) -> bool {
-        self.defined.get(n).is_some_and(|ms| ms.iter().any(|x| x == m)) || self.is_loaded(m) && super::builtins::modules_of(n).contains(&m)
+    pub fn has(&self, m: Sym, n: Sym) -> bool {
+        self.defined.get(&n).is_some_and(|ms| ms.contains(&m)) || self.is_loaded(m) && super::builtins::modules_of(&n).iter().any(|b| m == *b)
     }
 
     /// Records that the module `m` defines `n`.
-    pub(crate) fn define(&mut self, m: &str, n: &str) {
+    pub(crate) fn define(&mut self, m: Sym, n: Sym) {
         RESOLVED.with(|r| r.borrow_mut().forget(m, n));
-        if !self.defined.get(n).is_some_and(|ms| ms.iter().any(|x| x == m)) {
-            std::sync::Arc::make_mut(&mut self.defined).entry(n.to_string()).or_default().push(m.to_string());
+        if !self.defined.get(&n).is_some_and(|ms| ms.contains(&m)) {
+            std::sync::Arc::make_mut(&mut self.defined).entry(n).or_default().push(m);
         }
     }
 
     /// Records the alias `a` and its tags, which the module `m` defines.
-    pub(crate) fn add_alias(&mut self, m: &str, a: std::sync::Arc<super::sums::Alias>) {
-        std::sync::Arc::make_mut(&mut self.types).entry(a.name.clone()).or_default().push(m.to_string());
+    pub(crate) fn add_alias(&mut self, m: Sym, a: std::sync::Arc<super::sums::Alias>) {
+        std::sync::Arc::make_mut(&mut self.types).entry(a.name).or_default().push(m);
         for (i, t) in a.tags.iter().enumerate() {
-            self.define(m, &t.name);
-            std::sync::Arc::make_mut(&mut self.tags).insert(full(m, &t.name), (a.clone(), i));
+            self.define(m, t.name);
+            std::sync::Arc::make_mut(&mut self.tags).insert(Full::new(m, t.name), (a.clone(), i));
         }
         std::sync::Arc::make_mut(&mut self.aliases).insert(a.full(), a);
     }
 
     /// Records the trait `t` and its methods, which the module `m` defines.
-    pub(crate) fn add_trait(&mut self, m: &str, t: std::sync::Arc<super::traits::Trait>) {
-        std::sync::Arc::make_mut(&mut self.types).entry(t.name.clone()).or_default().push(m.to_string());
+    pub(crate) fn add_trait(&mut self, m: Sym, t: std::sync::Arc<super::traits::Trait>) {
+        let name = t.name;
+        std::sync::Arc::make_mut(&mut self.types).entry(name).or_default().push(m);
         for b in &t.methods {
-            self.define(m, b.name);
-            std::sync::Arc::make_mut(&mut self.methods).insert(full(m, b.name), b.clone());
+            let n = b.name;
+            self.define(m, n);
+            std::sync::Arc::make_mut(&mut self.methods).insert(Full::new(m, n), b.clone());
         }
-        std::sync::Arc::make_mut(&mut self.traits).insert(t.full(), t);
+        std::sync::Arc::make_mut(&mut self.traits).insert(Full::new(t.module, name), t);
     }
 
     /// Records the implementation `i`.
@@ -351,156 +365,145 @@ impl Space {
     }
 
     /// How the full name of the trait `f` is written here, as `shown_type`.
-    pub fn shown_trait(&self, f: &str) -> String {
-        let (m, n) = split(f);
-        let having = self.types.get(n).map_or(&[][..], Vec::as_slice);
-        match self.visible().any(|v| v == m) && self.visible().filter(|v| having.iter().any(|x| x == v)).all(|v| v == m) {
+    pub fn shown_trait(&self, f: Full) -> String {
+        let (m, n) = (f.module, f.name);
+        let having = self.types.get(&n).map_or(&[][..], Vec::as_slice);
+        match self.visible().any(|v| v == m) && self.visible().filter(|v| having.contains(v)).all(|v| v == m) {
             true => n.to_string(),
             false => f.to_string(),
         }
     }
 
     /// The full name of the alias the written name `w` stands for, as `resolve` for functions.
-    pub fn resolve_type(&self, w: &str) -> Result<Option<String>, String> {
-        let having = |n: &str| self.types.get(n).map_or(&[][..], Vec::as_slice);
-        let Some((m, n)) = qualified(w) else {
-            let found: Vec<&str> = self.visible().filter(|m| having(w).iter().any(|x| x == m)).collect();
+    pub fn resolve_type(&self, w: Sym) -> Result<Option<Full>, String> {
+        let having = |n: Sym| self.types.get(&n).map_or(&[][..], Vec::as_slice);
+        let Some((m, n)) = split_sym(w) else {
+            let found: Vec<Full> = self.visible().filter(|m| having(w).contains(m)).map(|m| Full::new(m, w)).collect();
             return match found[..] {
                 [] => Ok(None),
-                [m] => Ok(Some(full(m, w))),
-                _ => {
-                    let found: Vec<String> = found.iter().map(|m| full(m, w)).collect();
-                    let (last, rest) = found.split_last().unwrap();
-                    Err(format!("{w} is ambiguous: {} and {last} are both visible; write one of them", rest.join(", ")))
-                }
+                [f] => Ok(Some(f)),
+                _ => Err(ambiguous(w, &found)),
             };
         };
         if !self.is_loaded(m) && m != self.own {
-            return Err(super::warn::unknown(format!("no module {m}"), m, self.modules()));
+            return Err(super::warn::unknown(format!("no module {m}"), &m, self.modules().map(Sym::as_str)));
         }
-        Ok(having(n).iter().any(|x| x == m).then(|| w.to_string()))
+        Ok(having(n).contains(&m).then_some(Full::new(m, n)))
     }
 
     /// The full name of the tag the written name `w` stands for, as `resolve` among tags alone.
-    pub fn resolve_tag(&self, w: &str) -> Result<Option<String>, String> {
-        let Some((m, _)) = qualified(w) else {
-            let found: Vec<String> =
-                self.visible().map(|m| full(m, w)).filter(|f| self.tags.contains_key(f)).collect();
-            return match &found[..] {
+    pub fn resolve_tag(&self, w: Sym) -> Result<Option<Full>, String> {
+        let Some((m, n)) = split_sym(w) else {
+            let found: Vec<Full> = self.visible().map(|m| Full::new(m, w)).filter(|f| self.tags.contains_key(f)).collect();
+            return match found[..] {
                 [] => Ok(None),
-                [f] => Ok(Some(f.clone())),
-                [rest @ .., last] => Err(format!(
-                    "{w} is ambiguous: {} and {last} are both visible; write one of them",
-                    rest.join(", ")
-                )),
+                [f] => Ok(Some(f)),
+                _ => Err(ambiguous(w, &found)),
             };
         };
         if !self.is_loaded(m) && m != self.own {
-            return Err(super::warn::unknown(format!("no module {m}"), m, self.modules()));
+            return Err(super::warn::unknown(format!("no module {m}"), &m, self.modules().map(Sym::as_str)));
         }
-        Ok(self.tags.contains_key(w).then(|| w.to_string()))
+        let f = Full::new(m, n);
+        Ok(self.tags.contains_key(&f).then_some(f))
     }
 
     /// The aliases seen here as written with their parameters, `(list a)`, in the order read;
     /// not the `@postfix` one, which is written `X?`.
     pub fn seen_aliases(&self) -> Vec<String> {
-        let mut all: Vec<&std::sync::Arc<super::sums::Alias>> = self.aliases.values().filter(|a| self.visible().any(|v| v == a.module) && !super::sums::is_postfix(&a.full())).collect();
+        let mut all: Vec<&std::sync::Arc<super::sums::Alias>> = self.aliases.values().filter(|a| self.visible().any(|v| v == a.module) && !super::sums::is_postfix_alias(a.full())).collect();
         all.sort_by_key(|a| a.seq);
         all.iter().map(|a| a.shown()).collect()
     }
 
     /// How the full name of the alias `f` is written here: short where its module is seen
     /// here and no other module seen here has an alias of its name.
-    pub fn shown_type(&self, f: &str) -> String {
-        let (m, n) = split(f);
-        let having = self.types.get(n).map_or(&[][..], Vec::as_slice);
-        match !self.aliases.contains_key(f) || self.visible().any(|v| v == m) && self.visible().filter(|v| having.iter().any(|x| x == v)).all(|v| v == m) {
+    pub fn shown_type(&self, f: Full) -> String {
+        let (m, n) = (f.module, f.name);
+        let having = self.types.get(&n).map_or(&[][..], Vec::as_slice);
+        match !self.aliases.contains_key(&f) || self.visible().any(|v| v == m) && self.visible().filter(|v| having.contains(v)).all(|v| v == m) {
             true => n.to_string(),
             false => f.to_string(),
         }
     }
 
     /// The modules seen here that have `n`.
-    fn having<'a>(&'a self, n: &'a str) -> impl Iterator<Item = &'a str> {
-        let defined = self.defined.get(n).map_or(&[][..], Vec::as_slice);
-        let built = super::builtins::modules_of(n);
+    fn having(&self, n: Sym) -> impl Iterator<Item = Sym> + '_ {
+        let defined = self.defined.get(&n).map_or(&[][..], Vec::as_slice);
+        let built = super::builtins::modules_of(&n);
         let any = !defined.is_empty() || !built.is_empty();
-        self.visible().filter(move |m| any && (defined.iter().any(|x| x == m) || built.contains(m) && self.is_loaded(m)))
+        self.visible().filter(move |m| any && (defined.contains(m) || built.iter().any(|b| *m == *b) && self.is_loaded(*m)))
     }
 
     /// Whether a module seen here has `n`.
-    pub fn sees(&self, n: &str) -> bool {
+    pub fn sees(&self, n: Sym) -> bool {
         self.having(n).next().is_some()
     }
 
     /// The full names `n` written without a module stands for here.
-    pub fn candidates(&self, n: &str) -> Vec<String> {
-        self.having(n).map(|m| full(m, n)).collect()
+    pub fn candidates(&self, n: Sym) -> Vec<Full> {
+        self.having(n).map(|m| Full::new(m, n)).collect()
     }
 
     /// Every module read, by name.
-    fn modules(&self) -> impl Iterator<Item = &str> {
-        self.loaded.iter().map(|(m, ..)| m.as_str())
+    fn modules(&self) -> impl Iterator<Item = Sym> + '_ {
+        self.loaded.iter().map(|(m, ..)| *m)
     }
 
-    /// The names of the module `m`, built in or defined.
-    fn members(&self, m: &str) -> Vec<String> {
-        let mut out: Vec<String> = super::builtins::all().iter().filter(|s| s.module == m && !s.is_op()).map(|s| s.name.clone()).collect();
-        out.extend(self.defined.iter().filter(|(_, ms)| ms.iter().any(|x| x == m)).map(|(n, _)| n.clone()));
-        out.sort();
+    /// The names of the module `m`, built in or defined, in the order of their texts.
+    fn members(&self, m: Sym) -> Vec<Sym> {
+        let mut out: Vec<Sym> = super::builtins::all().iter().filter(|s| m == s.module.as_str() && !s.is_op()).map(|s| s.name).collect();
+        out.extend(self.defined.iter().filter(|(_, ms)| ms.contains(&m)).map(|(n, _)| *n));
+        out.sort_by(|a, b| a.as_str().cmp(b.as_str()));
         out
     }
 
     /// The names of every module read, built in or defined, each as it is written here.
     pub(crate) fn written_names(&self) -> Vec<String> {
-        self.modules().flat_map(|m| self.members(m).into_iter().map(move |n| self.shown(m, &n))).collect()
+        self.modules().flat_map(|m| self.members(m).into_iter().map(move |n| self.shown(m, n))).collect()
     }
 
     /// The full name the written name `w` stands for: `M.n` for a module read that has `n`,
     /// else the one module seen here that has `n`; `None` where none does. An error for an
     /// unknown module, a name its module lacks, or a name in more than one module seen here.
-    pub fn resolve(&self, w: &str) -> Result<Option<String>, String> {
-        let Some((m, n)) = qualified(w) else {
+    pub fn resolve(&self, w: Sym) -> Result<Option<Full>, String> {
+        let Some((m, n)) = split_sym(w) else {
             let mut found = self.having(w);
             return match (found.next(), found.next()) {
                 (None, _) => Ok(None),
-                (Some(m), None) => Ok(Some(full(m, w))),
-                _ => {
-                    let found = self.candidates(w);
-                    let (last, rest) = found.split_last().unwrap();
-                    Err(format!("{w} is ambiguous: {} and {last} are both visible; write one of them", rest.join(", ")))
-                }
+                (Some(m), None) => Ok(Some(Full::new(m, w))),
+                _ => Err(ambiguous(w, &self.candidates(w))),
             };
         };
         if !self.is_loaded(m) {
-            return Err(super::warn::unknown(format!("no module {m}"), m, self.modules()));
+            return Err(super::warn::unknown(format!("no module {m}"), &m, self.modules().map(Sym::as_str)));
         }
         if !self.has(m, n) {
             let members = self.members(m);
-            let near = super::warn::unknown(String::new(), n, members.iter().map(String::as_str));
+            let near = super::warn::unknown(String::new(), &n, members.iter().map(|s| s.as_str()));
             return Err(match near.strip_prefix("; did you mean ") {
                 Some(g) => format!("{m} has no {n}; did you mean {m}.{g}"),
                 None => format!("{m} has no {n}"),
             });
         }
-        Ok(Some(w.to_string()))
+        Ok(Some(Full::new(m, n)))
     }
 
     /// How the full name `M.n` is written here: `n` where `M` is seen here and no other module
     /// seen here has `n`, else in full.
-    pub fn shown(&self, m: &str, n: &str) -> String {
-        let w = super::lexer::written_name(n);
+    pub fn shown(&self, m: Sym, n: Sym) -> String {
+        let w = super::lexer::written_name(&n);
         match m.is_empty() || self.visible().any(|v| v == m) && self.having(n).all(|c| c == m) {
             true => w.to_string(),
-            false => full(m, w),
+            false => full_text(&m, w),
         }
     }
 
     /// How the head of a definition of `M.n` is written here: `n` in the module of the text
     /// read, which a definition written without a module defines.
-    pub fn shown_defined(&self, m: &str, n: &str) -> String {
-        let n = super::lexer::written_name(n);
-        if m == self.own || m.is_empty() { n.to_string() } else { full(m, n) }
+    pub fn shown_defined(&self, m: Sym, n: Sym) -> String {
+        let n = super::lexer::written_name(&n);
+        if m == self.own || m.is_empty() { n.to_string() } else { full_text(&m, n) }
     }
 
     /// What a name `n` written without a module that names nothing here may be: a name of a
@@ -510,12 +513,21 @@ impl Space {
         if qualified(n).is_some() {
             return None;
         }
-        if let Some(m) = self.modules().find(|m| self.has(m, n) && !self.visible().any(|v| v == *m)) {
+        if let Some(s) = Sym::find(n)
+            && let Some(m) = self.modules().find(|m| self.has(*m, s) && !self.visible().any(|v| v == *m))
+        {
             return Some(format!("{n} is not opened: write {m}.{n}"));
         }
-        let m = super::builtins::modules_of(n).iter().find(|m| !self.is_loaded(m))?;
+        let m = super::builtins::modules_of(n).iter().find(|m| !self.is_loaded_text(m))?;
         Some(format!("{n} is {m}.{n}, which this program does not import: (import \"{m}\")"))
     }
+}
+
+/// The error of the name `w` written without a module standing for each of `found`.
+fn ambiguous(w: Sym, found: &[Full]) -> String {
+    let found: Vec<String> = found.iter().map(Full::to_string).collect();
+    let (last, rest) = found.split_last().unwrap();
+    format!("{w} is ambiguous: {} and {last} are both visible; write one of them", rest.join(", "))
 }
 
 /// The error of two declarations `a` and `b` of the operator `sym` seen in one place.
@@ -535,18 +547,18 @@ pub fn qualified(w: &str) -> Option<(&str, &str)> {
     w.split_once('.').filter(|(m, n)| m.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && !n.is_empty())
 }
 
-/// `m.n`.
-pub fn full(m: &str, n: &str) -> String {
+/// The module and name of the name `w` written `M.n` (`qualified`).
+pub(crate) fn split_sym(w: Sym) -> Option<(Sym, Sym)> {
+    qualified(&w).map(|(m, n)| (Sym::of(m), Sym::of(n)))
+}
+
+/// `m.n` written out, for the declarations whose names are texts.
+pub fn full_text(m: &str, n: &str) -> String {
     let mut f = String::with_capacity(m.len() + 1 + n.len());
     f.push_str(m);
     f.push('.');
     f.push_str(n);
     f
-}
-
-/// Whether `f` is `m.n`.
-pub fn is_full(f: &str, m: &str, n: &str) -> bool {
-    f.len() == m.len() + 1 + n.len() && f.starts_with(m) && f[m.len()..].starts_with('.') && f.ends_with(n)
 }
 
 /// The module and name of the full name `f`; no module for a name without one.
@@ -578,7 +590,7 @@ pub(crate) fn read_at(at: Place) {
 }
 
 /// Records that the module `m` of the parse under way defines `n`.
-pub(crate) fn define(m: &str, n: &str) {
+pub(crate) fn define(m: Sym, n: Sym) {
     parsed_mut(|p| p.space.define(m, n));
 }
 
@@ -593,31 +605,19 @@ pub(crate) fn parsed_mut<R>(f: impl FnOnce(&mut Parsed) -> R) -> R {
     })
 }
 
-/// What `resolve` found for each name written, and the last name it was asked for.
+/// What `resolve` found for each name written.
 struct Resolved {
-    found: FastMap<String, Option<std::rc::Rc<str>>>,
-    last: String,
-    last_found: Option<Option<std::rc::Rc<str>>>,
+    found: FastMap<Sym, Option<Full>>,
 }
 
 impl Resolved {
-    fn get(&mut self, w: &str) -> Option<Option<std::rc::Rc<str>>> {
-        if self.last_found.is_some() && self.last == w {
-            return self.last_found.clone();
-        }
-        let f = self.found.get(w)?.clone();
-        self.last.clear();
-        self.last.push_str(w);
-        self.last_found = Some(f.clone());
-        Some(f)
-    }
-
     /// Forgets what a lookup of `n` or `m.n` found.
-    fn forget(&mut self, m: &str, n: &str) {
-        self.last_found = None;
+    fn forget(&mut self, m: Sym, n: Sym) {
         if !self.found.is_empty() {
-            self.found.remove(n);
-            self.found.remove(&full(m, n));
+            self.found.remove(&n);
+            if let Some(w) = Sym::find_fmt(format_args!("{}", Full::new(m, n))) {
+                self.found.remove(&w);
+            }
         }
     }
 }
@@ -625,21 +625,17 @@ impl Resolved {
 thread_local! {
     /// What `resolve` found since the modules of the parse under way were last replaced or
     /// changed other than by `Space::define`, which forgets its name.
-    static RESOLVED: std::cell::RefCell<Resolved> = const { std::cell::RefCell::new(Resolved { found: std::collections::HashMap::with_hasher(std::hash::BuildHasherDefault::new()), last: String::new(), last_found: None }) };
+    static RESOLVED: std::cell::RefCell<Resolved> = const { std::cell::RefCell::new(Resolved { found: std::collections::HashMap::with_hasher(std::hash::BuildHasherDefault::new()) }) };
 }
 
 /// Forgets what `resolve` found: the modules of the parse under way are replaced or change.
 pub(crate) fn forget_all() {
-    RESOLVED.with(|m| {
-        let mut m = m.borrow_mut();
-        m.found.clear();
-        m.last_found = None;
-    });
+    RESOLVED.with(|m| m.borrow_mut().found.clear());
 }
 
 /// The module of the text being read.
-pub fn own() -> String {
-    with(|s| s.own.clone())
+pub fn own() -> Sym {
+    with(|s| s.own)
 }
 
 thread_local! {
@@ -649,17 +645,15 @@ thread_local! {
 
 /// The full name `w` stands for, as `Space::resolve`; an error is kept for `checked`, which
 /// ends the item read with it.
-pub fn resolve(w: &str) -> Option<std::rc::Rc<str>> {
-    let r = match RESOLVED.with(|m| m.borrow_mut().get(w)) {
+pub fn resolve(w: Sym) -> Option<Full> {
+    let r = match RESOLVED.with(|m| m.borrow().found.get(&w).copied()) {
         Some(f) => Ok(f),
-        None => with(|s| s.resolve(w)).map(|f| {
-            let f: Option<std::rc::Rc<str>> = f.map(Into::into);
-            RESOLVED.with(|m| m.borrow_mut().found.insert(w.to_string(), f.clone()));
-            f
+        None => with(|s| s.resolve(w)).inspect(|f| {
+            RESOLVED.with(|m| m.borrow_mut().found.insert(w, *f));
         }),
     };
     let r = r.and_then(|f| match f {
-        Some(f) if super::builtins::converts_literals(&f) => Err(format!("{} converts literals; a program does not call it", split(&f).1)),
+        Some(f) if super::builtins::converts_literals(f) => Err(format!("{} converts literals; a program does not call it", f.name)),
         f => Ok(f),
     });
     match r {
@@ -687,38 +681,49 @@ pub fn checked<R>(f: impl FnOnce() -> Result<R, String>) -> Result<R, String> {
 /// The full name written as `w` where a definition stands: `M.n` for a name of a module `M`
 /// read where `M` has it or is the module of the text read, else `n` in the module of the
 /// text read.
-pub fn defined(w: &str) -> Result<String, String> {
-    with(|s| match qualified(w) {
-        None => Ok(full(&s.own, w)),
-        Some((m, _)) if m == s.own => Ok(w.to_string()),
-        Some((m, _)) if !s.is_loaded(m) => Err(super::warn::unknown(format!("no module {m}"), m, s.modules())),
+pub fn defined(w: Sym) -> Result<Full, String> {
+    with(|s| match split_sym(w) {
+        None => Ok(Full::new(s.own, w)),
+        Some((m, n)) if m == s.own => Ok(Full::new(m, n)),
+        Some((m, _)) if !s.is_loaded(m) => Err(super::warn::unknown(format!("no module {m}"), &m, s.modules().map(Sym::as_str))),
         Some((m, n)) if !s.has(m, n) => Err(format!("{m} has no {n}: a program defines new names only in its own module")),
-        Some(_) => Ok(w.to_string()),
+        Some((m, n)) => Ok(Full::new(m, n)),
     })
 }
 
+/// The built-in function of the full name `f`: a declared one, a tag's constructor or a method.
+pub(crate) fn builtin_of(f: Full) -> Option<super::builtins::BuiltinRef> {
+    super::builtins::index(f).and_then(|_| super::builtins::builtin(f))
+        .or_else(|| super::sums::ctor_of(f))
+        .or_else(|| with(|s| s.methods.get(&f).cloned()))
+}
+
 /// The built-in function `w` names.
-pub fn builtin(w: &str) -> Option<super::builtins::BuiltinRef> {
-    super::builtins::builtin(&resolve(w)?)
+pub fn builtin(w: Sym) -> Option<super::builtins::BuiltinRef> {
+    builtin_of(resolve(w)?)
 }
 
 /// The declaration of the built-in function `w` names.
-pub fn get(w: &str) -> Option<super::builtins::SigOf> {
-    super::builtins::get(&resolve(w)?)
+pub fn get(w: Sym) -> Option<super::builtins::SigOf> {
+    let f = resolve(w)?;
+    builtin_of(f)?;
+    super::builtins::get(f)
 }
 
 /// The step a built-in function `w` names called without arguments is.
-pub fn step(w: &str) -> Option<super::ast::Pipe> {
-    super::builtins::resolve(&resolve(w)?)
+pub fn step(w: Sym) -> Option<super::ast::Pipe> {
+    let f = resolve(w)?;
+    builtin_of(f)?;
+    super::builtins::resolve(f)
 }
 
 /// How the full name of module `m` and name `n` is written in the parse under way.
-pub fn shown(m: &str, n: &str) -> String {
+pub fn shown(m: Sym, n: Sym) -> String {
     with(|s| s.shown(m, n))
 }
 
 /// How the head of a definition of `m.n` is written in the parse under way.
-pub fn shown_defined(m: &str, n: &str) -> String {
+pub fn shown_defined(m: Sym, n: Sym) -> String {
     with(|s| s.shown_defined(m, n))
 }
 

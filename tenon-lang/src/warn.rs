@@ -1,8 +1,9 @@
 //! Warnings about parts of the pipelines that do nothing.
 
-use super::ast::{Pipe, Slot, show, written};
+use super::ast::{Pipe, Slot, show};
 use super::defs::show_def;
 use super::program::Compiled;
+use super::sym::Name;
 use super::vars::{parsing, var, var_names};
 
 impl Compiled {
@@ -37,32 +38,33 @@ impl Compiled {
 
     fn def_warnings(&self, defs: &[(String, super::check::Uses)], globals: &[&str], out: &mut Vec<String>) {
         for (name, uses) in defs {
-            let mut unread: Vec<&String> = uses.bound.iter().filter(|r| !uses.reads.contains(r) && (!r.contains('#') || super::sums::branch_local(r))).collect();
+            let mut unread: Vec<&Name> = uses.bound.iter().filter(|r| !uses.reads.contains(r) && (!r.is_fresh() || super::sums::branch_local(**r))).collect();
             unread.dedup();
-            out.extend(unread.into_iter().map(|r| format!("{name}: {} {} is bound and never read", uses.kind(r), super::ast::written(r))));
+            out.extend(unread.into_iter().map(|r| format!("{name}: {} {} is bound and never read", uses.kind(*r), r.written())));
             out.extend(uses.idle_cases.iter().map(|c| format!("{name}: the branch _ of case covers no tag: {c}")));
-            let own = |r: &&String| !r.contains('#') || super::sums::branch_local(r);
-            let mut dead: Vec<&String> = Vec::new();
+            let own = |r: &&Name| !r.is_fresh() || super::sums::branch_local(**r);
+            let mut dead: Vec<&Name> = Vec::new();
             for r in uses.dead.iter().filter(own) {
-                if !dead.iter().any(|d| written(d) == written(r)) {
+                if !dead.iter().any(|d| d.written() == r.written()) {
                     dead.push(r);
                 }
             }
             out.extend(dead.iter().map(|r| {
-                let (kind, r) = (uses.kind(r), written(r));
+                let (kind, r) = (uses.kind(**r), r.written());
                 format!("{name}: {kind} {r} is bound again before its value is read")
             }));
-            out.extend(uses.idle_assign.iter().map(|t| format!("{name}: {} {t} is bound and never read", uses.kind(t))));
+            out.extend(uses.idle_assign.iter().map(|t| format!("{name}: {} {t} is bound and never read", uses.kind_text(t))));
             out.extend(uses.reassigned.iter().map(|v| format!("{name}: {v} is assigned again before anything reads it")));
             out.extend(uses.dropping.iter().map(|v| format!("{name}: {v} does not read the previous step's output, which is dropped")));
-            let params = self.defs.iter().find(|d| d.is(name)).map_or_else(Vec::new, |d| d.bound());
-            let locals = uses.bound.iter().filter(|r| !params.contains(r) && own(r));
-            let mut locals: Vec<(&str, &String)> = locals.map(|r| (written(r), r)).collect();
-            locals.sort();
+            let full = super::sym::Full::find(name);
+            let params = self.defs.iter().find(|d| full == Some(d.full())).map_or_else(Vec::new, |d| d.bound());
+            let locals = uses.bound.iter().filter(|r| !params.iter().any(|p| **r == *p) && own(r));
+            let mut locals: Vec<(&str, &Name)> = locals.map(|r| (r.written(), r)).collect();
+            locals.sort_by(|a, b| a.0.cmp(b.0).then_with(|| a.1.to_string().cmp(&b.1.to_string())));
             locals.dedup_by(|a, b| a.0 == b.0);
             for (r, bound) in locals {
                 if let Some(g) = globals.iter().find(|g| near(r, g)) {
-                    let kind = uses.kind(bound);
+                    let kind = uses.kind(*bound);
                     let new = format!("{kind} {r} is a new local variable");
                     out.push(format!("{name}: {new}; did you mean {g}?"));
                 }
@@ -86,7 +88,7 @@ impl Compiled {
     /// the program writes them.
     pub(crate) fn unread_globals(&self) -> Vec<String> {
         let own = &self.globals.space.own;
-        let defined: Vec<usize> = self.globals.vars[self.default_globals..].iter().copied().filter(|i| var(*i).module == own).collect();
+        let defined: Vec<usize> = self.globals.vars[self.default_globals..].iter().copied().filter(|i| var(*i).module == *own).collect();
         if defined.is_empty() {
             return Vec::new();
         }

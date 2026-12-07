@@ -1,6 +1,7 @@
 //! The types of Tenon and the signatures of functions: `Ty`, `Param`, `Sig`.
 
 use super::rep::Carrier;
+use super::sym::{Full, Sym};
 use std::fmt;
 use std::sync::{Arc, LazyLock};
 
@@ -8,10 +9,10 @@ use std::sync::{Arc, LazyLock};
 /// `(foreign (NAME PARAM ...) CARRIER)`.
 #[derive(Debug)]
 pub struct ForeignType {
-    pub name: String,
-    pub params: Vec<String>,
+    pub name: Sym,
+    pub params: Vec<Sym>,
     pub carrier: Carrier,
-    pub module: &'static str,
+    pub module: Sym,
     pub doc: String,
     /// The spelling it has: `[X]` (`@brackets`).
     pub spelling: Option<Spelling>,
@@ -68,8 +69,8 @@ impl ForeignType {
     /// `NAME`, or `(NAME PARAM ...)`.
     fn written(&self) -> String {
         match self.params.is_empty() {
-            true => self.name.clone(),
-            false => format!("({} {})", self.name, self.params.join(" ")),
+            true => self.name.to_string(),
+            false => format!("({} {})", self.name, self.params.iter().map(|p| p.as_str()).collect::<Vec<_>>().join(" ")),
         }
     }
 }
@@ -87,7 +88,7 @@ pub(crate) fn read_foreign_types() -> Result<(), String> {
 static FOREIGN: LazyLock<Result<Vec<ForeignType>, String>> = LazyLock::new(|| {
     let mut out: Vec<ForeignType> = Vec::new();
     for s in super::registry::installed().sources() {
-        let module = s.module;
+        let module = Sym::of_static(s.module);
         for (n, doc, item) in &s.items.foreign {
             out.push(foreign_type(item, module, doc.clone(), &out).map_err(|e| format!("the source of {module}: line {n}: {e}"))?);
         }
@@ -100,10 +101,10 @@ static FOREIGN: LazyLock<Result<Vec<ForeignType>, String>> = LazyLock::new(|| {
 
 /// The foreign type the item `item` of the source of `module` declares, after the types
 /// `before`.
-pub(crate) fn foreign_type(item: &str, module: &'static str, doc: Option<String>, before: &[ForeignType]) -> Result<ForeignType, String> {
+pub(crate) fn foreign_type(item: &str, module: Sym, doc: Option<String>, before: &[ForeignType]) -> Result<ForeignType, String> {
     let super::reader::ForeignItem { attrs, name, params, carrier, .. } = super::reader::foreign_item(&super::lexer::lex(item)?)?;
     let doc = doc.ok_or_else(|| format!("{name} has no description: write one comment line right before it"))?;
-    if before.iter().any(|t| name == t.name.as_str()) {
+    if before.iter().any(|t| name == t.name) {
         return Err(format!("type {name} is declared twice"));
     }
     if let Some(p) = params.iter().enumerate().find(|(i, p)| !(p.len() == 1 && p.as_bytes()[0].is_ascii_lowercase()) || params[..*i].contains(p)).map(|(_, p)| p) {
@@ -128,7 +129,7 @@ pub(crate) fn foreign_type(item: &str, module: &'static str, doc: Option<String>
         }
         spelling = Some(l);
     }
-    Ok(ForeignType { name: name.to_string(), params: params.iter().map(|p| p.to_string()).collect(), carrier, module, doc, spelling })
+    Ok(ForeignType { name, params, carrier, module, doc, spelling })
 }
 
 /// A foreign type, by its place in `foreign_types`.
@@ -136,8 +137,8 @@ pub(crate) fn foreign_type(item: &str, module: &'static str, doc: Option<String>
 pub struct Elem(u8);
 
 impl Elem {
-    pub fn name(self) -> &'static str {
-        &self.ty().name
+    pub fn name(self) -> Sym {
+        self.ty().name
     }
 
     /// Its declaration.
@@ -280,7 +281,7 @@ impl Ty {
     }
 
     /// The name of a foreign type (`term`, `num`, `array`).
-    pub fn foreign_name(&self) -> Option<&'static str> {
+    pub fn foreign_name(&self) -> Option<Sym> {
         match self {
             Ty::Foreign(e, _) => Some(e.name()),
             _ => None,
@@ -735,7 +736,7 @@ impl<'s> TypeReader<'s, '_> {
             return Ok(None);
         }
         if let Some((this, n)) = self.this
-            && (w == this || super::names::split(w).1 == this && super::names::split(w).0 == super::names::own())
+            && (w == this || super::names::split(w).1 == this && super::names::own() == super::names::split(w).0)
         {
             return Ok(Some(Named::This(n)));
         }
@@ -744,14 +745,22 @@ impl<'s> TypeReader<'s, '_> {
 
     /// The alias `n` given the arguments `args`, written from `start` on.
     fn applied_alias(&mut self, n: Named, args: Vec<Ty>, start: usize) -> Result<Ty, String> {
-        let found = self.s[start..self.at].trim().to_string();
-        let (name, params) = match &n {
-            Named::This(k) => (self.this.unwrap().0.to_string(), self.vars.as_ref().map(|v| v.iter().take(*k).map(char::to_string).collect::<Vec<_>>()).unwrap_or_default()),
-            Named::Alias(a) => (super::sums::shown_alias(&a.full()), a.params.iter().map(char::to_string).collect()),
+        let count = match &n {
+            Named::This(k) => *k,
+            Named::Alias(a) => a.params.len(),
         };
-        if args.len() != params.len() {
+        let texts = || {
+            let found = self.s[start..self.at].trim().to_string();
+            let (name, params) = match &n {
+                Named::This(k) => (self.this.unwrap().0.to_string(), self.vars.as_ref().map(|v| v.iter().take(*k).map(char::to_string).collect::<Vec<_>>()).unwrap_or_default()),
+                Named::Alias(a) => (super::names::with(|s| s.shown_type(a.full())), a.params.iter().map(char::to_string).collect()),
+            };
             let written = if params.is_empty() { name.clone() } else { format!("({name} {})", params.join(" ")) };
-            return Err(match params.len() {
+            (found, name, written)
+        };
+        if args.len() != count {
+            let (found, name, written) = texts();
+            return Err(match count {
                 0 => format!("{name} has no type parameters; found {found}"),
                 1 => format!("{name} has 1 type parameter, as in {written}; found {found}"),
                 k => format!("{name} has {k} type parameters, as in {written}; found {found}"),
@@ -760,7 +769,7 @@ impl<'s> TypeReader<'s, '_> {
         match n {
             Named::This(_) => {
                 if args.iter().enumerate().any(|(i, t)| *t != Ty::Var(i as u32)) {
-                    let written = if params.is_empty() { name.clone() } else { format!("({name} {})", params.join(" ")) };
+                    let (found, name, written) = texts();
                     return Err(format!("{name} refers to itself as {found}; a recursive type refers to itself with its parameters as written: {written}"));
                 }
                 self.recursive = true;
@@ -852,7 +861,7 @@ pub enum Rep {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Param {
-    pub name: String,
+    pub name: Sym,
     pub ty: Ty,
     pub rep: Rep,
     /// `@tail` on a function parameter of an `extern`: the built-in's result is what a call of
@@ -885,9 +894,9 @@ impl fmt::Display for Param {
 /// The signature of a built-in function.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sig {
-    pub name: String,
+    pub name: Sym,
     /// The module that declares or defines it.
-    pub module: String,
+    pub module: Sym,
     /// The parameters before the last one.
     pub params: Vec<Param>,
     /// The last parameter, which the previous step's output fills where a call leaves it out;
@@ -1055,7 +1064,11 @@ impl Sig {
 
     /// `MODULE.NAME`.
     pub(crate) fn full(&self) -> String {
-        super::names::full(&self.module, &self.name)
+        self.full_name().to_string()
+    }
+
+    pub fn full_name(&self) -> Full {
+        Full::new(self.module, self.name)
     }
 
     /// The declaration as its source writes it.
@@ -1147,7 +1160,7 @@ pub(crate) fn where_text(ws: &super::traits::Wheres, names: &mut Vec<u32>) -> St
 /// `(NAME PARAM:TYPE ... LAST:TYPE) RESULT`, the name as the parse under way writes it.
 impl fmt::Display for Sig {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        let name = if self.module.is_empty() { self.name.clone() } else { super::names::shown(&self.module, &self.name) };
+        let name = if self.module.is_empty() { self.name.to_string() } else { super::names::shown(self.module, self.name) };
         f.write_str(&self.written(&name))
     }
 }

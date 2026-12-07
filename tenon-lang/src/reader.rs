@@ -57,7 +57,7 @@ pub(crate) fn definition<'t>(toks: &'t [Tok<'t>], s: &str) -> Result<DefItem<'t>
     r.expect(Tok::Close, ")")?;
     r.end()?;
     if let Some(role) = head.role {
-        let written: Vec<_> = std::iter::once(&head.name).chain(&head.params).cloned().collect();
+        let written: Vec<_> = std::iter::once(&head.name).chain(&head.params).map(|s| s.as_str()).collect();
         let what = format!("def {} ({})", role.attr(), written.join(" "));
         if head.params.len() != role.arity() {
             return Err(format!("{what}: {}", role.shape()));
@@ -682,7 +682,7 @@ impl<'t> Reader<'t> {
         let mut items: Vec<Syn<'t>> = Vec::new();
         while starts_item(self.peek()) {
             let pattern = match items.first().map(|x| &x.node) {
-                Some(Node::Name("case")) => items.len() % 2 == 1,
+                Some(Node::Name(n)) if *n == "case" => items.len() % 2 == 1,
                 _ => self.pattern,
             };
             let outer = std::mem::replace(&mut self.pattern, pattern);
@@ -718,15 +718,16 @@ impl<'t> Reader<'t> {
             && self.rest.is_none()
             && self.typed_at(self.at + 1)
         {
+            let s = self.sym_at(self.at, n);
             self.bump();
             self.type_sym(":");
             let t = self.type_text()?;
             if self.pattern && matches!(self.peek(), Some(Tok::Close | Tok::Comma)) {
-                return Ok(Syn { node: Node::Typed(n, t), at });
+                return Ok(Syn { node: Node::Typed(s, t), at });
             }
             self.expect(Tok::Assign, || format!("= after {n}:{t}"))?;
             let rhs = self.rhs()?;
-            return Ok(Syn { node: Node::Assign(Lhs::Typed(n, t), Box::new(rhs)), at });
+            return Ok(Syn { node: Node::Assign(Lhs::Typed(s, t), Box::new(rhs)), at });
         }
         if let Some(names) = self.typed_names() {
             self.bump();
@@ -738,7 +739,7 @@ impl<'t> Reader<'t> {
             return Ok(e);
         }
         let lhs = match &e.node {
-            Node::Name(n) => Lhs::Name(n),
+            Node::Name(n) => Lhs::Name(*n),
             Node::Tuple(ps) => Lhs::Names(self.names(ps)?),
             _ => return Err(NO_ASSIGN.into()),
         };
@@ -749,7 +750,7 @@ impl<'t> Reader<'t> {
 
     /// `(a:TYPE, b, ...)` before `=`, a type written for some name, read up to the `=`;
     /// `None`, nothing read, for anything else.
-    fn typed_names(&mut self) -> Option<Vec<(&'t str, Option<String>)>> {
+    fn typed_names(&mut self) -> Option<Vec<(Sym, Option<String>)>> {
         let start = self.at;
         let names = self.typed_names_at();
         if names.is_none() {
@@ -759,7 +760,7 @@ impl<'t> Reader<'t> {
         names
     }
 
-    fn typed_names_at(&mut self) -> Option<Vec<(&'t str, Option<String>)>> {
+    fn typed_names_at(&mut self) -> Option<Vec<(Sym, Option<String>)>> {
         if self.peek() != Some(&Tok::Open) {
             return None;
         }
@@ -772,6 +773,7 @@ impl<'t> Reader<'t> {
                 return None;
             }
             let typed = self.typed_at(self.at + 1);
+            let s = self.sym_at(self.at, n);
             self.bump();
             let t = match typed {
                 true => {
@@ -780,7 +782,7 @@ impl<'t> Reader<'t> {
                 }
                 false => None,
             };
-            names.push((*n, t));
+            names.push((s, t));
             match self.peek() {
                 Some(Tok::Comma) => self.bump(),
                 Some(Tok::Close) => break,
@@ -792,7 +794,7 @@ impl<'t> Reader<'t> {
     }
 
     /// The names of `(a, b, ...) = ...`.
-    fn names(&self, ps: &[Pipeline<'t>]) -> Result<Vec<(&'t str, Option<String>)>, String> {
+    fn names(&self, ps: &[Pipeline<'t>]) -> Result<Vec<(Sym, Option<String>)>, String> {
         let mut names = Vec::new();
         for p in ps {
             match p.single() {
@@ -858,7 +860,7 @@ impl<'t> Reader<'t> {
             Some(Tok::Num(n)) => Node::Num(n),
             Some(Tok::Str(s)) => Node::Str(s),
             Some(Tok::Name(n)) if *n == "where" => return Err("a program writes no constraints: the check gives them".into()),
-            Some(Tok::Name(n)) => Node::Name(n),
+            Some(Tok::Name(n)) => Node::Name(self.sym_at(self.at, n)),
             Some(Tok::Open) => return self.paren(),
             _ => return Err(format!("expected an expression, found {}", self.found())),
         };
@@ -1100,7 +1102,7 @@ impl<'t> Reader<'t> {
     fn head(&mut self, s: &str, typed: bool) -> Result<Head, String> {
         self.expect(Tok::Open, "(def")?;
         let head = self.name("def")?;
-        let mut params: Vec<String> = Vec::new();
+        let mut params: Vec<Sym> = Vec::new();
         let mut types: Vec<Option<Ty>> = Vec::new();
         let mut role = None;
         let (kind, name) = match head.as_str() {
@@ -1145,7 +1147,7 @@ impl<'t> Reader<'t> {
                     name = prefixed(&name, "def")?;
                 }
                 while self.peek() != Some(&Tok::Close) {
-                    let n = self.name(|| format!("a parameter name or ) in (def ({} ...)", lexer::written_name(&name)))?;
+                    let n = self.name_sym(|| format!("a parameter name or ) in (def ({} ...)", lexer::written_name(&name)))?;
                     let ty = if self.type_sym(":") {
                         let t = self.type_text()?;
                         if !typed {
@@ -1166,7 +1168,7 @@ impl<'t> Reader<'t> {
                     types.push(ty);
                 }
                 self.bump();
-                (kind, name)
+                (kind, Sym::of(&name))
             }
             _ => return Err(format!("expected (def (NAME ...) body): {s}")),
         };
@@ -1250,13 +1252,13 @@ mod tests {
             Node::Str(_) => leaf("S"),
             Node::Name(n) | Node::Typed(n, _) => leaf(&full_name(n)),
             Node::Ops(_) | Node::Applied { .. } => leaf("E"),
-            Node::Paren(_) if x.head_name() == Some("case") => leaf("case"),
+            Node::Paren(_) if x.head_name().is_some_and(|n| n == "case") => leaf("case"),
             Node::Paren(p) => written(p),
             Node::Tuple(ps) => Shape::Tuple(ps.iter().map(written).collect()),
             Node::Assign(lhs, rhs) => {
                 let n = match lhs {
                     Lhs::Name(n) | Lhs::Typed(n, _) => full_name(n),
-                    Lhs::Names(ns) => ns.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(","),
+                    Lhs::Names(ns) => ns.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(","),
                 };
                 Shape::Assign(n, Box::new(item(rhs)))
             }
@@ -1274,13 +1276,13 @@ mod tests {
         if PARAMS.with(|p| p.borrow().iter().any(|q| q == n)) {
             return n.to_string();
         }
-        crate::names::with(|s| s.resolve(n)).ok().flatten().unwrap_or_else(|| n.to_string())
+        crate::names::with(|s| s.resolve(Sym::of(n))).ok().flatten().map_or_else(|| n.to_string(), |f| f.to_string())
     }
 
     fn slot(s: &Slot) -> String {
         match s {
-            Slot::Global(i) => var(*i).full(),
-            Slot::Local(n, _) | Slot::Param(_, n, _) => n.clone(),
+            Slot::Global(i) => var(*i).full().to_string(),
+            Slot::Local(n, _) | Slot::Param(_, n, _) => n.to_string(),
             Slot::Given(k) => format!("#{k}"),
         }
     }
@@ -1292,12 +1294,12 @@ mod tests {
         match p {
             Pipe::Lit(l) if l.written().starts_with('"') => leaf("S"),
             Pipe::Lit(_) => leaf("N"),
-            Pipe::Name(n) => leaf(n),
+            Pipe::Name(n) => leaf(&n.to_string()),
             Pipe::Var(s) => leaf(&slot(s)),
-            p if crate::ast::op_of(p).is_some() => leaf("E"),
+            p if crate::ast::is_op(p) => leaf("E"),
             Pipe::App(Fun::Builtin(b), _) if crate::sums::cases(b).is_some() => leaf("case"),
             Pipe::App(Fun::Builtin(b), args) => applied(&b.sig.full(), args),
-            Pipe::App(Fun::Def(c), args) => applied(&c.def.full(), args),
+            Pipe::App(Fun::Def(c), args) => applied(&c.def.full().to_string(), args),
             Pipe::Seq(ps) => steps(ps.iter().map(built)),
             Pipe::Bind(s, rhs, _) => Shape::Assign(slot(s), Box::new(built(rhs))),
             Pipe::FnValue(q) => built(q),
@@ -1322,7 +1324,7 @@ mod tests {
         }
         let mut globals = prog.passes.globals.clone();
         if let Some(m) = std {
-            globals.space.own = m.into();
+            globals.space.own = Sym::of(m);
         }
         crate::vars::parsing(&mut globals, || compare_read(what, text, &prog));
         true
@@ -1338,9 +1340,9 @@ mod tests {
             let toks = lex(&it).unwrap();
             if it.starts_with("(def") {
                 let d = definition(&toks, &it).unwrap();
-                PARAMS.with(|p| *p.borrow_mut() = d.head.params.clone());
+                PARAMS.with(|p| *p.borrow_mut() = d.head.params.iter().map(|p| p.to_string()).collect());
                 let body = d.body.as_ref().map_or_else(|| steps(std::iter::empty()), written);
-                last.insert(crate::names::defined(&d.head.name).unwrap(), body);
+                last.insert(crate::names::defined(d.head.name).unwrap().to_string(), body);
                 PARAMS.with(|p| p.borrow_mut().clear());
             } else if !it.starts_with("(import") {
                 let p = statement(&toks).unwrap();
@@ -1351,6 +1353,7 @@ mod tests {
             }
         }
         for (name, want) in &last {
+            let name = crate::sym::Full::of_text(name);
             let named = prog.defs().get_full(name).or_else(|| prog.defs().get_role(name)).unwrap();
             let got = match &named.def {
                 Some(d) if built(&d.body) != *want => built(&d.pipeline),

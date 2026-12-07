@@ -3,6 +3,10 @@ use crate::builtins::*;
 use crate::typed;
 use crate::types::Ty;
 
+fn get(name: &str) -> Option<SigOf> {
+    crate::builtins::get(crate::sym::Full::of_text(name))
+}
+
 #[test]
 fn declarations() {
     super::install();
@@ -252,7 +256,7 @@ fn install_reports_a_module_opened_by_another_library() {
 fn foreign_declarations_and_literals() {
     super::install();
     use crate::types::{Spelling, foreign_type, foreign_types};
-    let read = |item: &str, before: &[crate::types::ForeignType]| foreign_type(item, "m", Some("d".into()), before);
+    let read = |item: &str, before: &[crate::types::ForeignType]| foreign_type(item, crate::sym::Sym::of_static("m"), Some("d".into()), before);
     assert_eq!(read("(foreign int word)", &[]).unwrap().decl(), "(foreign int word)");
     assert_eq!(read("(foreign count word)", foreign_types()).unwrap().spelling, None);
     assert_eq!(read("(foreign @brackets (vec a) seq)", foreign_types()).unwrap_err(), "@brackets is declared on array and on vec: one type has it");
@@ -266,7 +270,7 @@ fn foreign_declarations_and_literals() {
     ] {
         assert_eq!(read(item, &[]).unwrap_err(), msg);
     }
-    assert_eq!(Spelling::Brackets.elem().map(|e| e.name()), Some("array"));
+    assert_eq!(Spelling::Brackets.elem().map(|e| e.name().as_str()), Some("array"));
     assert_eq!(read("(foreign @brackets (vec a) seq)", &[]).unwrap().decl(), "(foreign @brackets (vec a) seq)");
     assert_eq!(read("(foreign (set a) seq)", foreign_types()).unwrap().spelling, None);
     assert_eq!((Ty::parse("[num]").unwrap(), Ty::parse("[num]").unwrap().to_string()), (Ty::parse("(array num)").unwrap(), "[num]".to_string()));
@@ -284,7 +288,7 @@ fn sample(s: &crate::types::Sig) -> String {
     let ty = |p: &crate::types::Param| crate::sums::subst(&p.ty, &nums);
     let mut params: Vec<String> = s.params.iter().enumerate().map(|(i, p)| format!("a{i}:{}", ty(p))).collect();
     let args: Vec<String> = (0..params.len()).map(|i| format!("a{i}")).collect();
-    let name = crate::names::shown(&s.module, &s.name);
+    let name = crate::names::shown(s.module, s.name);
     let call = match (s.is_op(), &args[..]) {
         (true, [a]) => format!("{name}{a}"),
         (true, [a, b]) => format!("({a} {name} {b})"),
@@ -298,7 +302,7 @@ fn sample(s: &crate::types::Sig) -> String {
         }
         None => call,
     };
-    let import = match crate::registry::installed().opened().contains(&s.module.as_str()) {
+    let import = match crate::registry::installed().opened().contains(&s.module) {
         true => String::new(),
         false => format!("(import @qualified \"{}\")\n", s.module),
     };
@@ -311,7 +315,7 @@ fn every_builtin_parses_to_its_application() {
     for s in all().iter().filter(|s| !s.converts_literals()) {
         let def = sample(s);
         let c = super::syntax::compiled(&def).unwrap_or_else(|e| panic!("{def}: {e}"));
-        let d = c.defs.iter().rev().find(|d| d.full() == "program.probe").unwrap();
+        let d = c.defs.iter().rev().find(|d| d.is("program.probe")).unwrap();
         match &*d.pipeline {
             crate::ast::Pipe::App(crate::ast::Fun::Builtin(b), _) => assert_eq!(b.sig.full(), s.full(), "{def}"),
             p => panic!("{def}: {p:?}"),

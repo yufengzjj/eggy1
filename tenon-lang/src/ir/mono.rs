@@ -203,8 +203,8 @@ fn conv(m: &mut Mono, c: &mut Conv, ty: &dyn Fn(&Ty) -> Ty, dict: &dyn Fn(&DictE
 fn put_dicts(d: &DictExpr, given: &[DictExpr]) -> DictExpr {
     match d {
         DictExpr::Param(k) => given.get(*k as usize).cloned().unwrap_or(DictExpr::Param(*k)),
-        DictExpr::Impl { tr, imp, subs } => DictExpr::Impl { tr: tr.clone(), imp: *imp, subs: subs.iter().map(|s| put_dicts(s, given)).collect() },
-        DictExpr::Tuple { tr, subs } => DictExpr::Tuple { tr: tr.clone(), subs: subs.iter().map(|s| put_dicts(s, given)).collect() },
+        DictExpr::Impl { tr, imp, subs } => DictExpr::Impl { tr: *tr, imp: *imp, subs: subs.iter().map(|s| put_dicts(s, given)).collect() },
+        DictExpr::Tuple { tr, subs } => DictExpr::Tuple { tr: *tr, subs: subs.iter().map(|s| put_dicts(s, given)).collect() },
     }
 }
 

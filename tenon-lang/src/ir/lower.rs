@@ -13,6 +13,7 @@ use crate::program::Compiled;
 use crate::run::Gives;
 use crate::types::Rep;
 use std::sync::Arc;
+use crate::sym::Name;
 
 type R<T> = Result<T, String>;
 
@@ -40,7 +41,7 @@ pub fn lower_with(c: &Compiled, exports: &[&str]) -> Result<Program, Error> {
 pub(crate) struct State {
     fns: Vec<Option<FnDef>>,
     /// The definition and name of each function, by `FnId`.
-    named: Vec<(Arc<Def>, String)>,
+    named: Vec<(Arc<Def>, Sym)>,
     ids: FastMap<usize, FnId>,
     pending: Vec<FnId>,
     impls: Vec<ImplInfo>,
@@ -61,7 +62,7 @@ pub(crate) struct State {
     global_vars: Vec<usize>,
     /// The implementation of each `ImplId`, and the traits dictionaries name, by full name.
     impl_defs: Vec<Arc<crate::traits::ImplDef>>,
-    traits: FastMap<String, Arc<crate::traits::Trait>>,
+    traits: FastMap<Full, Arc<crate::traits::Trait>>,
 }
 
 impl State {
@@ -102,7 +103,8 @@ impl State {
         }
         let id = self.globals.len() as GlobalId;
         let ty = crate::vars::type_of(i).unwrap_or(Ty::Nothing);
-        self.globals.push(Global { name: crate::vars::var(i).full(), ty });
+        let v = crate::vars::var(i);
+        self.globals.push(Global { name: v.full(), ty });
         self.global_ids.insert(i, id);
         self.global_vars.push(i);
         id
@@ -124,8 +126,8 @@ impl State {
     }
 
     /// The trait of the full name `tr` a dictionary names.
-    pub(crate) fn trait_named(&self, tr: &str) -> Option<&Arc<crate::traits::Trait>> {
-        self.traits.get(tr)
+    pub(crate) fn trait_named(&self, tr: Full) -> Option<&Arc<crate::traits::Trait>> {
+        self.traits.get(&tr)
     }
 }
 
@@ -348,7 +350,7 @@ impl<'c> Lowering<'c> {
     }
 
     fn main(&mut self) -> R<FnDef> {
-        let mut fb = Fb::new(self, "main".into(), 0, Span::default());
+        let mut fb = Fb::new(self, Sym::of_static("main"), 0, Span::default());
         let seqs = fb.lw.c.seqs.len() + 1;
         fb.frames.extend((1..seqs).map(|_| Level::default()));
         let mut values: Vec<Option<Atom>> = vec![None; seqs];
@@ -365,20 +367,20 @@ impl<'c> Lowering<'c> {
     /// their local variables, as `before` lists them, and whose value is the tuple of the same
     /// after its steps, as the `Left` it gives lists them.
     fn items(&mut self, from: usize, before: &[Left]) -> R<(FnDef, Vec<Left>)> {
-        let mut fb = Fb::new(self, "main".into(), 0, Span::default());
+        let mut fb = Fb::new(self, Sym::of_static("main"), 0, Span::default());
         let seqs = fb.lw.c.seqs.len() + 1;
         fb.frames.extend((1..seqs).map(|_| Level::default()));
         let mut values: Vec<Option<Atom>> = vec![None; seqs];
         let mut params = Vec::new();
         for (k, left) in before.iter().enumerate().take(seqs) {
             if let Some(t) = &left.value {
-                let l = fb.local("#value".into(), t.clone(), LocalKind::Var);
+                let l = fb.local(Sym::of_static("#value"), t.clone(), LocalKind::Var);
                 params.push(Param { local: l, kind: ParamKind::Value, own: Own::Unknown });
                 values[k] = Some(Atom::Local(l));
             }
             for (n, t) in &left.vars {
-                let l = fb.local(ast::written(n).to_string(), t.clone(), LocalKind::Var);
-                fb.frames[k].names.insert(n.clone(), l);
+                let l = fb.local(n.written_sym(), t.clone(), LocalKind::Var);
+                fb.frames[k].names.insert(*n, l);
                 params.push(Param { local: l, kind: ParamKind::Value, own: Own::Unknown });
             }
         }
@@ -390,10 +392,10 @@ impl<'c> Lowering<'c> {
         for (k, v) in values.iter().enumerate() {
             let value = v.as_ref().map(|v| fb.ty(v));
             out.extend(v.clone());
-            let mut vars: Vec<(&String, &LocalId)> = fb.frames[k].names.iter().collect();
+            let mut vars: Vec<(&Name, &LocalId)> = fb.frames[k].names.iter().collect();
             vars.sort_by_key(|(_, l)| **l);
             out.extend(vars.iter().map(|(_, l)| Atom::Local(**l)));
-            let vars = vars.iter().map(|(n, l)| ((*n).clone(), fb.locals[**l as usize].ty.clone())).collect();
+            let vars = vars.iter().map(|(n, l)| (**n, fb.locals[**l as usize].ty.clone())).collect();
             after.push(Left { vars, value });
         }
         let ty = Ty::Tuple(out.iter().map(|a| fb.ty(a)).collect());
@@ -404,7 +406,7 @@ impl<'c> Lowering<'c> {
 
     /// The function value of the function `d` without parameters, as an argument naming it is.
     fn value_of(&mut self, d: &Arc<Def>) -> R<FnDef> {
-        let mut fb = Fb::new(self, "main".into(), 0, Span::default());
+        let mut fb = Fb::new(self, Sym::of_static("main"), 0, Span::default());
         let p = crate::defs::Call::bare(d);
         let ty = Ty::function(&[d.in_ty().clone()], d.sig.result.clone());
         let v = fb.captured(&p, Some(ty.clone()), None)?;
@@ -423,7 +425,7 @@ impl<'c> Lowering<'c> {
 /// before one gave one.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Left {
-    pub(crate) vars: Vec<(String, Ty)>,
+    pub(crate) vars: Vec<(Name, Ty)>,
     pub(crate) value: Option<Ty>,
 }
 
@@ -440,7 +442,7 @@ impl<'a, 'c> Fb<'a, 'c> {
             let v = match t.gives {
                 Gives::Fn => {
                     let Pipe::Var(Slot::Local(n, Holds::Fn(..))) = &t.pipe else { unreachable!("a function value is a function variable") };
-                    Some(fb.read_var(n)?)
+                    Some(fb.read_var(*n)?)
                 }
                 _ => {
                     let v = match &t.pipe {
@@ -482,14 +484,14 @@ impl<'c> Lowering<'c> {
             return *f;
         }
         let name = match d.slot {
-            Some(_) => d.full(),
-            None => format!("{} (role)", d.full()),
+            Some(_) => Sym::of_fmt(format_args!("{}.{}", d.module, d.name)),
+            None => Sym::of_fmt(format_args!("{}.{} (role)", d.module, d.name)),
         };
         self.fn_named(d, name)
     }
 
     /// `fn_of`, the function named `name` where it is new.
-    fn fn_named(&mut self, d: &Arc<Def>, name: String) -> FnId {
+    fn fn_named(&mut self, d: &Arc<Def>, name: Sym) -> FnId {
         let key = Arc::as_ptr(d) as usize;
         if let Some(f) = self.st.ids.get(&key) {
             return *f;
@@ -538,21 +540,21 @@ impl<'c> Lowering<'c> {
             return *i;
         }
         let id = self.st.impls.len() as ImplId;
-        let tr = full(&imp.tr.module, &imp.tr.name);
-        self.st.impls.push(ImplInfo { tr: tr.clone(), head: imp.head.clone(), module: imp.module.clone(), methods: Vec::new() });
+        let tr = imp.tr.full_name();
+        self.st.impls.push(ImplInfo { tr, head: imp.head.clone(), module: imp.module, methods: Vec::new() });
         self.st.impl_defs.push(imp.clone());
-        self.st.traits.entry(tr.clone()).or_insert_with(|| imp.tr.clone());
+        self.st.traits.entry(tr).or_insert_with(|| imp.tr.clone());
         self.st.impl_ids.insert(k, id);
         let mut methods = Vec::with_capacity(imp.methods.len());
         for m in &imp.methods {
             methods.push(match m {
                 Method::Def { def, call, .. } => {
                     let Pipe::App(_, args) = call else { unreachable!("a method's call") };
-                    let name = format!("({tr} {}).{}", super::dump::ty_text(&imp.head), def.name);
+                    let name = Sym::of_fmt(format_args!("({tr} {}).{}", super::dump::ty_text(&imp.head), def.name));
                     let f = self.fn_named(def, name);
                     MethodImpl::Def { f, dicts: self.dicts(&args.cell) }
                 }
-                Method::Extern { sig, .. } => MethodImpl::Extern(sig.full()),
+                Method::Extern { sig, .. } => MethodImpl::Extern(sig.full_name()),
                 Method::Derived { .. } => MethodImpl::Derived,
             });
         }
@@ -562,8 +564,8 @@ impl<'c> Lowering<'c> {
 
     fn dict(&mut self, d: &crate::traits::Dict) -> DictExpr {
         let (t, imp, subs) = d.parts();
-        let tr = full(&t.module, &t.name);
-        self.st.traits.entry(tr.clone()).or_insert_with(|| t.clone());
+        let tr = t.full_name();
+        self.st.traits.entry(tr).or_insert_with(|| t.clone());
         let subs = subs.iter().map(|s| self.dict(s)).collect();
         match imp {
             Some(i) => DictExpr::Impl { tr, imp: self.impl_id(&i), subs },
@@ -577,8 +579,8 @@ impl<'c> Lowering<'c> {
             DictSrc::Built(d) => self.dict(d),
             DictSrc::Slot(k) => DictExpr::Param(*k),
             DictSrc::Impl(t, imp, subs) => {
-                let tr = full(&t.module, &t.name);
-                self.st.traits.entry(tr.clone()).or_insert_with(|| t.clone());
+                let tr = t.full_name();
+                self.st.traits.entry(tr).or_insert_with(|| t.clone());
                 let subs = subs.iter().map(|s| self.dict_src(s)).collect();
                 match imp.imp() {
                     Some(i) => DictExpr::Impl { tr, imp: self.impl_id(&i), subs },
@@ -596,15 +598,12 @@ impl<'c> Lowering<'c> {
     }
 }
 
-fn full(m: &str, n: &str) -> String {
-    crate::names::full(m, n)
-}
 
 /// The variables of one function value's run: a level of copies, the names bound there and,
 /// past the top level, the variables of the levels out it copies.
 #[derive(Default)]
 struct Level {
-    names: FastMap<String, LocalId>,
+    names: FastMap<Name, LocalId>,
     captures: Vec<(LocalId, LocalId)>,
 }
 
@@ -645,9 +644,9 @@ struct GFrame {
 /// One function being lowered.
 struct Fb<'a, 'c> {
     lw: &'a mut Lowering<'c>,
-    name: String,
+    name: Sym,
     span: Span,
-    module: Arc<str>,
+    module: Sym,
     vars: u32,
     free: u32,
     locals: Vec<Local>,
@@ -673,8 +672,8 @@ struct Fb<'a, 'c> {
 }
 
 impl<'a, 'c> Fb<'a, 'c> {
-    fn new(lw: &'a mut Lowering<'c>, name: String, vars: u32, span: Span) -> Fb<'a, 'c> {
-        let module = span.module.clone();
+    fn new(lw: &'a mut Lowering<'c>, name: Sym, vars: u32, span: Span) -> Fb<'a, 'c> {
+        let module = span.module;
         Fb {
             lw,
             name,
@@ -699,33 +698,33 @@ impl<'a, 'c> Fb<'a, 'c> {
         }
     }
 
-    fn module_of_seq(&self, seq: usize) -> Arc<str> {
+    fn module_of_seq(&self, seq: usize) -> Sym {
         match seq {
-            0 => self.lw.c.globals.space.own.as_str().into(),
-            k => self.lw.c.seqs[k - 1].as_str().into(),
+            0 => self.lw.c.globals.space.own,
+            k => self.lw.c.seqs[k - 1],
         }
     }
 
     /// The function `name` of the definition `d`.
-    fn def(lw: &'a mut Lowering<'c>, d: &Arc<Def>, name: String) -> R<FnDef> {
-        let span = Span { module: d.module.as_str().into(), text: Text::new(text::Src::Def(d.clone()), &lw.st.names) };
+    fn def(lw: &'a mut Lowering<'c>, d: &Arc<Def>, name: Sym) -> R<FnDef> {
+        let span = Span { module: d.module, text: Text::new(text::Src::Def(d.clone()), &lw.st.names) };
         let mut fb = Fb::new(lw, name, d.sig.vars(), span);
         let frame = d.frame();
         let mut params = Vec::new();
         let mut plocals = Vec::new();
         for p in &d.params {
             let kind = if matches!(p.ty, Ty::Fn(..)) { ParamKind::Fn } else { ParamKind::Value };
-            let l = fb.local(p.name.clone(), p.ty.clone(), LocalKind::Param);
-            fb.bind_name(&p.name, l);
+            let l = fb.local(p.name, p.ty.clone(), LocalKind::Param);
+            fb.bind_name(p.name.into(), l);
             params.push(Param { local: l, kind, own: Own::Unknown });
             plocals.push(l);
         }
         let input = match d.in_ty() {
             Ty::Nothing => None,
             t => {
-                let l = fb.local(d.last.clone().unwrap_or_else(|| "#input".into()), t.clone(), LocalKind::Input);
+                let l = fb.local(d.last.unwrap_or(Sym::of_static("#input")), t.clone(), LocalKind::Input);
                 if let Some(n) = &d.last {
-                    fb.bind_name(n, l);
+                    fb.bind_name((*n).into(), l);
                 }
                 Some(l)
             }
@@ -755,7 +754,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         };
         let ret = if d.sig.gives_nothing() { Atom::Nothing } else { ret };
         let body = fb.finish_block(ret);
-        let dicts = d.wheres.get().iter().map(|(v, t)| DictParam { tr: full(&t.module, &t.name), var: *v }).collect();
+        let dicts = d.wheres.get().iter().map(|(v, t)| DictParam { tr: t.full_name(), var: *v }).collect();
         let scope = frame.binds() || loops;
         let mut f = fb.finish(params, input, result, scope, body);
         f.dicts = dicts;
@@ -772,7 +771,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         Block { stmts, ret }
     }
 
-    fn local(&mut self, name: String, ty: Ty, kind: LocalKind) -> LocalId {
+    fn local(&mut self, name: Sym, ty: Ty, kind: LocalKind) -> LocalId {
         let id = self.locals.len() as LocalId;
         self.locals.push(Local { name, ty, kind, shared: false });
         self.level.push(self.copies.len());
@@ -781,7 +780,7 @@ impl<'a, 'c> Fb<'a, 'c> {
     }
 
     fn temp(&mut self, ty: Ty) -> LocalId {
-        self.local(String::new(), ty, LocalKind::Temp)
+        self.local(Sym::of_static(""), ty, LocalKind::Temp)
     }
 
     fn fresh_var(&mut self) -> Ty {
@@ -815,7 +814,7 @@ impl<'a, 'c> Fb<'a, 'c> {
     }
 
     fn span(&self, p: &Pipe) -> Option<Span> {
-        Some(Span { module: self.module.clone(), text: Text::new(text::Src::Step(p.clone()), &self.lw.st.names) })
+        Some(Span { module: self.module, text: Text::new(text::Src::Step(p.clone()), &self.lw.st.names) })
     }
 
     fn ty(&self, a: &Atom) -> Ty {
@@ -839,8 +838,8 @@ impl<'a, 'c> Fb<'a, 'c> {
         }
     }
 
-    fn bind_name(&mut self, n: &str, l: LocalId) {
-        self.level_names().names.insert(n.to_string(), l);
+    fn bind_name(&mut self, n: Name, l: LocalId) {
+        self.level_names().names.insert(n, l);
     }
 
     /// The local `id` as the code at the current level reads it: a copy where it is of a level
@@ -858,7 +857,7 @@ impl<'a, 'c> Fb<'a, 'c> {
                 id = *inner;
                 continue;
             }
-            let (name, ty) = (self.locals[id as usize].name.clone(), self.locals[id as usize].ty.clone());
+            let (name, ty) = (self.locals[id as usize].name, self.locals[id as usize].ty.clone());
             let inner = self.locals.len() as LocalId;
             self.locals.push(Local { name, ty, kind: LocalKind::Capture, shared: false });
             self.level.push(k + 1);
@@ -870,24 +869,24 @@ impl<'a, 'c> Fb<'a, 'c> {
     }
 
     /// The local the name `n` is, at the current level.
-    fn name(&mut self, n: &str) -> Option<LocalId> {
+    fn name(&mut self, n: Name) -> Option<LocalId> {
         for k in (0..self.copies.len()).rev() {
-            if let Some(l) = self.copies[k].names.get(n) {
+            if let Some(l) = self.copies[k].names.get(&n) {
                 let l = *l;
                 return Some(self.access(l));
             }
         }
-        let l = *self.frames[self.top_seq].names.get(n)?;
+        let l = *self.frames[self.top_seq].names.get(&n)?;
         Some(self.access(l))
     }
 
     /// The local a binding of `n` binds: the one of this level, else a new one.
-    fn assign(&mut self, n: &str, ty: Ty) -> LocalId {
-        let found = self.level_names().names.get(n).copied();
+    fn assign(&mut self, n: Name, ty: Ty) -> LocalId {
+        let found = self.level_names().names.get(&n).copied();
         let l = match found {
             Some(l) => l,
             None => {
-                let l = self.local(ast::written(n).to_string(), ty.clone(), LocalKind::Var);
+                let l = self.local(n.written_sym(), ty.clone(), LocalKind::Var);
                 self.bind_name(n, l);
                 l
             }
@@ -902,7 +901,7 @@ impl<'a, 'c> Fb<'a, 'c> {
     }
 
     /// The value of the local variable `n` read now.
-    fn read_var(&mut self, n: &str) -> R<Atom> {
+    fn read_var(&mut self, n: Name) -> R<Atom> {
         let l = self.name(n).ok_or_else(|| format!("{n} is read before it is bound"))?;
         let ty = self.locals[l as usize].ty.clone();
         Ok(self.let_(ty, Rhs::Atom(Atom::Local(l)), None))
@@ -924,15 +923,15 @@ impl<'a, 'c> Fb<'a, 'c> {
         match p {
             Pipe::Lit(l) => Ok(lit(l)),
             Pipe::Var(Slot::Global(i)) => Ok(self.global_read(*i)),
-            Pipe::Var(Slot::Local(n, Holds::Value)) => self.read_var(n),
+            Pipe::Var(Slot::Local(n, Holds::Value)) => self.read_var(*n),
             Pipe::Var(Slot::Local(n, Holds::Fn(t, cell))) if t.reads_given() => {
-                let n = n.clone();
+                let n = *n;
                 self.feed(cell, x, None, &mut |fb, _, x| {
-                    let f = fb.read_var(&n)?;
+                    let f = fb.read_var(n)?;
                     fb.call_value(f, x, None, None)
                 })
             }
-            Pipe::Var(Slot::Local(n, Holds::Fn(..))) => self.read_var(n),
+            Pipe::Var(Slot::Local(n, Holds::Fn(..))) => self.read_var(*n),
             Pipe::Var(Slot::Param(i, _, cell)) => self.param_step(*i, cell, x, tail),
             Pipe::Var(Slot::Given(k)) => {
                 let g = self.given(*k)?;
@@ -967,7 +966,7 @@ impl<'a, 'c> Fb<'a, 'c> {
                 let mut at = Vec::new();
                 for (s, ty) in slots.iter().zip(ts.iter()) {
                     at.push(match s {
-                        Slot::Local(n, _) => Some(self.assign(n, ty.clone())),
+                        Slot::Local(n, _) => Some(self.assign(*n, ty.clone())),
                         _ => None,
                     });
                 }
@@ -1005,7 +1004,7 @@ impl<'a, 'c> Fb<'a, 'c> {
                     Holds::Fn(t, _) => t.clone(),
                     Holds::Value => self.ty(&v),
                 };
-                let l = self.assign(n, ty);
+                let l = self.assign(*n, ty);
                 self.emit(StmtKind::Let(l, Rhs::Atom(v)), self.span(p));
                 Ok(x)
             }
@@ -1106,7 +1105,7 @@ impl<'a, 'c> Fb<'a, 'c> {
                 let ty = Ty::Tuple(ts.into());
                 Ok(self.let_(ty, Rhs::Tuple(vs), self.span(p)))
             }
-            Pipe::Var(Slot::Local(n, _)) => self.read_var(n),
+            Pipe::Var(Slot::Local(n, _)) => self.read_var(*n),
             Pipe::Var(Slot::Given(k)) => self.given(*k),
             Pipe::Apply(a) => self.apply(a, x),
             Pipe::App(Fun::Def(c), args) if c.def.inline => self.inline(c, args, x, None, tail, false),
@@ -1120,7 +1119,7 @@ impl<'a, 'c> Fb<'a, 'c> {
     /// The function value the term `p` stands for.
     fn closure(&mut self, p: &Pipe, ty: Option<&Ty>) -> R<Atom> {
         match p {
-            Pipe::Var(Slot::Local(n, Holds::Fn(..))) => self.read_var(n),
+            Pipe::Var(Slot::Local(n, Holds::Fn(..))) => self.read_var(*n),
             Pipe::Var(Slot::Given(k)) => self.given(*k),
             Pipe::Var(Slot::Param(i, ..)) => self.param_value(*i),
             Pipe::Apply(a) if matches!(a.head, Head::Call { .. }) && !a.takes_previous => self.lambda(a, ty, None),
@@ -1208,8 +1207,8 @@ impl<'a, 'c> Fb<'a, 'c> {
             Some(t) => self.peek(t, &s),
             None => Ty::Nothing,
         };
-        let span = Some(Span { module: self.module.clone(), text: self.text(text::Src::Role("@junction", r.def.clone())) });
-        let y = self.local("#y".into(), yt.clone(), LocalKind::ClosureParam);
+        let span = Some(Span { module: self.module, text: self.text(text::Src::Role("@junction", r.def.clone())) });
+        let y = self.local(Sym::of_static("#y"), yt.clone(), LocalKind::ClosureParam);
         self.byref_depth += 1;
         let body = self.block(|fb| fill(fb, Atom::Local(y)));
         self.byref_depth -= 1;
@@ -1243,7 +1242,7 @@ impl<'a, 'c> Fb<'a, 'c> {
     /// The `@convert` `r` applied to `v` (`Run::convert`).
     fn convert(&mut self, r: &RoleCall, v: Atom) -> R<Atom> {
         let (conv, result) = self.conv(r, &self.ty(&v))?;
-        let span = Some(Span { module: self.module.clone(), text: self.text(text::Src::Role("@convert", r.def.clone())) });
+        let span = Some(Span { module: self.module, text: self.text(text::Src::Role("@convert", r.def.clone())) });
         Ok(self.let_(result, Rhs::Convert(conv, v), span))
     }
 
@@ -1377,10 +1376,10 @@ impl<'a, 'c> Fb<'a, 'c> {
         let types = self.types(&mut s);
         if let Impl::Method(m) = &b.imp {
             let dict = dicts.first().cloned().ok_or("a method's call passes its dictionary")?;
-            let tr = sig.wheres.first().map(|(_, t)| full(&t.module, &t.name)).unwrap_or_default();
+            let tr = sig.wheres.first().map_or_else(|| Full::new(Sym::of_static(""), Sym::of_static("")), |(_, t)| t.full_name());
             let k = vals.len() + usize::from(last.is_some());
             let params = (0..k).map(|i| sig.param(i).map(|p| p.ty.clone()).ok_or_else(|| format!("{} takes no argument {i}", b.name))).collect::<R<Vec<_>>>()?;
-            let call = MethodCall { tr, method: b.name.to_string(), index: *m, dict, types, params, result: sig.result.clone(), args: vals, last };
+            let call = MethodCall { tr, method: b.name, index: *m, dict, types, params, result: sig.result.clone(), args: vals, last };
             return Ok(self.let_(result, Rhs::Method(call), span));
         }
         if let Some((name, id)) = tag_of_ctor(b) {
@@ -1441,7 +1440,7 @@ impl<'a, 'c> Fb<'a, 'c> {
     fn by_ref(&mut self, q: &Pipe, t: &Ty, id: IdRule, out: Option<&RoleCall>, tail: bool, on: Option<Atom>) -> R<Atom> {
         let (ins, _) = t.params_of();
         let ins: Vec<Ty> = ins.into_iter().cloned().collect();
-        let params: Vec<LocalId> = ins.iter().map(|t| self.local("#x".into(), t.clone(), LocalKind::ClosureParam)).collect();
+        let params: Vec<LocalId> = ins.iter().map(|t| self.local(Sym::of_static("#x"), t.clone(), LocalKind::ClosureParam)).collect();
         let x = params.last().map_or(Atom::Nothing, |p| Atom::Local(*p));
         self.byref_depth += 1;
         let body = self.block(|fb| {
@@ -1478,7 +1477,7 @@ impl<'a, 'c> Fb<'a, 'c> {
             None => self.native(q),
         };
         let name = self.text(text::Src::Step(q.clone()));
-        let span = Span { module: self.module.clone(), text: name.clone() };
+        let span = Span { module: self.module, text: name.clone() };
         let c = Closure { kind: ClosureKind::ByRef, params, handed: None, captures: Vec::new(), id, name, value_name: self.text(text::Src::Value(q.clone())), body, out, native };
         let fty = Ty::function(&ins, ty);
         Ok(self.let_(fty, Rhs::Closure(Box::new(c)), Some(span)))
@@ -1505,7 +1504,7 @@ impl<'a, 'c> Fb<'a, 'c> {
                 Some(PFrame::Inline { closures, .. }) => closures.get(*i).copied().flatten(),
                 _ => None,
             },
-            Pipe::Var(Slot::Local(n, Holds::Fn(..))) => self.name(n),
+            Pipe::Var(Slot::Local(n, Holds::Fn(..))) => self.name(*n),
             Pipe::Var(Slot::Given(k)) => self.givens.last().and_then(|g| g.params.get(*k).copied()),
             _ => None,
         };
@@ -1572,17 +1571,17 @@ impl<'a, 'c> Fb<'a, 'c> {
         let mut arms = Vec::new();
         let mut result: Option<Ty> = None;
         for (i, br) in c.branches.iter().enumerate() {
-            let tag = br.tag.map(|t| (crate::sums::tag_name(t), t));
+            let tag = br.tag.map(|t| (Sym::of(&crate::sums::tag_name(t)), t));
             let (bind, x) = match br.form {
                 crate::sums::Form::Carried => {
-                    let name = tag.as_ref().map(|t| t.0.clone()).unwrap_or_default();
+                    let name = tag.map_or_else(|| Sym::of_static(""), |t| t.0);
                     let ct = sum.tag(&name).flatten().map(|t| unfold(t, &st)).ok_or_else(|| format!("tag {name} carries no value"))?;
-                    let l = self.local(format!("#{name}"), ct, LocalKind::Temp);
+                    let l = self.local(Sym::of_fmt(format_args!("#{name}")), ct, LocalKind::Temp);
                     (Some(l), Atom::Local(l))
                 }
                 crate::sums::Form::Bare => (None, Atom::Nothing),
                 crate::sums::Form::Whole => {
-                    let l = self.local("#whole".into(), st.clone(), LocalKind::Temp);
+                    let l = self.local(Sym::of_static("#whole"), st.clone(), LocalKind::Temp);
                     (Some(l), Atom::Local(l))
                 }
             };
@@ -2229,11 +2228,11 @@ impl<'a, 'c> Fb<'a, 'c> {
         };
         self.copies.push(Level::default());
         let framed = std::mem::replace(&mut self.framed, false);
-        let params: Vec<LocalId> = a.holes.iter().zip(&tys).map(|(p, t)| self.local(p.name.clone(), t.clone(), LocalKind::ClosureParam)).collect();
+        let params: Vec<LocalId> = a.holes.iter().zip(&tys).map(|(p, t)| self.local(p.name, t.clone(), LocalKind::ClosureParam)).collect();
         let reads = !crate::eval::flows_not(call) && matches!(call, Pipe::App(_, args) if args.cell.reads_handed());
         let handed = reads.then(|| {
             let t = handed.unwrap_or_else(|| tys.last().cloned().unwrap_or(Ty::Nothing));
-            self.local("#handed".into(), t, LocalKind::ClosureParam)
+            self.local(Sym::of_static("#handed"), t, LocalKind::ClosureParam)
         });
         self.givens.push(GFrame { params: params.clone() });
         let set = match (on_set, params.last()) {
@@ -2290,7 +2289,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         };
         self.copies.push(Level::default());
         let framed = std::mem::replace(&mut self.framed, false);
-        let params: Vec<LocalId> = ins.iter().map(|t| self.local("#x".into(), t.clone(), LocalKind::ClosureParam)).collect();
+        let params: Vec<LocalId> = ins.iter().map(|t| self.local(Sym::of_static("#x"), t.clone(), LocalKind::ClosureParam)).collect();
         let x = match params.len() {
             1 => Atom::Local(params[0]),
             _ => Atom::Nothing,
@@ -2325,11 +2324,8 @@ impl<'a, 'c> Fb<'a, 'c> {
 }
 
 /// The full name of the built-in `b`; its name alone for one of no module (a `case`).
-fn full_name(b: &crate::builtins::Builtin) -> String {
-    match b.module.is_empty() {
-        true => b.name.to_string(),
-        false => full(b.module, b.name),
-    }
+fn full_name(b: &crate::builtins::Builtin) -> Full {
+    Full::new(b.module, b.name)
 }
 
 /// The Rust type the `foreign` item of the foreign type of `t` declares (`crate::` the crate
@@ -2361,23 +2357,25 @@ pub fn foreign_path(t: &Ty, args: &[String]) -> Option<String> {
 
 /// The Rust path the `extern` item of full name `full` declares, a method of an implementation
 /// too.
-pub fn extern_path(full: &str) -> Option<String> {
-    let (module, name) = full.split_once('.')?;
-    crate::registry::installed().paths().named(module, name)
+pub fn extern_path(full: Full) -> Option<Sym> {
+    crate::registry::installed().paths().named(full)
+}
+
+/// The registered trait of full name `full`.
+fn registered_trait(full: Full) -> Option<&'static Arc<crate::traits::Trait>> {
+    crate::traits::registered().iter().find(|t| t.full_name() == full)
 }
 
 /// The Rust trait the registered trait of full name `full` declares (`@rust PATH`), with each
 /// method's Rust name and its parameter and result types in the trait's variable 0.
-pub fn rust_trait(full: &str) -> Option<RustTrait> {
-    let t = crate::traits::registered().iter().find(|t| t.full() == full)?;
+pub fn rust_trait(full: Full) -> Option<RustTrait> {
+    let t = registered_trait(full)?;
     let r = t.rust.as_ref()?;
-    let methods = t.methods.iter().zip(&r.methods).map(|(b, name)| RustMethod { name: name.clone(), params: b.sig.params.iter().chain(&b.sig.last).map(|p| p.ty.clone()).collect(), result: b.sig.result.clone() });
-    Some(RustTrait { path: r.path.clone(), methods: methods.collect() })
+    let methods = t.methods.iter().zip(&r.methods).map(|(b, name)| RustMethod { name: *name, params: b.sig.params.iter().chain(&b.sig.last).map(|p| p.ty.clone()).collect(), result: b.sig.result.clone() });
+    Some(RustTrait { path: r.path, methods: methods.collect() })
 }
 
-/// The role of the registered trait of full name `full`.
-pub fn role_of(full: &str) -> Option<Role> {
-    let t = crate::traits::registered().iter().find(|t| t.full() == full)?;
+fn role(t: &crate::traits::Trait) -> Option<Role> {
     Some(match t.core? {
         Core::Eq => Role::Eq,
         Core::Ord => Role::Ord,
@@ -2385,31 +2383,36 @@ pub fn role_of(full: &str) -> Option<Role> {
     })
 }
 
+/// The role of the registered trait of full name `full`.
+pub fn role_of(full: Full) -> Option<Role> {
+    role(registered_trait(full)?)
+}
+
 /// The full name of the registered trait of the role `r`.
-pub fn role_trait(r: Role) -> Option<String> {
-    crate::traits::registered().iter().find(|t| role_of(&t.full()) == Some(r)).map(|t| t.full())
+pub fn role_trait(r: Role) -> Option<Full> {
+    crate::traits::registered().iter().find(|t| role(t) == Some(r)).map(|t| t.full_name())
 }
 
 /// The declaration of the `extern` method of an implementation of full name `full`.
-pub fn extern_decl(full: &str) -> Option<&'static crate::types::Sig> {
-    crate::traits::method_sig(full)
+pub fn extern_decl(full: Full) -> Option<&'static crate::types::Sig> {
+    crate::traits::method_sig(&full.to_string())
 }
 
 /// The `extern` methods of the implementations of the trait of full name `full` the sources
 /// read: each one's full name and the type of its first parameter, the implementation's head
 /// in its letters; only those of its method at place `m`.
-pub fn extern_methods(full: &str, m: usize) -> Vec<(String, Ty)> {
-    let Some(t) = crate::traits::registered().iter().find(|t| t.full() == full) else { return Vec::new() };
+pub fn extern_methods(full: Full, m: usize) -> Vec<(Full, Ty)> {
+    let Some(t) = registered_trait(full) else { return Vec::new() };
     let Some(name) = t.methods.get(m).map(|b| b.name) else { return Vec::new() };
-    let of = |s: &crate::types::Sig| s.name.rsplit_once(").").is_some_and(|(_, n)| n == name);
-    crate::traits::extern_methods_of(&t.name).into_iter().filter(|s| of(s)).filter_map(|s| Some((s.full(), s.params.first().or(s.last.as_ref())?.ty.clone()))).collect()
+    let of = |s: &crate::types::Sig| s.name.rsplit_once(").").is_some_and(|(_, n)| name == n);
+    crate::traits::extern_methods_of(&t.name).into_iter().filter(|s| of(s)).filter_map(|s| Some((s.full_name(), s.params.first().or(s.last.as_ref())?.ty.clone()))).collect()
 }
 
 /// The tags of `X?`, the `@postfix` alias, in order, each with whether it carries a value;
 /// `None` where no installed source declares one.
-pub fn opt_tags() -> Option<[(Arc<str>, bool); 2]> {
+pub fn opt_tags() -> Option<[(Sym, bool); 2]> {
     let p = crate::sums::postfix()?;
-    let (v, e) = ((p.value.clone(), true), (p.empty.clone(), false));
+    let (v, e) = ((Sym::of(&p.value), true), (Sym::of(&p.empty), false));
     Some(match p.value_at {
         0 => [v, e],
         _ => [e, v],
@@ -2418,7 +2421,7 @@ pub fn opt_tags() -> Option<[(Arc<str>, bool); 2]> {
 
 /// The parameters and result of the typed host function the `extern` method of an implementation
 /// of full name `full` runs, where the process has one.
-pub fn extern_sig(full: &str) -> Option<HostSig> {
+pub fn extern_sig(full: Full) -> Option<HostSig> {
     match crate::registry::installed().code(full)? {
         Impl::Native(f) => f.typed().map(host_sig),
         _ => None,
@@ -2443,7 +2446,7 @@ pub fn callee(b: &crate::builtins::Builtin) -> Callee {
     };
     let host = match b.typed() {
         Some(t) => Some(HostFn {
-            path: crate::registry::installed().paths().of(b.sig).unwrap_or_else(|| crate::registry::plain_path(t.path)),
+            path: crate::registry::installed().paths().of(b.sig).unwrap_or_else(|| Sym::of(&crate::registry::plain_path(t.path))),
             sig: Some(host_sig(t)),
         }),
         None => crate::registry::installed().paths().of(b.sig).map(|path| HostFn { path, sig: None }),
@@ -2452,9 +2455,9 @@ pub fn callee(b: &crate::builtins::Builtin) -> Callee {
 }
 
 /// The tag `b` makes a value of, where it is a tag's constructor.
-fn tag_of_ctor(b: &BuiltinRef) -> Option<(Arc<str>, u32)> {
-    let c = crate::sums::ctor(&full(b.module, b.name))?;
-    (c == *b).then(|| (Arc::from(b.name), crate::sums::tag_id(b.name)))
+fn tag_of_ctor(b: &BuiltinRef) -> Option<(Sym, u32)> {
+    let c = crate::sums::ctor_of(Full::new(b.module, b.name))?;
+    (c == *b).then(|| (b.name, crate::sums::tag_id(&b.name)))
 }
 
 /// The type the check gives the node of `cell` where it is fed as it is: through a junction or
@@ -2501,7 +2504,7 @@ fn atom_ty(a: &Atom, locals: &[Local], literals: &[ast::Literal]) -> Ty {
 
 /// The literals of the parse of `c`, as the program converts them.
 fn literals(c: &Compiled) -> Vec<LitDef> {
-    let callee_of = |f: &str| callee(&crate::builtins::builtin(f).expect("a literal's function is a built-in"));
+    let callee_of = |f: &str| callee(&crate::sym::Full::find(f).and_then(crate::builtins::builtin).expect("a literal's function is a built-in"));
     c.globals.literals.iter().map(|l| LitDef { text: l.text.clone(), callee: callee_of(&l.callee), ty: l.ty.clone() }).collect()
 }
 

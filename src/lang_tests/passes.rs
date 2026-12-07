@@ -19,8 +19,8 @@ fn source_defines_every_variable() {
     let lims_fields: Vec<String> = crate::lims::NAMES
         .iter()
         .flat_map(|n| {
-            let b = tenon_lang::installed().builtins().iter().find(|b| b.module == "mba" && b.name == format!("new_{n}")).unwrap();
-            b.sig.params.iter().chain(&b.sig.last).map(|p| p.name.clone()).collect::<Vec<_>>()
+            let b = tenon_lang::installed().builtins().iter().find(|b| b.module == "mba" && b.name == format!("new_{n}").as_str()).unwrap();
+            b.sig.params.iter().chain(&b.sig.last).map(|p| p.name.to_string()).collect::<Vec<_>>()
         })
         .collect();
     let only_pipelines: Vec<&str> = DEFAULT.variables("mba").into_iter().filter(|n| !lims_fields.iter().any(|f| f == n)).collect();

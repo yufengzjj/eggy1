@@ -5,6 +5,7 @@ use super::ast::{Fun, Holds, Pipe, Slot, show};
 use super::defs::{Call, expand};
 use super::program::Compiled;
 use super::run::{Gives, Top};
+use super::sym::{Name, Sym};
 use super::vars::var;
 
 impl Compiled {
@@ -45,7 +46,7 @@ impl Compiled {
         for (name, top) in tops {
             if let Some(r) = &top.unsaved {
                 let who = if name.is_empty() { "the program" } else { name };
-                return Err(format!("{who} reads {} {r} where it may be unbound: {}", top.kind(r), bind_before(top, r)));
+                return Err(format!("{who} reads {} {r} where it may be unbound: {}", top.kind(*r), bind_before(top, *r)));
             }
         }
         Ok(())
@@ -63,10 +64,10 @@ impl Compiled {
         let mut all: Vec<(Uses, bool)> = (0..=self.seqs.len()).map(|_| (Uses::default(), false)).collect();
         for (n, is_fn) in top.map(super::elab::TopNames::names).unwrap_or_default() {
             let uses = &mut all[0].0;
-            uses.saved.push(n.clone());
-            uses.bound.push(n.clone());
+            uses.saved.push(n.into());
+            uses.bound.push(n.into());
             if is_fn {
-                uses.kinds.push((n, FUNCTION));
+                uses.kinds.push((n.into(), FUNCTION));
             }
         }
         let mut last: Vec<Option<&Pipe>> = vec![None; all.len()];
@@ -153,7 +154,7 @@ impl Compiled {
         let recorded = super::select::scope(defs.roles(), || {
             let cx = &mut super::infer::Infer::none();
             cx.record = true;
-            cx.module = Some(self.seqs[seq - 1].clone());
+            cx.module = Some(self.seqs[seq - 1]);
             let (mut t, mut before) = (Ty::Nothing, None);
             for top in self.program.iter().filter(|t| t.seq == seq) {
                 if top.gives != Gives::Fn {
@@ -184,7 +185,7 @@ impl Compiled {
         let mut all = self.top_uses_from(from, Some(top));
         all[0].1.dropping.clear();
         let defs = changed.iter().map(|&k| &self.defs[k]).filter(|d| !d.has_names() && !d.inline);
-        all.extend(defs.map(|d| (d.name.clone(), body_uses(&d.body, d.bound()))));
+        all.extend(defs.map(|d| (d.name.to_string(), body_uses(&d.body, d.bound()))));
         lost_assignments(&all)?;
         self.check_top(&all[..tops], from)?;
         unsaved_in_defs(&all[tops..])?;
@@ -202,7 +203,7 @@ impl Compiled {
         cx.record = true;
         for (n, t) in &top.types {
             let t = super::flow::fresh_vars(cx, t);
-            cx.bind_local(n, t);
+            cx.bind_local(*n, t);
         }
         let mut ty = top.previous.as_ref().map_or(Ty::Nothing, |t| super::flow::fresh_vars(cx, t));
         let mut before = None;
@@ -239,20 +240,21 @@ impl Compiled {
     /// What the top-level steps use, named by the empty name, then each function's body by
     /// name, with what it uses.
     pub(crate) fn uses(&self) -> Vec<(String, Uses)> {
-        let roots: Vec<(String, &Pipe, Vec<String>)> = self.defs.iter().filter(|d| !d.has_names() && !d.inline).map(|d| (d.name.clone(), &*d.body, d.bound())).collect();
+        let roots: Vec<(Sym, &Pipe, Vec<Sym>)> = self.defs.iter().filter(|d| !d.has_names() && !d.inline).map(|d| (d.name, &*d.body, d.bound())).collect();
         let mut called = Vec::new();
         roots.iter().for_each(|(_, p, _)| instances(p, &mut called));
-        let mut out: Vec<(String, Uses)> = self.top_uses().into_iter().chain(roots.iter().map(|(name, p, bound)| (name.clone(), body_uses(p, bound.clone())))).collect();
-        out.extend(called.iter().map(|(name, _, body, bound)| (name.clone(), body_uses(body, bound.clone()))));
+        let mut out: Vec<(String, Uses)> = self.top_uses().into_iter().chain(roots.iter().map(|(name, p, bound)| (name.to_string(), body_uses(p, bound.clone())))).collect();
+        out.extend(called.iter().map(|(name, _, body, bound)| (name.to_string(), body_uses(body, bound.clone()))));
         out
     }
 }
 
 /// What the body `p` of a function whose parameters are `bound` uses.
-fn body_uses(p: &Pipe, bound: Vec<String>) -> Uses {
+fn body_uses(p: &Pipe, bound: Vec<Sym>) -> Uses {
     let mut uses = Uses::default();
-    uses.saved.extend(bound.iter().cloned());
-    uses.bound.extend(bound.iter().cloned());
+    let bound = bound.into_iter().map(Name::from);
+    uses.saved.extend(bound.clone());
+    uses.bound.extend(bound.clone());
     uses.reads.extend(bound);
     uses.walk(p);
     if binds(p) {
@@ -277,7 +279,7 @@ fn lost_assignments(all: &[(String, Uses)]) -> Result<(), String> {
 fn unsaved_in_defs(defs: &[(String, Uses)]) -> Result<(), String> {
     for (name, uses) in defs {
         if let Some(r) = &uses.unsaved {
-            return Err(format!("{name} reads {} {r} where it may be unbound: {}", uses.kind(r), bind_before(uses, r)));
+            return Err(format!("{name} reads {} {r} where it may be unbound: {}", uses.kind(*r), bind_before(uses, *r)));
         }
     }
     Ok(())
@@ -306,7 +308,7 @@ pub(crate) fn holds_fn(t: &super::types::Ty) -> bool {
 
 /// The calls in `p` of functions with name parameters, and those in the bodies they run, each
 /// once per function and name arguments: the function's name, the name arguments, the body.
-fn instances(p: &Pipe, out: &mut Vec<(String, Vec<String>, std::sync::Arc<Pipe>, Vec<String>)>) {
+fn instances(p: &Pipe, out: &mut Vec<(Sym, Vec<Name>, std::sync::Arc<Pipe>, Vec<Sym>)>) {
     p.each(&mut |q| instances(q, out));
     if let Some((c, _)) = p.call()
         && c.def.inline
@@ -315,9 +317,9 @@ fn instances(p: &Pipe, out: &mut Vec<(String, Vec<String>, std::sync::Arc<Pipe>,
     } else if let Pipe::App(super::ast::Fun::Def(c), args) = p
         && c.def.has_names()
     {
-        let names: Vec<String> = args.iter().filter_map(|a| if let Pipe::Name(n) = a { Some(n.clone()) } else { None }).collect();
+        let names: Vec<Name> = args.iter().filter_map(|a| if let Pipe::Name(n) = a { Some(*n) } else { None }).collect();
         if !out.iter().any(|(n, ns, ..)| *n == c.def.name && *ns == names) {
-            out.push((c.def.name.clone(), names, c.body.clone(), c.def.bound()));
+            out.push((c.def.name, names, c.body.clone(), c.def.bound()));
             instances(&c.body, out);
         }
     }
@@ -325,8 +327,8 @@ fn instances(p: &Pipe, out: &mut Vec<(String, Vec<String>, std::sync::Arc<Pipe>,
 
 /// The global variables `p` reads into `read` and binds into `bound`, also in the bodies of the
 /// functions it calls (`seen`, by name, each once).
-fn globals_read(p: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], read: &mut Vec<usize>, bound: &mut Vec<usize>, seen: &mut Vec<String>) {
-    let all = |ps: &[Pipe], read: &mut Vec<usize>, bound: &mut Vec<usize>, seen: &mut Vec<String>| ps.iter().for_each(|q| globals_read(q, defs, read, bound, seen));
+fn globals_read(p: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], read: &mut Vec<usize>, bound: &mut Vec<usize>, seen: &mut Vec<Sym>) {
+    let all = |ps: &[Pipe], read: &mut Vec<usize>, bound: &mut Vec<usize>, seen: &mut Vec<Sym>| ps.iter().for_each(|q| globals_read(q, defs, read, bound, seen));
     match p {
         Pipe::Var(Slot::Global(i)) => read.push(*i),
         Pipe::Bind(x, q, _) => {
@@ -340,7 +342,7 @@ fn globals_read(p: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], read: &mut 
             if let Fun::Def(c) = f
                 && !seen.contains(&c.def.name)
             {
-                seen.push(c.def.name.clone());
+                seen.push(c.def.name);
                 let d = c.latest_def(defs);
                 let body = if std::sync::Arc::ptr_eq(d, &c.def) { c.body.clone() } else { d.body.clone() };
                 globals_read(&body, defs, read, bound, seen);
@@ -362,7 +364,7 @@ fn globals_read(p: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], read: &mut 
 }
 
 /// How to bind `r` before its read: outside the arguments of calls, which may not run.
-fn bind_before(uses: &Uses, r: &str) -> String {
+fn bind_before(uses: &Uses, r: Name) -> String {
     let how = if uses.kind(r) == FUNCTION { format!("{r}:TYPE = ...") } else { format!("{r} = ...") };
     format!("bind it ({how}) before the read, not in an argument of a call")
 }
@@ -385,31 +387,31 @@ fn bound_name(p: &Pipe) -> String {
 pub(crate) struct Uses {
     /// The local variables bound by now on every way here: by a step before in the sequence
     /// or in one enclosing it, not in an argument of a call; each pipeline has its own.
-    pub(crate) saved: Vec<String>,
+    pub(crate) saved: Vec<Name>,
     /// Every local variable bound, in order, also in arguments.
-    pub(crate) bound: Vec<String>,
+    pub(crate) bound: Vec<Name>,
     /// The first local variable read where it may be unbound.
-    pub(crate) unsaved: Option<String>,
+    pub(crate) unsaved: Option<Name>,
     /// Every local variable read.
-    pub(crate) reads: Vec<String>,
+    pub(crate) reads: Vec<Name>,
     /// The global variables assigned as the last step of their sequence, a binding nothing reads.
     pub(crate) idle_assign: Vec<String>,
     /// The variables assigned twice in a sequence with no read or other step between.
     pub(crate) reassigned: Vec<String>,
     /// The local variables bound and not read since on every path that reaches this point,
     /// from bindings at the same level of `if`s and other parts that may not run.
-    pub(crate) pending: Vec<String>,
+    pub(crate) pending: Vec<Name>,
     /// The local variables bound again where they are `pending`: the earlier value is never
     /// read.
-    pub(crate) dead: Vec<String>,
+    pub(crate) dead: Vec<Name>,
     /// The steps that do not read the previous step's output after a step that gives a value, which
     /// is dropped.
     pub(crate) dropping: Vec<String>,
     /// The local variables bound or read as function values; the others are value variables.
-    pub(crate) kinds: Vec<(String, &'static str)>,
+    pub(crate) kinds: Vec<(Name, &'static str)>,
     /// Each function variable bound to a closure, with the positions in `bound` of the bindings
     /// in its body; inner ones first.
-    pub(crate) closures: Vec<(String, std::ops::Range<usize>)>,
+    pub(crate) closures: Vec<(Name, std::ops::Range<usize>)>,
     /// The `case`s whose `_` takes no tag.
     pub(crate) idle_cases: Vec<String>,
     /// The step whose value ends a module's statements, where nothing reads it.
@@ -425,20 +427,20 @@ impl Uses {
             Pipe::App(Fun::Builtin(b), args) => self.app(b, args),
             Pipe::Bind(Slot::Local(r, Holds::Value), p, _) => {
                 self.walk(p);
-                self.bound(r);
+                self.bound(*r);
                 if binds(p) {
                     self.idle_assign.push(bound_name(p));
                 }
             }
-            Pipe::Var(Slot::Local(r, Holds::Value)) => self.read(r),
-            Pipe::Var(Slot::Local(r, Holds::Fn(..))) => self.read_as(r, FUNCTION),
+            Pipe::Var(Slot::Local(r, Holds::Value)) => self.read(*r),
+            Pipe::Var(Slot::Local(r, Holds::Fn(..))) => self.read_as(*r, FUNCTION),
             Pipe::Bind(Slot::Local(r, Holds::Fn(t, _)), p, _) => {
                 let start = self.bound.len();
                 self.walk(p);
                 if t.reads_given() && !super::ast::is_given(p) {
-                    self.closures.push((r.clone(), start..self.bound.len()));
+                    self.closures.push((*r, start..self.bound.len()));
                 }
-                self.bound_as(r, FUNCTION);
+                self.bound_as(*r, FUNCTION);
             }
             Pipe::Bind(_, v, _) => self.walk(v),
             Pipe::Tuple(ps, _) => self.positions(ps),
@@ -446,8 +448,8 @@ impl Uses {
                 self.walk(e);
                 for x in slots.iter() {
                     match x {
-                        Slot::Local(r, Holds::Value) => self.bound(r),
-                        Slot::Local(r, Holds::Fn(..)) => self.bound_as(r, FUNCTION),
+                        Slot::Local(r, Holds::Value) => self.bound(*r),
+                        Slot::Local(r, Holds::Fn(..)) => self.bound_as(*r, FUNCTION),
                         x => unreachable!("{x:?} is not a local variable"),
                     }
                 }
@@ -465,7 +467,7 @@ impl Uses {
                 }
                 // A value parameter no argument is written for is bound to the step's value.
                 let left = c.def.params.iter().skip(args.len()).filter(|p| !p.ty.is_step());
-                self.saved.extend(left.map(|p| p.name.clone()));
+                self.saved.extend(left.map(|p| Name::from(p.name)));
                 self.walk(&expand(c, args));
             }
             // A pipeline argument runs with the caller's local variables, at any point of the call
@@ -546,7 +548,7 @@ impl Uses {
         for (c, args) in written.iter().filter_map(|p| p.call()).filter(|(c, _)| c.def.inline) {
             for (a, p) in args.iter().zip(c.params().iter()) {
                 if let (Pipe::Var(Slot::Local(r, Holds::Value)), false) = (a, matches!(p.ty, super::types::Ty::Fn(..))) {
-                    self.seen(r);
+                    self.seen(*r);
                 }
             }
         }
@@ -620,51 +622,56 @@ impl Uses {
         self.pending = before.into_iter().filter(|r| !self.reads[n..].contains(r)).collect();
     }
 
-    fn bound(&mut self, r: &str) {
-        self.saved.push(r.to_string());
-        self.bound.push(r.to_string());
-        if self.pending.iter().any(|s| s == r) {
-            self.dead.push(r.to_string());
+    fn bound(&mut self, r: Name) {
+        self.saved.push(r);
+        self.bound.push(r);
+        if self.pending.contains(&r) {
+            self.dead.push(r);
         } else {
-            self.pending.push(r.to_string());
+            self.pending.push(r);
         }
     }
 
-    fn seen(&mut self, r: &str) {
-        self.reads.push(r.to_string());
-        self.pending.retain(|s| s != r);
+    fn seen(&mut self, r: Name) {
+        self.reads.push(r);
+        self.pending.retain(|s| *s != r);
     }
 
-    fn bound_as(&mut self, r: &str, kind: &'static str) {
-        self.kinds.push((r.to_string(), kind));
+    fn bound_as(&mut self, r: Name, kind: &'static str) {
+        self.kinds.push((r, kind));
         self.bound(r);
     }
 
-    fn read_as(&mut self, r: &str, kind: &'static str) {
-        self.kinds.push((r.to_string(), kind));
+    fn read_as(&mut self, r: Name, kind: &'static str) {
+        self.kinds.push((r, kind));
         self.read(r);
     }
 
     /// A function variable whose closure assigns a variable that the run it is bound in binds
     /// too, and that variable: the closure holds a copy, so the assignment is lost.
-    fn lost_assignment(&self) -> Option<(&str, &str)> {
+    fn lost_assignment(&self) -> Option<(Name, Name)> {
         let innermost = |i: usize| self.closures.iter().find(|(_, c)| c.contains(&i)).map(|(_, c)| c);
         self.closures.iter().find_map(|(f, inside)| {
             let encloses = |c: Option<&std::ops::Range<usize>>| c.is_none_or(|c| c.start <= inside.start && inside.end <= c.end && c != inside);
-            let outside = |r: &String| (0..self.bound.len()).any(|i| !inside.contains(&i) && self.bound[i] == *r && encloses(innermost(i)));
-            self.bound[inside.clone()].iter().find(|r| outside(r)).map(|r| (f.as_str(), r.as_str()))
+            let outside = |r: &Name| (0..self.bound.len()).any(|i| !inside.contains(&i) && self.bound[i] == *r && encloses(innermost(i)));
+            self.bound[inside.clone()].iter().find(|r| outside(r)).map(|r| (*f, *r))
         })
     }
 
     /// What `r` is, for messages: a value variable unless bound or read as another kind.
-    pub(crate) fn kind(&self, r: &str) -> &'static str {
-        self.kinds.iter().find(|(n, _)| n == r).map_or(VALUE, |(_, k)| k)
+    pub(crate) fn kind(&self, r: Name) -> &'static str {
+        self.kinds.iter().find(|(n, _)| *n == r).map_or(VALUE, |(_, k)| k)
     }
 
-    fn read(&mut self, r: &str) {
+    /// `kind` of the variable written `r`.
+    pub(crate) fn kind_text(&self, r: &str) -> &'static str {
+        self.kinds.iter().find(|(n, _)| *n == *r).map_or(VALUE, |(_, k)| k)
+    }
+
+    fn read(&mut self, r: Name) {
         self.seen(r);
-        if self.unsaved.is_none() && !self.saved.iter().any(|s| s == r) {
-            self.unsaved = Some(r.to_string());
+        if self.unsaved.is_none() && !self.saved.contains(&r) {
+            self.unsaved = Some(r);
         }
     }
 }
@@ -678,7 +685,7 @@ fn dropped(p: &Pipe, read: bool, unread: &mut bool, dropping: &mut Vec<String>) 
         _ if read => *unread = true,
         super::eval::StepKind::Nothing => *unread = *unread && !uses_previous(p),
         _ => {
-            if *unread && !uses_previous(p) && !super::defs::any(p, false, &mut |q| matches!(q, Pipe::Var(Slot::Local(n, _)) if n.contains('#'))) {
+            if *unread && !uses_previous(p) && !super::defs::any(p, false, &mut |q| matches!(q, Pipe::Var(Slot::Local(n, _)) if n.is_fresh())) {
                 dropping.push(show(p));
             }
             *unread = true;
@@ -710,15 +717,15 @@ fn flat_stages(p: &Pipe) -> Vec<(Pipe, bool)> {
             let once = c.def.last.is_none() && !c.def.step();
             let num = args.iter().zip(params.iter()).filter(|(_, p)| !matches!(p.ty, super::types::Ty::Fn(..)));
             let values = num.map(|(e, p)| match once {
-                true => (Pipe::Bind(Slot::Local(format!("{}#", p.name), Holds::Value), std::sync::Arc::new(e.clone()), Default::default()), false),
+                true => (Pipe::Bind(Slot::Local(Name::new(p.name, super::sym::Fresh::Once), Holds::Value), std::sync::Arc::new(e.clone()), Default::default()), false),
                 false => (e.clone(), true),
             });
             let left = c.def.params.iter().skip(args.len()).filter(|p| !p.ty.is_step());
             let given = std::sync::Arc::new(super::ast::given_value());
-            let bind = |n: &str| {
+            let bind = |n: Sym| {
                 Pipe::Bind(Slot::Local(n.into(), Holds::Value), given.clone(), Default::default())
             };
-            let left = left.map(|p| (bind(&p.name), false));
+            let left = left.map(|p| (bind(p.name), false));
             let body = expand(c, args);
             let body = match &*body {
                 Pipe::Seq(ps) if c.def.flat => ps.iter().flat_map(flat_stages).collect(),
@@ -846,7 +853,7 @@ fn pure_in(e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], seen: &mut Vec<*
 /// Whether `x` is a local renamed apart for the expression that binds it (a branch of a `case`,
 /// a copy of an `@inline` body), which nothing outside that expression reads.
 fn own_local(x: &Slot) -> bool {
-    matches!(x, Slot::Local(n, _) if super::sums::branch_local(n))
+    matches!(x, Slot::Local(n, _) if super::sums::branch_local(*n))
 }
 
 /// Whether the value of the argument `e` of a call may be kept for later evaluations of the
@@ -860,11 +867,11 @@ pub(crate) fn reusable(e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>]) -> b
 /// (outside the body of an `@inline` call, where `params` its locals are its parameters, whose
 /// arguments are read on their own, or its own) or an argument given, which belong to the run it
 /// is evaluated in.
-fn reads_run(e: &Pipe, params: bool, bound: &mut Vec<String>) -> bool {
-    let any = |ps: &[Pipe], bound: &mut Vec<String>| ps.iter().any(|q| reads_run(q, params, bound));
+fn reads_run(e: &Pipe, params: bool, bound: &mut Vec<Name>) -> bool {
+    let any = |ps: &[Pipe], bound: &mut Vec<Name>| ps.iter().any(|q| reads_run(q, params, bound));
     match e {
         Pipe::Lit(_) | Pipe::Var(Slot::Global(_)) => false,
-        Pipe::Name(n) => n != super::ast::GIVEN,
+        Pipe::Name(n) => *n != super::ast::given(),
         Pipe::Var(Slot::Param(..)) => !params,
         Pipe::Var(Slot::Local(n, _)) => !params && !bound.contains(n),
         Pipe::Var(_) => true,
@@ -874,7 +881,7 @@ fn reads_run(e: &Pipe, params: bool, bound: &mut Vec<String>) -> bool {
             let outer = bound.len();
             let read = ps.iter().any(|q| {
                 let read = reads_run(q, params, bound);
-                bound.extend(super::eval::bound_locals(q).into_iter().cloned());
+                bound.extend(super::eval::bound_locals(q));
                 read
             });
             bound.truncate(outer);

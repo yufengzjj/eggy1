@@ -19,8 +19,8 @@ const WORDS: usize = 8;
 /// A trait: its methods, each a function of its module whose signature has the constraint
 /// `a: NAME` on its variable 0, the trait's parameter.
 pub struct Trait {
-    pub name: String,
-    pub module: String,
+    pub name: Sym,
+    pub module: Sym,
     pub letter: char,
     pub methods: Vec<super::builtins::BuiltinRef>,
     pub item: String,
@@ -35,8 +35,8 @@ pub struct Trait {
 /// The Rust trait a registered source declares for a trait: its path and its methods' names.
 #[derive(Clone, Debug)]
 pub struct RustTrait {
-    pub path: String,
-    pub methods: Vec<String>,
+    pub path: Sym,
+    pub methods: Vec<Sym>,
 }
 
 /// The roles a registered source gives a trait by an attribute: `@equality` (its method `==`
@@ -90,12 +90,16 @@ impl Core {
 
 impl Trait {
     pub fn full(&self) -> String {
-        super::names::full(&self.module, &self.name)
+        self.full_name().to_string()
+    }
+
+    pub fn full_name(&self) -> Full {
+        Full::new(self.module, self.name)
     }
 
     /// The trait as the parse under way writes its name.
     pub fn shown(&self) -> String {
-        super::names::with(|s| s.shown_trait(&self.full()))
+        super::names::with(|s| s.shown_trait(self.full_name()))
     }
 }
 
@@ -117,7 +121,7 @@ pub type Wheres = Vec<(u32, Arc<Trait>)>;
 
 /// `ws` in their order: by variable, then by the trait's full name.
 pub fn sorted(mut ws: Wheres) -> Wheres {
-    ws.sort_by(|(a, s), (b, t)| a.cmp(b).then_with(|| s.full().cmp(&t.full())));
+    ws.sort_by(|(a, s), (b, t)| a.cmp(b).then_with(|| s.full_name().cmp_dotted(t.full_name())));
     ws.dedup_by(|(a, s), (b, t)| a == b && s == t);
     ws
 }
@@ -164,7 +168,7 @@ impl PartialEq for WhereCell {
 /// ..., and a method for each of the trait's.
 pub struct ImplDef {
     pub tr: Arc<Trait>,
-    pub module: String,
+    pub module: Sym,
     pub head: Ty,
     pub letters: Vec<char>,
     pub(crate) methods: Vec<Method>,
@@ -794,15 +798,12 @@ fn pattern(t: &Ty) -> String {
 }
 
 /// The method of full name `f`.
-pub fn method(f: &str) -> Option<super::builtins::BuiltinRef> {
-    if super::names::qualified(f).is_none() {
-        return None;
-    }
-    super::names::with(|s| s.methods.get(f).cloned())
+pub fn method(f: Full) -> Option<super::builtins::BuiltinRef> {
+    super::names::with(|s| s.methods.get(&f).cloned())
 }
 
 /// The trait the written name `w` names where this parse sees it.
-pub fn lookup(w: &str) -> Result<Option<Arc<Trait>>, String> {
+pub fn lookup(w: Sym) -> Result<Option<Arc<Trait>>, String> {
     super::names::with(|s| s.resolve_type(w).map(|f| f.and_then(|f| s.traits.get(&f).cloned())))
 }
 
@@ -859,26 +860,27 @@ pub(crate) fn trait_item(item: &str, defs: &super::defs::Defs, registered: bool)
         return Err(format!("a trait is defined in its own module: write (trait ({} a) ...)", super::names::split(&name).1));
     }
     let letter = letter_of(&name, &params)?;
-    let full = super::names::full(&own, &name);
+    let full = Full::new(own, name);
     if super::names::with(|s| s.aliases.contains_key(&full)) {
         return Err(format!("{name} is defined in module {own} as a type and as a trait"));
     }
     if super::names::with(|s| s.traits.contains_key(&full)) {
         return Err(format!("trait {name} is defined twice in module {own}"));
     }
-    let known = registered.then(|| registered_trait(&full)).flatten();
+    let known = registered.then(|| registered_trait(full)).flatten();
     let sigs = match known {
         Some(_) => Vec::new(),
-        None => method_sigs(&name, &own, letter, &methods, item)?,
+        None => method_sigs(&name, own, letter, &methods, item)?,
     };
     for m in &methods {
-        let taken = super::names::with(|s| s.has(&own, &m.name)) || super::vars::position(&super::names::full(&own, &m.name)).is_some();
+        let mf = Full::new(own, m.name);
+        let taken = super::names::with(|s| s.has(own, mf.name)) || super::vars::position(mf).is_some();
         if taken {
             let kind = match () {
-                _ if super::sums::ctor(&super::names::full(&own, &m.name)).is_some() => "a tag".to_string(),
-                _ if defs.get_full(&super::names::full(&own, &m.name)).is_some() => "a def".to_string(),
-                _ if let Some(b) = method(&super::names::full(&own, &m.name)) => format!("a method of {}", b.sig.wheres.first().map_or("", |(_, t)| t.name.as_str())),
-                _ if super::vars::position(&super::names::full(&own, &m.name)).is_some() => "a variable".to_string(),
+                _ if super::sums::ctor_of(mf).is_some() => "a tag".to_string(),
+                _ if defs.get_full(mf).is_some() => "a def".to_string(),
+                _ if let Some(b) = method(mf) => format!("a method of {}", b.sig.wheres.first().map_or("", |(_, t)| t.name.as_str())),
+                _ if super::vars::position(mf).is_some() => "a variable".to_string(),
                 _ => "a function".to_string(),
             };
             return Err(format!("{} is defined in module {own} as a method of {name} and as {kind}", m.name));
@@ -886,9 +888,9 @@ pub(crate) fn trait_item(item: &str, defs: &super::defs::Defs, registered: bool)
     }
     let tr = match known {
         Some(t) => t,
-        None => made(name.to_string(), own.clone(), letter, sigs, item, None, None),
+        None => made(name, own, letter, sigs, item, None, None),
     };
-    super::names::parsed_mut(|p| p.space.add_trait(&own, tr));
+    super::names::parsed_mut(|p| p.space.add_trait(own, tr));
     Ok(())
 }
 
@@ -906,7 +908,7 @@ fn letter_of(name: &str, params: &[Sym]) -> Result<char, String> {
 
 /// The signatures of the methods `methods` of the trait `name` of the module `module`, whose
 /// item is `item`; a method named by an operator's symbol is that operator (`num.==`).
-fn method_sigs(name: &str, module: &str, letter: char, methods: &[super::reader::MethodDecl], item: &str) -> Result<Vec<Sig>, String> {
+fn method_sigs(name: &str, module: Sym, letter: char, methods: &[super::reader::MethodDecl], item: &str) -> Result<Vec<Sig>, String> {
     let mut built = Vec::new();
     for (i, m) in methods.iter().enumerate() {
         if methods[..i].iter().any(|n| n.name == m.name) {
@@ -923,7 +925,7 @@ fn method_sigs(name: &str, module: &str, letter: char, methods: &[super::reader:
                 return Err(format!("{}: a method's parameter is written once, not {n}:{t}...", m.name));
             }
             let ty = Ty::parse_in(t, Some(&mut vars)).map_err(|e| known_in(e, item))?;
-            params.push(Param { name: n.to_string(), ty, rep: Rep::One, tail: false, literal: false });
+            params.push(Param { name: *n, ty, rep: Rep::One, tail: false, literal: false });
         }
         let result = match &m.result {
             Some(r) => Ty::parse_in(r, Some(&mut vars)).map_err(|e| known_in(e, item))?,
@@ -936,15 +938,15 @@ fn method_sigs(name: &str, module: &str, letter: char, methods: &[super::reader:
             super::builtins::operands(&m.name, params.len()).map_err(|e| format!("{}: {e}", super::lexer::written_name(&m.name)))?;
         }
         let last = if op { None } else { params.pop() };
-        built.push(Sig { name: m.name.to_string(), module: module.to_string(), params, last, result, pure: m.attrs.iter().any(|a| *a == "pure"), doc: format!("A method of {name}."), wheres: Vec::new(), settles: Default::default() });
+        built.push(Sig { name: m.name, module, params, last, result, pure: m.attrs.iter().any(|a| *a == "pure"), doc: format!("A method of {name}."), wheres: Vec::new(), settles: Default::default() });
     }
     Ok(built)
 }
 
 /// The trait `name` of the module `module` with the methods `sigs`; `core` for the language's.
-fn made(name: String, module: String, letter: char, sigs: Vec<Sig>, item: &str, core: Option<Core>, rust: Option<RustTrait>) -> Arc<Trait> {
+fn made(name: Sym, module: Sym, letter: char, sigs: Vec<Sig>, item: &str, core: Option<Core>, rust: Option<RustTrait>) -> Arc<Trait> {
     let seq = next_seq();
-    let light = Arc::new(Trait { name: name.clone(), module: module.clone(), letter, methods: Vec::new(), item: item.trim().to_string(), seq, core, rust: rust.clone() });
+    let light = Arc::new(Trait { name, module, letter, methods: Vec::new(), item: item.trim().to_string(), seq, core, rust: rust.clone() });
     let methods: Vec<super::builtins::BuiltinRef> = sigs
         .into_iter()
         .enumerate()
@@ -968,7 +970,7 @@ static REGISTERED: std::sync::LazyLock<Result<Vec<Arc<Trait>>, String>> = std::s
                 let toks = super::lexer::lex(item)?;
                 let super::reader::TraitDecl { attrs, rust, name, params, methods } = super::reader::trait_item_static(&toks)?;
                 let letter = letter_of(&name, &params)?;
-                let sigs = method_sigs(&name, module, letter, &methods, item)?;
+                let sigs = method_sigs(&name, Sym::of_static(module), letter, &methods, item)?;
                 let rust = match rust {
                     Some(path) => {
                         let mut names = Vec::new();
@@ -977,9 +979,9 @@ static REGISTERED: std::sync::LazyLock<Result<Vec<Arc<Trait>>, String>> = std::s
                             if !is_rust_name(&n) {
                                 return Err(format!("trait {name}: {n} is no Rust name: write @rust NAME before the method"));
                             }
-                            names.push(n.to_string());
+                            names.push(n);
                         }
-                        Some(RustTrait { path: path.to_string(), methods: names })
+                        Some(RustTrait { path, methods: names })
                     }
                     None if let Some(m) = methods.iter().find(|m| m.rust.is_some()) => {
                         return Err(format!("trait {name}: {} has a Rust name, and the trait no @rust PATH", m.name));
@@ -993,7 +995,7 @@ static REGISTERED: std::sync::LazyLock<Result<Vec<Arc<Trait>>, String>> = std::s
                 if let Some(t) = out.iter().find(|t: &&Arc<Trait>| t.core.is_some() && t.core == core) {
                     return Err(format!("@{} is declared on {} and on {name}: one trait has it", core.unwrap().name(), t.name));
                 }
-                Ok(made(name.to_string(), module.to_string(), letter, sigs, &item.split_whitespace().collect::<Vec<_>>().join(" "), core, rust))
+                Ok(made(name, Sym::of_static(module), letter, sigs, &item.split_whitespace().collect::<Vec<_>>().join(" "), core, rust))
             };
             out.push(read().map_err(|e| format!("the source of {module}, line {n}: {e}"))?);
         }
@@ -1016,17 +1018,17 @@ pub(crate) fn registered() -> &'static [Arc<Trait>] {
 }
 
 /// The trait of full name `full` a registered source declares.
-fn registered_trait(full: &str) -> Option<Arc<Trait>> {
-    registered().iter().find(|t| t.full() == full).cloned()
+fn registered_trait(full: Full) -> Option<Arc<Trait>> {
+    registered().iter().find(|t| t.full_name() == full).cloned()
 }
 
 /// The trait a `where` of a declaration of the registered source of module `module` names
 /// `w`: by its full name, or by its name in that module or a module every program opens.
 pub(crate) fn registered_named(w: &str, module: &str) -> Option<Arc<Trait>> {
     match w.contains('.') {
-        true => registered_trait(w),
+        true => registered_trait(Full::find(w)?),
         false => {
-            let visible = |m: &str| m == module || super::names::core().contains(&m);
+            let visible = |m: &str| m == module || super::names::core().iter().any(|c| *c == m);
             registered().iter().find(|t| t.name == w && visible(&t.module)).cloned()
         }
     }
@@ -1150,7 +1152,7 @@ pub(crate) struct Read {
 /// Reads the item `(impl ...)` of the module of the parse under way, its `def` methods to be
 /// held from the place `slot` of the program; `registered` where the source may write
 /// `extern` methods; the names of the functions its methods use are added to `used`.
-pub(crate) fn impl_item(item: &str, toks: Option<&[Tok<'_>]>, defs: &super::defs::Defs, slot: usize, registered: bool, used: &mut Vec<String>) -> Result<Read, String> {
+pub(crate) fn impl_item(item: &str, toks: Option<&[Tok<'_>]>, defs: &super::defs::Defs, slot: usize, registered: bool, used: &mut Vec<Sym>) -> Result<Read, String> {
     let head_part = impl_head_part(item);
     // Where a string in the head could set its parentheses apart from the text's, the parts are lexed apart.
     let toks = toks.filter(|_| !head_part.contains('"'));
@@ -1164,10 +1166,10 @@ pub(crate) fn impl_item(item: &str, toks: Option<&[Tok<'_>]>, defs: &super::defs
     };
     let (attrs, tname, head_text) = super::reader::impl_head(head_toks)?;
     let own = super::names::own();
-    let tr = match lookup(&tname)? {
+    let tr = match lookup(tname)? {
         Some(t) => t,
         None => {
-            let known: Vec<String> = super::names::with(|s| s.traits.values().map(|t| t.name.clone()).collect());
+            let known: Vec<String> = super::names::with(|s| s.traits.values().map(|t| t.name.to_string()).collect());
             return Err(super::warn::unknown(format!("unknown trait {tname}"), &tname, known.iter().map(String::as_str)));
         }
     };
@@ -1187,9 +1189,9 @@ pub(crate) fn impl_item(item: &str, toks: Option<&[Tok<'_>]>, defs: &super::defs
     let bad = || format!("the type of an impl is a type with distinct letters as its parameters, as in (opt a); found {head_text}");
     let distinct = |ts: &[Ty]| ts.len() == letters.len() && ts.iter().enumerate().all(|(i, t)| *t == Ty::Var(i as u32));
     let module = match &head {
-        Ty::Foreign(e, ts) if distinct(ts) => e.ty().module.to_string(),
+        Ty::Foreign(e, ts) if distinct(ts) => e.ty().module,
         Ty::Sum(s) | Ty::Rec(s) => match &s.hint.0 {
-            Some(h) if distinct(&h.1) => super::names::split(&h.0).0.to_string(),
+            Some(h) if distinct(&h.1) => Sym::of(super::names::split(&h.0).0),
             _ => return Err(bad()),
         },
         _ => return Err(bad()),
@@ -1201,7 +1203,7 @@ pub(crate) fn impl_item(item: &str, toks: Option<&[Tok<'_>]>, defs: &super::defs
         return Err(format!("{} {} is implemented in {} and in {own}: one impl for a type", tr.shown(), pattern(&head), o.module));
     }
     let seq = next_seq();
-    let names: Vec<&str> = tr.methods.iter().map(|b| b.name).collect();
+    let names: Vec<&str> = tr.methods.iter().map(|b| b.name.as_str()).collect();
     let mut written: Vec<Option<(usize, std::borrow::Cow<[Tok<'_>]>, Option<&super::reader::Extern>)>> = vec![None; tr.methods.len()];
     let texts = std::cell::OnceCell::new();
     let text = |j: usize| texts.get_or_init(|| inner_items(item, 1))[j];
@@ -1249,9 +1251,9 @@ pub(crate) fn impl_item(item: &str, toks: Option<&[Tok<'_>]>, defs: &super::defs
     for (b, sub) in tr.methods.iter().zip(written) {
         let Some((j, stoks, read)) = sub else {
             let ps: Vec<&str> = b.sig.params.iter().chain(&b.sig.last).map(|p| p.name.as_str()).collect();
-            let (name, attr) = match super::lexer::is_prefix(b.name) {
-                true => (super::lexer::written_name(b.name), "@prefix "),
-                false => (b.name, ""),
+            let (name, attr) = match super::lexer::is_prefix(&b.name) {
+                true => (super::lexer::written_name(&b.name), "@prefix "),
+                false => (b.name.as_str(), ""),
             };
             return Err(format!("{} has no {name}: write (def {attr}({name} {}) ...)", shown(), ps.join(" ")));
         };
@@ -1286,8 +1288,8 @@ pub(crate) fn impl_item(item: &str, toks: Option<&[Tok<'_>]>, defs: &super::defs
 /// The signature `s` of a method of a trait for the type `head`.
 fn instance(s: &Sig, head: &Ty) -> Sig {
     let on = |t: &Ty| super::sums::subst(t, std::slice::from_ref(head));
-    let param = |p: &Param| Param { name: p.name.clone(), ty: on(&p.ty), rep: p.rep, tail: p.tail, literal: p.literal };
-    Sig { name: s.name.clone(), module: s.module.clone(), params: s.params.iter().map(param).collect(), last: s.last.as_ref().map(param), result: on(&s.result), pure: s.pure, doc: s.doc.clone(), wheres: Vec::new(), settles: s.settles.clone() }
+    let param = |p: &Param| Param { name: p.name, ty: on(&p.ty), rep: p.rep, tail: p.tail, literal: p.literal };
+    Sig { name: s.name, module: s.module, params: s.params.iter().map(param).collect(), last: s.last.as_ref().map(param), result: on(&s.result), pure: s.pure, doc: s.doc.clone(), wheres: Vec::new(), settles: s.settles.clone() }
 }
 
 /// The `extern` method whose text `sub` gives, lexed `toks`, `read` where `install` read it, of
@@ -1309,7 +1311,7 @@ fn extern_method<'s>(sub: impl Fn() -> &'s str, toks: &[Tok<'_>], read: Option<&
     let mut vars = letters.to_vec();
     let mut params = Vec::new();
     for (n, t, many) in &e.params {
-        params.push(Param { name: n.to_string(), ty: Ty::parse_in(t, Some(&mut vars))?, rep: if *many { Rep::Many } else { Rep::One }, tail: false, literal: false });
+        params.push(Param { name: *n, ty: Ty::parse_in(t, Some(&mut vars))?, rep: if *many { Rep::Many } else { Rep::One }, tail: false, literal: false });
     }
     let result = match &e.result {
         Some(r) => Ty::parse_in(r, Some(&mut vars))?,
@@ -1320,13 +1322,13 @@ fn extern_method<'s>(sub: impl Fn() -> &'s str, toks: &[Tok<'_>], read: Option<&
     for (v, ts) in &e.wheres {
         let Some(k) = vars.iter().position(|c| v.len() == 1 && v.starts_with(*c)) else { return Err(format!("unknown type {v} in {}", sub())) };
         for t in ts {
-            let t = lookup(t)?.ok_or_else(|| format!("unknown trait {t}"))?;
+            let t = lookup(*t)?.ok_or_else(|| format!("unknown trait {t}"))?;
             wheres.push((k as u32, t));
         }
     }
     let name = Sym::of_fmt(format_args!("({} {head}).{}", tr.name, e.name));
     let full = Full::new(Sym::of(own), name);
-    let got = Sig { name: name.to_string(), module: own.to_string(), params, last, result, pure: e.attrs.iter().any(|a| *a == "pure"), doc: String::new(), wheres: sorted(wheres), settles: Default::default() };
+    let got = Sig { name, module: full.module, params, last, result, pure: e.attrs.iter().any(|a| *a == "pure"), doc: String::new(), wheres: sorted(wheres), settles: Default::default() };
     if !got.same_shape_on(trait_sig, std::slice::from_ref(head_ty)) {
         return Err(format!("{}: the method {} of ({} {head}) is declared {}", sub(), e.name, tr.name, instance(trait_sig, head_ty)));
     }
@@ -1367,7 +1369,8 @@ pub(crate) fn extern_methods_of(name: &str) -> Vec<&'static Sig> {
 
 /// The declaration of the method `extern` of full name `full` a source read.
 pub(crate) fn method_sig(full: &str) -> Option<&'static Sig> {
-    SIGS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|k| k.full() == full).copied()
+    let full = Full::find(full)?;
+    SIGS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|k| k.full_name() == full).copied()
 }
 
 /// The implementation of the trait the alias item `alias` names `w` after `@derive`, for its
@@ -1375,15 +1378,15 @@ pub(crate) fn method_sig(full: &str) -> Option<&'static Sig> {
 /// to itself): by the tag, then by the implementations for the types they carry. An alias of
 /// the same type with an implementation `@derive` made has that one; none is made again.
 pub(crate) fn derive(w: &str, alias: &str, head: &Ty, letters: &[char], tags: Vec<(u32, Option<Ty>)>) -> Result<Option<Arc<ImplDef>>, String> {
-    let tr = match lookup(w)? {
+    let tr = match lookup(Sym::of(w))? {
         Some(t) => t,
         None => {
-            let known: Vec<String> = super::names::with(|s| s.traits.values().map(|t| t.name.clone()).collect());
+            let known: Vec<String> = super::names::with(|s| s.traits.values().map(|t| t.name.to_string()).collect());
             return Err(super::warn::unknown(format!("unknown trait {w}"), w, known.iter().map(String::as_str)));
         }
     };
     if tr.core.is_none() {
-        let mut roles: Vec<String> = super::names::with(|s| s.traits.values().filter(|t| t.core.is_some()).map(|t| t.name.clone()).collect());
+        let mut roles: Vec<String> = super::names::with(|s| s.traits.values().filter(|t| t.core.is_some()).map(|t| t.name.to_string()).collect());
         roles.sort();
         roles.dedup();
         let takes = match roles.split_last() {

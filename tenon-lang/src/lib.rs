@@ -60,6 +60,7 @@ pub use step::{Cond, RunCond, RunStep, Step, Tail, TailParam};
 pub use run::{Options, Outcome, Ran, execute, execute_then, run};
 pub use session::{Reply, Session};
 pub use source::Program;
+pub use sym::{Full, Sym};
 pub use types::{Param, Sig, Ty};
 pub use value::{Foreign, Obj};
 pub use view::{Expr, Module};

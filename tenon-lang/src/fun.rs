@@ -95,6 +95,7 @@ impl Compiled {
     /// The function of full name `full` the program defines without parameters besides its
     /// last, as a function argument handle; `None` where it defines none.
     pub fn function(&self, full: &str) -> Option<Fun<'_>> {
+        let full = super::sym::Full::find(full)?;
         let d = self.defs.iter().find(|d| d.full() == full && d.params.is_empty())?;
         super::exec::function_of(self, d).ok()
     }

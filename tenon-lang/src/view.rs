@@ -50,7 +50,7 @@ impl Compiled {
         let from = self.defaults;
         let steps = &self.program[from..];
         let own = &self.globals.space.own;
-        let types = super::sums::items_of(own).into_iter().chain(super::traits::items_of(own));
+        let types = super::sums::items_of(*own).into_iter().chain(super::traits::items_of(own.as_str()));
         let mut out: Vec<Item> = types.map(Item::TypeItem).collect();
         let gave = |m: &Import, j: usize| {
             j >= m.defs_from && m.defs.get(j - m.defs_from) == Some(&self.defs[j])
@@ -107,12 +107,13 @@ impl Compiled {
 
     /// The full names the name `n`, written without a module, stands for in this program.
     pub fn full_names(&self, n: &str) -> Vec<String> {
-        self.in_names(|| super::names::with(|s| s.candidates(n)))
+        let Some(n) = super::sym::Sym::find(n) else { return Vec::new() };
+        self.in_names(|| super::names::with(|s| s.candidates(n).iter().map(super::sym::Full::to_string).collect()))
     }
 
     /// The variable of full name `full` where this program defines it.
     pub fn global(&self, full: &str) -> Option<super::registry::Global> {
-        let at = || super::vars::position(full).filter(|i| super::vars::is_defined(*i));
+        let at = || super::sym::Full::find(full).and_then(super::vars::position).filter(|i| super::vars::is_defined(*i));
         self.in_names(at).map(|i| super::registry::Global(super::registry::GlobalAt::Var(i)))
     }
 
@@ -120,7 +121,7 @@ impl Compiled {
     /// were first defined.
     pub fn variables(&self, m: &str) -> Vec<&'static str> {
         let vars = || super::vars::defined_vars().into_iter().filter(|v| v.module == m);
-        self.in_names(|| vars().map(|v| v.name).collect())
+        self.in_names(|| vars().map(|v| v.name.as_str()).collect())
     }
 
     /// The error `said` about the unknown name `n`, with where this program could find it, or
@@ -157,7 +158,7 @@ pub struct Module {
 impl Registry {
     /// The registered modules: those every program opens, in that order, then the others.
     pub fn modules(&self) -> Vec<Module> {
-        let opened = |m: &str| self.opened().contains(&m);
+        let opened = |m: &str| self.opened().iter().any(|o| *o == m);
         let module =
             |s: &Source| Module { name: s.module, about: s.about, opened: opened(s.module) };
         let first = self.opened().iter().filter_map(|m| self.source(m));
@@ -172,14 +173,14 @@ impl Registry {
         for t in super::types::foreign_types().iter().filter(|t| t.module == m) {
             out += &format!("# {}\n{}\n", t.doc, t.decl());
         }
-        for d in c.in_names(|| super::names::with(|s| s.declarations_of(m))) {
+        for d in c.in_names(|| super::names::with(|s| super::sym::Sym::find(m).map_or_else(Vec::new, |m| s.declarations_of(m)))) {
             out += &format!("{d}\n");
         }
         for s in super::builtins::all().iter().filter(|s| s.module == m) {
             out += &format!("# {}\n{}\n", s.doc, s.decl_full());
         }
         let items = || {
-            [super::sums::items_of(m), super::traits::items_of(m)].concat()
+            [super::sym::Sym::find(m).map_or_else(Vec::new, super::sums::items_of), super::traits::items_of(m)].concat()
         };
         for item in c.in_names(items) {
             out += &format!("{item}\n");

@@ -7,6 +7,7 @@ use super::builtins::{Builtin, Impl};
 use super::defs::Defs;
 use super::eval::{Last, Value};
 use super::hash::FastMap;
+use super::sym::{Fresh, Full, Name, Sym};
 use super::syntax::{Node, Syn};
 use super::types::{Hint, Param, Rep, Sig, Sum, Ty};
 use std::rc::Rc;
@@ -15,8 +16,8 @@ use std::sync::{Arc, Mutex};
 /// An alias `(type (NAME a ...) <...>)`: its type, `Ty::Sum` or `Ty::Rec`, its parameters the
 /// type variables in order, and its tags in the order of the sum.
 pub struct Alias {
-    pub name: String,
-    pub module: String,
+    pub name: Sym,
+    pub module: Sym,
     pub params: Vec<char>,
     pub ty: Ty,
     pub tags: Vec<TagDef>,
@@ -25,13 +26,13 @@ pub struct Alias {
     pub seq: u64,
     /// The full name of the function its `@default` names, which the hint for a value of it
     /// where what it holds is needed writes: `(else D X)`.
-    pub default: Option<String>,
+    pub default: Option<Full>,
 }
 
 /// A tag of an alias: the type of the value it carries, unfolded (a `Rec` alias in place of
 /// its reference to itself), and its constructor.
 pub struct TagDef {
-    pub name: Arc<str>,
+    pub name: Sym,
     pub carries: Option<Ty>,
     pub ctor: super::builtins::BuiltinRef,
 }
@@ -50,8 +51,8 @@ impl PartialEq for Alias {
 
 impl Alias {
     /// `MODULE.NAME`.
-    pub fn full(&self) -> String {
-        super::names::full(&self.module, &self.name)
+    pub fn full(&self) -> Full {
+        Full::new(self.module, self.name)
     }
 
     /// Its type given the arguments `args` for its parameters.
@@ -89,17 +90,17 @@ fn shift(t: &Ty, by: u32) -> Ty {
 
 /// The type `t` holds where it is a value of an alias with a `@default`, `X` of `X?`, and the
 /// full name of that function: the alias its hint names, else one of the same structure.
-pub fn defaulted(t: &Ty) -> Option<(Ty, String)> {
+pub fn defaulted(t: &Ty) -> Option<(Ty, Full)> {
     let Ty::Sum(s) = t else { return None };
-    let named = s.hint.0.as_ref().map(|h| h.0.clone());
+    let named = s.hint.0.as_ref().and_then(|h| Full::find(&h.0));
     super::names::with(|sp| {
         let with_default = |a: &&Arc<Alias>| a.default.is_some() && a.params.len() == 1;
-        let hinted = named.and_then(|n| sp.aliases.get(&*n)).filter(with_default);
+        let hinted = named.and_then(|n| sp.aliases.get(&n)).filter(with_default);
         let mut all = hinted.into_iter().chain(sp.aliases.values().filter(with_default));
         all.find_map(|a| {
             let mut x = None;
             match holds(&a.ty, t, &mut x) {
-                true => Some((x?, a.default.clone()?)),
+                true => Some((x?, a.default?)),
                 false => None,
             }
         })
@@ -112,21 +113,20 @@ pub(crate) fn check_defaults(defs: &[Arc<super::defs::Def>]) -> Result<(), Strin
     let mut aliases: Vec<Arc<Alias>> = super::names::with(|s| s.aliases.values().filter(|a| a.default.is_some()).cloned().collect());
     aliases.sort_by_key(|a| a.seq);
     for a in aliases {
-        let f = a.default.as_deref().expect("an alias with a @default");
-        let (m, n) = super::names::split(f);
-        let shown = super::names::shown(m, n);
+        let f = a.default.expect("an alias with a @default");
+        let shown = super::names::shown(f.module, f.name);
         let want = Ty::function(&[Ty::Var(0), a.ty.clone()], Ty::Var(0));
         let fits = |s: &super::types::Sig| {
             let ps: Vec<Ty> = s.params.iter().chain(&s.last).map(|p| p.ty.clone()).collect();
             ps.len() == 2 && super::select::instance_of(&want, &Ty::function(&ps, s.result.clone()))
         };
-        let found = match defs.iter().rfind(|d| d.is(f) && d.role.is_none()) {
+        let found = match defs.iter().rfind(|d| d.is_full(f) && d.role.is_none()) {
             Some(d) if d.inline => {
-                let names: Vec<&str> = d.params.iter().map(|p| p.name.as_str()).chain(d.last.as_deref()).collect();
+                let names: Vec<&str> = d.params.iter().map(|p| p.name.as_str()).chain(d.last.map(Sym::as_str)).collect();
                 Some((names.len() == 2, format!("(def @inline ({shown} {}))", names.join(" "))))
             }
             Some(d) => Some((fits(&d.sig), d.sig.to_string())),
-            None => super::builtins::builtin(f).map(|b| (fits(b.sig), b.sig.to_string())),
+            None => super::names::builtin_of(f).map(|b| (fits(b.sig), b.sig.to_string())),
         };
         let wanted = format!("@default names a function ({shown} D X) of a default and a value of {}, giving what X holds, else D", a.name);
         match found {
@@ -169,7 +169,7 @@ fn holds(pat: &Ty, t: &Ty, x: &mut Option<Ty>) -> bool {
 }
 
 /// The items of the aliases the module `m` defines, in the order they were read.
-pub fn items_of(m: &str) -> Vec<String> {
+pub fn items_of(m: Sym) -> Vec<String> {
     let mut all: Vec<(u64, String)> = super::names::with(|s| s.aliases.values().filter(|a| a.module == m).map(|a| (a.seq, a.item.clone())).collect());
     all.sort();
     all.into_iter().map(|(_, i)| i).collect()
@@ -177,25 +177,23 @@ pub fn items_of(m: &str) -> Vec<String> {
 
 /// The alias the written name `w` names where this parse sees it.
 pub fn lookup(w: &str) -> Result<Option<Arc<Alias>>, String> {
+    let w = Sym::of(w);
     super::names::with(|s| s.resolve_type(w).map(|f| f.and_then(|f| s.aliases.get(&f).cloned())))
 }
 
 /// How the alias of full name `f` is written here.
 pub fn shown_alias(f: &str) -> String {
-    super::names::with(|s| s.shown_type(f))
+    super::names::with(|s| s.shown_type(Full::of_text(f)))
 }
 
 /// The constructor of the tag of full name `f`.
-pub fn ctor(f: &str) -> Option<super::builtins::BuiltinRef> {
-    if super::names::qualified(f).is_none() {
-        return None;
-    }
-    super::names::with(|s| s.tags.get(f).map(|(a, i)| a.tags[*i].ctor.clone()))
+pub(crate) fn ctor_of(f: Full) -> Option<super::builtins::BuiltinRef> {
+    super::names::with(|s| s.tags.get(&f).map(|(a, i)| a.tags[*i].ctor.clone()))
 }
 
 /// The tag of full name `f`: its alias and its place there.
-fn tag_of(f: &str) -> Option<(Arc<Alias>, usize)> {
-    super::names::with(|s| s.tags.get(f).cloned())
+fn tag_of(f: Full) -> Option<(Arc<Alias>, usize)> {
+    super::names::with(|s| s.tags.get(&f).cloned())
 }
 
 struct Tags {
@@ -230,6 +228,7 @@ pub fn tag_name(k: u32) -> Arc<str> {
 /// write `X?`.
 pub struct Postfix {
     pub full: Arc<str>,
+    pub alias: Full,
     pub name: String,
     pub value: Arc<str>,
     pub empty: Arc<str>,
@@ -273,6 +272,11 @@ pub(crate) fn is_postfix(full: &str) -> bool {
     postfix().is_some_and(|p| *p.full == *full)
 }
 
+/// Whether the alias of full name `f` is the `@postfix` one.
+pub(crate) fn is_postfix_alias(f: Full) -> bool {
+    postfix().is_some_and(|p| p.alias == f)
+}
+
 /// The error of writing `X?` where no registered source declares a type `@postfix`.
 pub(crate) fn no_postfix() -> String {
     "no installed source declares a type @postfix, which X? writes".into()
@@ -295,7 +299,7 @@ fn postfix_of(t: &super::reader::TypeItem, module: &str) -> Result<Postfix, Stri
         [(_, Some(Ty::Var(0))), (_, None)] => 0,
         _ => return Err(bad()),
     };
-    Ok(Postfix { full: super::names::full(module, name).into(), name: name.clone(), value: tags[value_at].0.clone(), empty: tags[1 - value_at].0.clone(), value_at })
+    Ok(Postfix { full: super::names::full_text(module, name).into(), alias: Full::new(Sym::of(module), Sym::of(name)), name: name.clone(), value: tags[value_at].0.clone(), empty: tags[1 - value_at].0.clone(), value_at })
 }
 
 /// The tags of the `@postfix` alias in this process: the one that carries nothing, and the one
@@ -345,11 +349,12 @@ pub(crate) fn item(item: &str, defs: &Defs, registered: bool) -> Result<Vec<Arc<
     if let Some(f) = default.as_ref().filter(|_| params.len() != 1) {
         return Err(format!("{name}: @default {f} is on a type of one parameter, whose value the function gives with a default, as in (type @default {f} ({name} a) ...)"));
     }
-    let default = default.map(|f| match f.contains('.') {
-        true => f,
-        false => super::names::full(&own, &f),
+    let default = default.map(|f| match super::names::qualified(&f) {
+        Some((m, n)) => Full::new(Sym::of(m), Sym::of(n)),
+        None => Full::new(own, Sym::of(&f)),
     });
-    if super::names::with(|s| s.aliases.contains_key(&super::names::full(&own, &name))) {
+    let full = Full::new(own, Sym::of(&name));
+    if super::names::with(|s| s.aliases.contains_key(&full)) {
         return Err(format!("type {name} is defined twice in module {own}"));
     }
     let (ty, recursive) = Ty::parse_alias(&body, &name, &letters).map_err(|e| match e.split_once("; known:") {
@@ -362,15 +367,14 @@ pub(crate) fn item(item: &str, defs: &Defs, registered: bool) -> Result<Vec<Arc<
         _ if recursive => return Err(format!("{name} refers to itself outside a sum: {item}")),
         t => return Err(format!("a type alias names a sum <...>; {t} is no sum")),
     };
-    let full = super::names::full(&own, &name);
     match postfix() {
         _ if !marked => {}
-        Some(p) if registered && *p.full == *full => {}
+        Some(p) if registered && p.alias == full => {}
         Some(p) => return Err(format!("@postfix is declared on {} and on {name}: one type has it", p.name)),
         None => return Err(format!("{name}: @postfix is declared by a registered source")),
     }
     let vars: Arc<[Ty]> = (0..letters.len() as u32).map(Ty::Var).collect();
-    let sum = Sum { tags: sum.tags.clone(), hint: Hint(Some(Arc::new((full.as_str().into(), vars)))) };
+    let sum = Sum { tags: sum.tags.clone(), hint: Hint(Some(Arc::new((full.to_string().into(), vars)))) };
     let ty = if recursive { Ty::Rec(Arc::new(sum.clone())) } else { Ty::Sum(Arc::new(sum.clone())) };
     if recursive && !inhabited(&Ty::Sum(Arc::new(sum.clone())), 0) {
         return Err(format!("{name} has no finite value: some tag must carry no {name}"));
@@ -381,12 +385,14 @@ pub(crate) fn item(item: &str, defs: &Defs, registered: bool) -> Result<Vec<Arc<
         if c.as_ref().is_some_and(Ty::has_fn) {
             return Err(format!("tag {t} carries a function, which a tag does not carry yet: {item}"));
         }
-        if super::names::with(|s| s.has(&own, t)) {
+        let tag = Sym::of(t);
+        let tag_full = Full::new(own, tag);
+        if super::names::with(|s| s.has(own, tag)) {
             let kind = match () {
-                _ if let Some((a, _)) = tag_of(&super::names::full(&own, t)) => format!("a tag of {}", a.name),
-                _ if defs.get_full(&super::names::full(&own, t)).is_some() => "a def".to_string(),
-                _ if let Some(b) = super::traits::method(&super::names::full(&own, t)) => format!("a method of {}", b.sig.wheres.first().map_or("", |(_, w)| w.name.as_str())),
-                _ if super::vars::position(&super::names::full(&own, t)).is_some() => "a variable".to_string(),
+                _ if let Some((a, _)) = tag_of(tag_full) => format!("a tag of {}", a.name),
+                _ if defs.get_full(tag_full).is_some() => "a def".to_string(),
+                _ if let Some(b) = super::traits::method(tag_full) => format!("a method of {}", b.sig.wheres.first().map_or("", |(_, w)| w.name.as_str())),
+                _ if super::vars::position(tag_full).is_some() => "a variable".to_string(),
                 _ => "a function".to_string(),
             };
             return Err(format!("{t} is defined in module {own} as a tag of {name} and as {kind}"));
@@ -395,7 +401,7 @@ pub(crate) fn item(item: &str, defs: &Defs, registered: bool) -> Result<Vec<Arc<
             true => c.walk(0, &mut |u, d| matches!(u, Ty::RecVar(k) if *k == d).then(|| ty.clone())),
             false => c.clone(),
         });
-        let sig = Sig { name: t.to_string(), module: own.clone(), params: Vec::new(), last: carries.clone().map(|ty| Param { name: "v".into(), ty, rep: Rep::One, tail: false, literal: false }), result: ty.clone(), pure: true, doc: format!("The tag {t} of {written}."), wheres: Vec::new(), settles: Default::default() };
+        let sig = Sig { name: tag, module: own, params: Vec::new(), last: carries.clone().map(|ty| Param { name: Sym::of_static("v"), ty, rep: Rep::One, tail: false, literal: false }), result: ty.clone(), pure: true, doc: format!("The tag {t} of {written}."), wheres: Vec::new(), settles: Default::default() };
         let id = tag_id(t);
         let some = carries.is_some();
         let key = format!("tag {t} {sig:?}");
@@ -404,12 +410,12 @@ pub(crate) fn item(item: &str, defs: &Defs, registered: bool) -> Result<Vec<Arc<
             false => Impl::native(move |_, _| Ok(Value::Sum(id, None))),
         }, true);
         derived.push((id, carries.clone()));
-        tags.push(TagDef { name: t.clone(), carries, ctor });
+        tags.push(TagDef { name: tag, carries, ctor });
     }
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let alias = Arc::new(Alias { name, module: own.clone(), params: letters.clone(), ty: ty.clone(), tags, item: item.trim().to_string(), seq, default });
-    super::names::parsed_mut(|p| p.space.add_alias(&own, alias));
+    let alias = Arc::new(Alias { name: full.name, module: own, params: letters.clone(), ty: ty.clone(), tags, item: item.trim().to_string(), seq, default });
+    super::names::parsed_mut(|p| p.space.add_alias(own, alias));
     let mut made = Vec::new();
     for (i, w) in derives.iter().enumerate() {
         if derives[..i].contains(w) {
@@ -477,38 +483,36 @@ pub(crate) fn shown(c: &Cases, args: &[Pipe], arg: &dyn Fn(&Pipe) -> String) -> 
 
 /// A pattern of a `case` as read.
 struct Pat<'s> {
-    tag: Option<(String, Arc<Alias>, usize)>,
+    tag: Option<(Full, Arc<Alias>, usize)>,
     /// The names bound, each with the type written for it, which makes it a function variable.
-    binds: Vec<(&'s str, Option<&'s str>)>,
+    binds: Vec<(Sym, Option<&'s str>)>,
     tuple: bool,
     text: String,
 }
 
 /// A branch's names are renamed apart per `case`, so each holds its own type.
-static RENAMED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static RENAMED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// The name a branch of a `case` binds as `n` (`v` or `v#c1`) renamed apart from all others.
-pub(crate) fn apart(n: &str) -> String {
-    let base = n.split_once('#').map_or(n, |(b, _)| b);
-    format!("{base}#c{}", RENAMED.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+pub(crate) fn apart(n: Name) -> Name {
+    Name::new(n.base, Fresh::Case(RENAMED.fetch_add(1, std::sync::atomic::Ordering::Relaxed)))
 }
 
 /// The name `n` (`v`, `v#c1`) of a local of an `@inline` body has in a copy of it for a call.
-pub(crate) fn copied(n: &str) -> String {
-    let base = n.split_once('#').map_or(n, |(b, _)| b);
-    format!("{base}#i{}", RENAMED.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+pub(crate) fn copied(n: Name) -> Name {
+    Name::new(n.base, Fresh::Copy(RENAMED.fetch_add(1, std::sync::atomic::Ordering::Relaxed)))
 }
 
 /// Whether the local name `n` is one a branch of a `case` binds, or a local of an `@inline` body
 /// copied for a call (`copied`).
-pub(crate) fn branch_local(n: &str) -> bool {
-    n.split_once('#').is_some_and(|(_, k)| k.starts_with('c') || k.starts_with('i'))
+pub(crate) fn branch_local(n: Name) -> bool {
+    matches!(n.fresh, Fresh::Case(_) | Fresh::Copy(_))
 }
 
 /// Whether the local name `n` is one of a copy of an `@inline` body, which holds what the body
 /// gives at the call, a function value too.
-pub(crate) fn copy_local(n: &str) -> bool {
-    n.split_once('#').is_some_and(|(_, k)| k.starts_with('i'))
+pub(crate) fn copy_local(n: Name) -> bool {
+    matches!(n.fresh, Fresh::Copy(_))
 }
 
 impl<'a> super::elab::Elab<'a> {
@@ -538,7 +542,7 @@ impl<'a> super::elab::Elab<'a> {
     fn pattern<'s>(&self, x: &'s Syn<'s>) -> Result<Pat<'s>, String> {
         let bad = || format!("expected a branch of case: TAG, (TAG NAME) or _; found {}", self.item_text(x.at));
         let (tag, binds, tuple) = match &x.node {
-            Node::Name("_") => return Ok(Pat { tag: None, binds: Vec::new(), tuple: false, text: "_".into() }),
+            Node::Name(t) if *t == "_" => return Ok(Pat { tag: None, binds: Vec::new(), tuple: false, text: "_".into() }),
             Node::Name(t) => (*t, Vec::new(), false),
             Node::Tuple(_) => return Err(format!("{} is no branch of case: a case reads a sum; read a tuple by (a, b) = X", self.item_text(x.at))),
             Node::Paren(_) => match x.head_stage().map(|s| &s.items[..]) {
@@ -563,33 +567,33 @@ impl<'a> super::elab::Elab<'a> {
             _ => return Err(bad()),
         };
         let full = super::names::with(|s| s.resolve_tag(tag))?;
-        let found = full.as_deref().and_then(tag_of);
+        let found = full.and_then(tag_of);
         if found.is_none() && super::names::resolve(tag).is_some() {
             return Err(format!("{tag} is no tag: expected a branch of case: TAG, (TAG NAME) or _"));
         }
         let Some((alias, i)) = found else {
-            let all: Vec<String> = super::names::with(|s| s.tags.keys().map(|k| super::names::split(k).1.to_string()).collect());
-            return Err(super::warn::unknown(format!("unknown name {tag}"), tag, all.iter().map(String::as_str)));
+            let all: Vec<&str> = super::names::with(|s| s.tags.keys().map(|k| k.name.as_str()).collect());
+            return Err(super::warn::unknown(format!("unknown name {tag}"), &tag, all));
         };
-        let written = |(n, t): &(&str, Option<&str>)| t.map_or_else(|| n.to_string(), |t| format!("{n}:{t}"));
+        let written = |(n, t): &(Sym, Option<&str>)| t.map_or_else(|| n.to_string(), |t| format!("{n}:{t}"));
         let text = match (binds.as_slice(), tuple) {
             ([], _) => tag.to_string(),
             (_, true) => format!("({tag} ({}))", binds.iter().map(written).collect::<Vec<_>>().join(", ")),
             ([v], false) => format!("({tag} {})", written(v)),
             _ => unreachable!("one name or a tuple"),
         };
-        Ok(Pat { tag: Some((full.unwrap().to_string(), alias, i)), binds, tuple, text })
+        Ok(Pat { tag: Some((full.unwrap(), alias, i)), binds, tuple, text })
     }
 
     /// The variable a branch of a `case` (written `pat`) binds as `n`: a value variable, or a
     /// function variable where the function type `t` is written for it.
-    fn branch_slot(&mut self, n: &str, t: Option<&str>, pat: &str) -> Result<Slot, String> {
+    fn branch_slot(&mut self, n: Sym, t: Option<&str>, pat: &str) -> Result<Slot, String> {
         self.local_name(n)?;
         let Some(t) = t else {
-            if !self.values.iter().any(|v| v == n) {
-                self.values.push(n.to_string());
+            if !self.values.contains(&n) {
+                self.values.push(n);
             }
-            return Ok(Slot::Local(n.to_string(), Holds::Value));
+            return Ok(Slot::Local(n.into(), Holds::Value));
         };
         let ty = match Ty::parse(t) {
             Ok(ty) if ty.is_function() => ty,
@@ -598,8 +602,8 @@ impl<'a> super::elab::Elab<'a> {
         if let Some(k) = self.local_kind(n).filter(|k| *k != "function") {
             return Err(format!("{n} is a {k} variable, so it cannot hold a function value"));
         }
-        self.fns.push((n.to_string(), ty.clone()));
-        Ok(Slot::Local(n.to_string(), Holds::Fn(ty, Default::default())))
+        self.fns.push((n, ty.clone()));
+        Ok(Slot::Local(n.into(), Holds::Fn(ty, Default::default())))
     }
 
     /// `(case PAT BODY ... [X])`, the items after `case` in `x`.
@@ -626,7 +630,7 @@ impl<'a> super::elab::Elab<'a> {
                 continue;
             };
             let t = &a.tags[*i].name;
-            let at = names.iter().position(|n| *n == &**t);
+            let at = names.iter().position(|n| *t == *n);
             let Some(at) = at.filter(|_| a.ty == alias.ty) else {
                 return Err(format!("case takes {}; {t} is not one of its tags: {}", alias.shown(), names.join(" ")));
             };
@@ -650,7 +654,7 @@ impl<'a> super::elab::Elab<'a> {
         let mut params = Vec::with_capacity(pats.len() + 1);
         let mut shape = Vec::with_capacity(pats.len());
         for (p, pair) in pats.iter().zip(branches.chunks(2)) {
-            let carries = p.tag.as_ref().map(|(_, a, i)| alias.tags[names.iter().position(|n| *n == &*a.tags[*i].name).expect("a tag of the sum")].carries.clone());
+            let carries = p.tag.as_ref().map(|(_, a, i)| alias.tags[names.iter().position(|n| a.tags[*i].name == *n).expect("a tag of the sum")].carries.clone());
             let (form, on) = match &carries {
                 Some(Some(c)) => (Form::Carried, Some(c.clone())),
                 Some(None) => (Form::Bare, None),
@@ -663,19 +667,19 @@ impl<'a> super::elab::Elab<'a> {
                 (ns, true) => {
                     let mut slots = Vec::with_capacity(ns.len());
                     for (n, t) in ns {
-                        slots.push(self.branch_slot(n, *t, &p.text)?);
-                        renamed.push((n.to_string(), apart(n)));
+                        slots.push(self.branch_slot(*n, *t, &p.text)?);
+                        renamed.push(((*n).into(), apart((*n).into())));
                     }
                     steps.push(Pipe::Unpack(slots.into(), Arc::new(super::ast::given_value())));
                 }
                 ([(v, None)], false) => {
-                    steps.push(self.bind(v, super::ast::given_value())?);
-                    renamed.push((v.to_string(), apart(v)));
+                    steps.push(self.bind(*v, super::ast::given_value())?);
+                    renamed.push(((*v).into(), apart((*v).into())));
                 }
                 ([(v, Some(t))], false) => {
-                    let slot = self.branch_slot(v, Some(t), &p.text)?;
+                    let slot = self.branch_slot(*v, Some(t), &p.text)?;
                     steps.push(Pipe::Bind(slot, Arc::new(super::ast::given_value()), Default::default()));
-                    renamed.push((v.to_string(), apart(v)));
+                    renamed.push(((*v).into(), apart((*v).into())));
                 }
                 _ => unreachable!("one name or a tuple"),
             }
@@ -690,7 +694,7 @@ impl<'a> super::elab::Elab<'a> {
             let body = super::defs::renamed(&super::elab::seq_of(steps), renamed)?;
             self.values.truncate(values);
             self.fns.truncate(fns);
-            let name = p.tag.as_ref().map_or("_".into(), |(_, a, i)| a.tags[*i].name.to_string());
+            let name = p.tag.as_ref().map_or(Sym::of_static("_"), |(_, a, i)| a.tags[*i].name);
             params.push(Param { name, ty: on.map_or(r.clone(), |t| Ty::func(t, r.clone())), rep: Rep::One, tail: false, literal: false });
             shape.push((p.tag.as_ref().map(|(_, a, i)| super::sums::tag_id(&a.tags[*i].name)), form, p.text.clone(), binds));
             out.push(body);
@@ -709,7 +713,7 @@ impl<'a> super::elab::Elab<'a> {
             }
             false => (Some(x), r),
         };
-        let sig = Sig { name: "case".into(), module: String::new(), params, last, result, pure: true, doc: String::new(), wheres: Vec::new(), settles: Default::default() };
+        let sig = Sig { name: Sym::of_static("case"), module: Sym::default(), params, last, result, pure: true, doc: String::new(), wheres: Vec::new(), settles: Default::default() };
         let key = format!("case {sig:?} {shape:?} {idle}");
         let branches = shape.into_iter().map(|(tag, form, pat, binds)| Branch { tag, form, pat, binds }).collect();
         let cases = Arc::new(Cases { branches, nothing, idle });

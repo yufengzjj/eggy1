@@ -21,7 +21,7 @@ pub(super) fn compiled(source: &str) -> Result<Compiled, String> {
 /// it reads there: the body of `probe` as a pipeline on its last parameter.
 pub(super) fn probe(before: &str, input: &str, s: &str) -> Result<(Compiled, Pipe), String> {
     let c = compiled(&format!("{before}\n(def (probe probe_in:{input}) probe_in |>\n{s}\n)"))?;
-    let d = c.defs.iter().rev().find(|d| d.full() == "program.probe").expect("the def probe");
+    let d = c.defs.iter().rev().find(|d| d.is("program.probe")).expect("the def probe");
     let p = (*d.pipeline).clone();
     Ok((c, p))
 }
@@ -44,23 +44,23 @@ fn text(c: &Compiled, s: &str) -> Pipe {
 
 /// The built-in `name` applied to `args`.
 fn app(name: &str, args: Vec<Pipe>) -> Pipe {
-    let b = crate::builtins::builtin(name).unwrap_or_else(|| panic!("no built-in {name}"));
+    let b = crate::builtins::builtin(crate::sym::Full::of_text(name)).unwrap_or_else(|| panic!("no built-in {name}"));
     Pipe::App(Fun::Builtin(b), args.into())
 }
 
 /// The call of the built-in the operator `o` names with the operands `args`.
 fn op(o: &str, args: Vec<Pipe>) -> Pipe {
-    Pipe::App(Fun::Builtin(crate::names::builtin(o).unwrap()), args.into())
+    Pipe::App(Fun::Builtin(crate::names::builtin(crate::sym::Sym::of(o)).unwrap()), args.into())
 }
 
 /// The value variable `n` bound to `p`.
 fn bind(n: &str, p: Pipe) -> Pipe {
-    Pipe::Bind(Slot::Local(n.into(), Holds::Value), Arc::new(p), Default::default())
+    Pipe::Bind(Slot::Local(crate::sym::Sym::of(n).into(), Holds::Value), Arc::new(p), Default::default())
 }
 
 /// The position of the global variable `program.NAME`.
 fn global(c: &Compiled, name: &str) -> usize {
-    c.in_names(|| crate::vars::var_index(name)).unwrap_or_else(|| panic!("no variable {name}"))
+    c.in_names(|| crate::vars::var_index(crate::sym::Sym::of(name))).unwrap_or_else(|| panic!("no variable {name}"))
 }
 
 /// The steps of the sequence `p`.
@@ -115,8 +115,8 @@ fn every_variable_binds_with_one_node() {
     let (c, p) = probe("keep = 0", "(table num num)", s).unwrap();
     let steps = steps(&p);
     let slots: Vec<&Slot> = steps[..4].iter().map(|s| if let Pipe::Bind(x, _, _) = s { x } else { panic!("{s:?}") }).collect();
-    let f = Slot::Local("f".into(), Holds::Fn(Ty::parse("(table num num)->num").unwrap(), Default::default()));
-    assert_eq!(slots, [&Slot::Global(global(&c, "keep")), &Slot::Local("n".into(), Holds::Value), &Slot::Local("t".into(), Holds::Value), &f]);
+    let f = Slot::Local(crate::sym::Sym::of("f").into(), Holds::Fn(Ty::parse("(table num num)->num").unwrap(), Default::default()));
+    assert_eq!(slots, [&Slot::Global(global(&c, "keep")), &Slot::Local(crate::sym::Sym::of("n").into(), Holds::Value), &Slot::Local(crate::sym::Sym::of("t").into(), Holds::Value), &f]);
     assert_eq!(args(&steps[4])[0], Pipe::Var(f), "a read has the slot its binding has");
     assert_eq!(c.in_names(|| show(&p)), "keep = 2 |> n = count * 2 |> t = (put 1 2) |> f:(table num num)->num = count <= n |> (if f id id) |> t");
 }
@@ -141,7 +141,7 @@ fn number_pipelines_and_written_last_parameters() {
         a.insert(0, word(0));
         app("index", a)
     };
-    let g = Pipe::Var(Slot::Local("g".into(), Holds::Value));
+    let g = Pipe::Var(Slot::Local(crate::sym::Sym::of("g").into(), Holds::Value));
     let same = app("same", vec![index(vec![]), index(vec![g])]);
     let p = read("[num]", "g = distinct |> (if (same (index 0) (index 0 g)) distinct distinct)");
     assert_eq!(p, Pipe::Seq(vec![bind("g", distinct()), app("if", vec![same, distinct(), distinct()])]), "the written last parameter follows the other arguments");
@@ -150,7 +150,7 @@ fn number_pipelines_and_written_last_parameters() {
 
 /// The operator `p` is a call of, as written, and its operands.
 fn op_written(p: &Pipe) -> Option<(String, Vec<Pipe>)> {
-    op_of(p).map(|(_, n, a)| (crate::lexer::written_name(n).to_string(), a.to_vec()))
+    op_of(p).map(|(_, n, a)| (crate::lexer::written_name(&n).to_string(), a.to_vec()))
 }
 
 #[test]
@@ -159,7 +159,7 @@ fn operators_nest_by_precedence() {
     let ors = args(&steps(&p)[1])[0].clone();
     let Some((o, cs)) = op_written(&ors) else { panic!("{p:?}") };
     assert_eq!(o, "||");
-    let n = Pipe::Var(Slot::Local("n".into(), Holds::Value));
+    let n = Pipe::Var(Slot::Local(crate::sym::Sym::of("n").into(), Holds::Value));
     let three_quarters = op("/", vec![op("*", vec![n, word(3)]), word(4)]);
     assert_eq!(op_written(&cs[0]), Some((">".to_string(), vec![app("id", vec![]), three_quarters])));
     assert_eq!(cs[1], app("id", vec![]));
@@ -170,17 +170,17 @@ fn operators_nest_by_precedence() {
     assert_eq!(o, "&&");
     assert!(matches!(op_written(&ands[1]), Some((o, a)) if o == "!" && a.len() == 1));
     let Pipe::App(Fun::Def(gt), gt_args) = &ands[0] else { panic!("{p:?}") };
-    assert!(gt.def.inline && gt.def.full() == "num.>", "> is the @inline def of num");
+    assert!(gt.def.inline && gt.def.is("num.>"), "> is the @inline def of num");
     assert_eq!(&gt_args[..], &[op("+", vec![app("id", vec![]), word(1)]), word(2)]);
     assert_eq!(show(&p), "(filter (id + 1 > 2 && !id || id == 3))", "printed infix as written");
     let Pipe::App(Fun::Def(and), _) = &ors[0] else { panic!("{p:?}") };
-    assert!(and.def.inline && and.def.full() == "num.&&" && matches!(and.def.params[1].ty, Ty::Fn(..)), "&& is the @inline def of num, its later operand a function");
+    assert!(and.def.inline && and.def.is("num.&&") && matches!(and.def.params[1].ty, Ty::Fn(..)), "&& is the @inline def of num, its later operand a function");
     let p = read("[num]", "(filter (id > 1 && id < 3 && id != 2))");
     let Some((o, outer)) = op_written(&args(&p)[0]) else { panic!("{p:?}") };
     assert_eq!(o, "&&");
     assert!(matches!(op_written(&outer[0]), Some((o, _)) if o == "&&"), "a chain nests to the left");
     assert_eq!(show(&p), "(filter (id > 1 && id < 3 && id != 2))");
-    assert!(probe("", "num", "(+ 1 2)").is_err() && crate::builtins::resolve("+").is_none(), "an operator is written infix only");
+    assert!(probe("", "num", "(+ 1 2)").is_err() && crate::builtins::resolve(crate::sym::Full::of_text("+")).is_none(), "an operator is written infix only");
 }
 
 #[test]
@@ -189,7 +189,7 @@ fn numbers_and_hyphens() {
     assert_eq!(steps(&p)[1], Pipe::assign(global(&c, "k"), op("-", vec![app("count", vec![]), app("count", vec![])])));
     assert_eq!(probe("k = 0", "(table num num)", "id |> (if (k-1 > count-count) id id)").unwrap().1, probe("k = 0", "(table num num)", "id |> (if (k - 1 > count - count) id id)").unwrap().1);
     let p = read("[num]", "(if 1 empty distinct distinct)");
-    let resolve = |n: &str| crate::builtins::resolve(n).unwrap();
+    let resolve = |n: &str| crate::builtins::resolve(crate::sym::Full::of_text(n)).unwrap();
     assert_eq!(p, app("if", vec![word(1), resolve("empty"), resolve("distinct"), app("distinct", vec![])]));
 }
 
@@ -227,7 +227,7 @@ fn list_assignments() {
     assert_eq!(list("t = ((filter id) |> distinct)"), bound("t", "(filter id) |> distinct"));
     assert_eq!(list("t = (filter id) |> distinct"), Pipe::Seq(vec![bound("t", "(filter id)"), list("distinct")]));
     let p = list("u = distinct |> t = u |> distinct");
-    assert_eq!(steps(&p)[1], bind("t", crate::elab::list("u".into())), "t = u binds u's list");
+    assert_eq!(steps(&p)[1], bind("t", crate::elab::list(crate::sym::Sym::of("u").into())), "t = u binds u's list");
     assert_eq!(list("t = distinct"), bound("t", "distinct"), "distinct after a list variable is the function");
     assert_eq!(list("t = (distinct |> (filter id))"), bound("t", "distinct |> (filter id)"));
     assert_eq!(list("t = (union id distinct)"), bound("t", "(union id distinct)"));
@@ -235,8 +235,8 @@ fn list_assignments() {
     assert!(binds_global("keep = keep + 1"), "a variable that holds a number takes an expression");
     assert!(binds_global("keep = (any (id > 3))"));
     let c = compiled("(def (f p:[num]->[num] g:[num]) g |> p)").unwrap();
-    let d = c.defs.iter().find(|d| d.full() == "program.f").unwrap();
-    assert_eq!((d.last.as_deref(), d.in_ty().to_string().as_str()), (Some("g"), "[num]"), "a last list parameter the body starts with is kept as its last");
+    let d = c.defs.iter().find(|d| d.is("program.f")).unwrap();
+    assert_eq!((d.last.map(|s| s.as_str()), d.in_ty().to_string().as_str()), (Some("g"), "[num]"), "a last list parameter the body starts with is kept as its last");
 }
 
 #[test]

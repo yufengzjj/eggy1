@@ -18,7 +18,7 @@ type OnStart = Arc<dyn Fn(&Start) + Send + Sync>;
 /// The Rust type that holds the values of a foreign type.
 pub struct RustType {
     /// The foreign type's name.
-    pub name: &'static str,
+    pub name: Sym,
     pub id: TypeId,
     /// Its Rust path as registered, the letters of the foreign type standing for the Rust types
     /// of its parameters (`std::vec::Vec<a>`).
@@ -113,25 +113,31 @@ impl Library {
     /// letters of the foreign type standing for the Rust types of its parameters
     /// (`std::vec::Vec<a>`).
     pub fn carried<T: Any>(&mut self, name: &'static str, path: &'static str, carrier: Carrier) -> &mut Library {
-        self.types.push(RustType { name, id: TypeId::of::<T>(), path, carrier, in_width: None });
+        self.types.push(RustType { name: Sym::of_static(name), id: TypeId::of::<T>(), path, carrier, in_width: None });
         self
     }
 
     /// `T` holds the values of the foreign type `name`, carried as `word` (`rt::Word`); `path` is
     /// its Rust path, which the type's `foreign` item declares.
     pub fn word<T: Any + super::rt::Word>(&mut self, name: &'static str, path: &'static str) -> &mut Library {
-        self.types.push(RustType { name, id: TypeId::of::<T>(), path, carrier: Carrier::Word, in_width: Some(word_in_width::<T>) });
+        self.types.push(RustType { name: Sym::of_static(name), id: TypeId::of::<T>(), path, carrier: Carrier::Word, in_width: Some(word_in_width::<T>) });
         self
     }
 
     /// The code of the `extern` item of full name `full` (`@prefix M.SYM` for an operator
     /// written before its operand): the typed host function `f` (`typed!`), whose path the item
     /// declares.
-    pub fn typed<M>(&mut self, full: &str, f: Named<impl Native<M>>) -> &mut Library {
-        let full = match full.strip_prefix("@prefix ") {
-            Some(f) => Full::of_text(&super::lexer::prefix_key(f)),
-            None => Full::of_text(full),
+    pub fn typed<M>(&mut self, full: &'static str, f: Named<impl Native<M>>) -> &mut Library {
+        let (prefix, written) = match full.strip_prefix("@prefix ") {
+            Some(f) => (true, f),
+            None => (false, full),
         };
+        let (module, name) = written.split_once('.').unwrap_or(("", written));
+        let name = match prefix {
+            true => Sym::of_fmt(format_args!("{name}{}", super::lexer::PREFIX_MARK)),
+            false => Sym::of_static(name),
+        };
+        let full = Full::new(Sym::of_static(module), name);
         self.defs.push((full, Impl::Native(NativeFn::of(f))));
         self
     }
@@ -309,7 +315,7 @@ pub(crate) struct Source {
 pub struct Registry {
     names: Vec<&'static str>,
     sources: Vec<Source>,
-    opened: Vec<&'static str>,
+    opened: Vec<Sym>,
     defs: FastMap<Full, Impl>,
     /// The modules of the sources of the libraries registered without code.
     declared: Vec<&'static str>,
@@ -331,7 +337,7 @@ impl Registry {
     }
 
     /// The modules every program opens, in the order of the libraries and of their `opens`.
-    pub(crate) fn opened(&self) -> &[&'static str] {
+    pub(crate) fn opened(&self) -> &[Sym] {
         &self.opened
     }
 
@@ -341,8 +347,8 @@ impl Registry {
     }
 
     /// The code registered for the `extern` item of full name `full`.
-    pub(crate) fn code(&self, full: &str) -> Option<&Impl> {
-        self.defs.get(&Full::find(full)?)
+    pub(crate) fn code(&self, full: Full) -> Option<&Impl> {
+        self.defs.get(&full)
     }
 
     /// The code of the `extern` item of full name `full`: `Impl::Declared` in a library declared
@@ -356,7 +362,7 @@ impl Registry {
 
     /// The Rust path the `extern` item declared `sig` declares.
     pub fn rust_path(&self, sig: &Sig) -> Option<String> {
-        self.paths.of(sig)
+        self.paths.of(sig).map(|p| p.to_string())
     }
 
     pub(crate) fn paths(&self) -> &Paths {
@@ -364,7 +370,7 @@ impl Registry {
     }
 
     /// The Rust type registered for the foreign type `name`.
-    pub fn rust_type(&self, name: &str) -> Option<&RustType> {
+    pub fn rust_type(&self, name: Sym) -> Option<&RustType> {
         self.types.iter().find(|t| t.name == name)
     }
 }
@@ -445,7 +451,7 @@ fn registry(libs: Vec<Library>, sources: Vec<Items>, paths: Paths) -> Registry {
             let items = sources.next().expect("the items of each source");
             r.sources.push(Source { module, text, about, items });
         }
-        r.opened.extend(lib.opens);
+        r.opened.extend(lib.opens.iter().map(|m| Sym::of_static(m)));
         r.defs.extend(lib.defs);
         r.starts.extend(lib.on_start);
         r.types.extend(lib.types);
@@ -632,23 +638,21 @@ impl Paths {
     /// The Rust path of the `extern` item declared `sig`: its `@rust PATH`, else `MODULE::NAME`
     /// of its source's `(rust MODULE)` for a name, a method's without its impl, that is a Rust
     /// identifier.
-    pub(crate) fn of(&self, sig: &Sig) -> Option<String> {
-        self.named(&sig.module, &sig.name)
+    pub(crate) fn of(&self, sig: &Sig) -> Option<Sym> {
+        self.named(sig.full_name())
     }
 
-    /// `of` for the item `name` of the module `module`.
-    pub(crate) fn named(&self, module: &str, name: &str) -> Option<String> {
-        let m = self.0.get(&Sym::find(module)?)?;
-        if let Some(p) = Sym::find(name).and_then(|n| m.written.get(&n)) {
-            return Some(p.to_string());
-        }
-        let name = method_name(name);
-        m.module.filter(|_| is_ident(name)).map(|m| format!("{m}::{name}"))
+    /// `of` for the item of full name `full`.
+    pub(crate) fn named(&self, full: Full) -> Option<Sym> {
+        let m = self.0.get(&full.module)?;
+        m.written.get(&full.name).copied().or_else(|| {
+            let name = method_name(&full.name);
+            m.module.filter(|_| is_ident(name)).map(|m| Sym::of_fmt(format_args!("{m}::{name}")))
+        })
     }
 
     /// The Rust path the `foreign` item of the type `name` declares.
-    pub(crate) fn foreign(&self, name: &str) -> Option<&'static str> {
-        let name = Sym::find(name)?;
+    pub(crate) fn foreign(&self, name: Sym) -> Option<&'static str> {
         self.0.values().find_map(|m| m.foreign.get(&name)).map(|p| p.as_str())
     }
 
@@ -909,7 +913,7 @@ impl Start {
     /// program, one whose type holds no function value.
     pub fn global(&self, full: &str) -> Option<Global> {
         match self.0 {
-            None => super::vars::position(full).filter(|i| super::vars::is_defined(*i)).map(|i| Global(GlobalAt::Var(i))),
+            None => Full::find(full).and_then(super::vars::position).filter(|i| super::vars::is_defined(*i)).map(|i| Global(GlobalAt::Var(i))),
             Some(gs) => gs.iter().find(|(n, _)| *n == full).map(|(_, g)| *g),
         }
     }

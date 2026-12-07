@@ -23,9 +23,8 @@ fn written(p: &Program, own: Option<&str>) -> String {
         Stage::Owned => "owned",
     };
     let _ = writeln!(out, "program {stage}");
-    let prefix = own.map(|m| format!("{m}."));
     for (i, g) in p.globals.iter().enumerate() {
-        if prefix.as_ref().is_none_or(|m| g.name.starts_with(m.as_str())) {
+        if own.is_none_or(|m| g.name.module == *m) {
             let _ = writeln!(out, "global g{i} {}: {}", g.name, ty_text(&g.ty));
         }
     }
@@ -41,7 +40,7 @@ fn written(p: &Program, own: Option<&str>) -> String {
             .map(|x| match x {
                 MethodImpl::Def { f, dicts: ds } => format!("f{f}{}", dicts(ds)),
                 MethodImpl::Instances(fs) => format!("[{}]", fs.iter().map(|f| format!("f{f}")).collect::<Vec<_>>().join(" ")),
-                MethodImpl::Extern(n) => n.clone(),
+                MethodImpl::Extern(n) => n.to_string(),
                 MethodImpl::Derived => "derived".into(),
             })
             .collect();

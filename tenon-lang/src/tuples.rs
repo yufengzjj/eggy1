@@ -2,6 +2,7 @@
 
 use super::ast::{Choice, Fun, Holds, On, Pipe, Slot, show_tuple_taken, stage, starts_with_value};
 use super::elab::{ELEM, Elab, name_read, reading_of, some_value};
+use super::sym::Sym;
 use super::syntax::{Node, Pipeline, Syn};
 use super::types::Ty;
 use super::vars::var_index;
@@ -19,7 +20,7 @@ pub(crate) enum Wanted<'t> {
 
 impl<'a> Elab<'a> {
     /// The tuple type written for the parameter `n`.
-    pub(crate) fn tuple_var(&self, n: &str) -> Option<Ty> {
+    pub(crate) fn tuple_var(&self, n: Sym) -> Option<Ty> {
         self.param(n).and_then(|i| self.params[i].ty.clone()).filter(|t| t.positions().is_some())
     }
 
@@ -28,7 +29,7 @@ impl<'a> Elab<'a> {
     pub(crate) fn written_tuple(&self, x: &Syn) -> bool {
         match &x.node {
             Node::Tuple(_) => true,
-            Node::Name(n) => self.tuple_var(n).is_some(),
+            Node::Name(n) => self.tuple_var(*n).is_some(),
             _ => false,
         }
     }
@@ -37,14 +38,14 @@ impl<'a> Elab<'a> {
     /// call, or a step.
     pub(crate) fn tuple_subject(&mut self, x: &Syn) -> Result<Pipe, String> {
         match &x.node {
-            Node::Name(n) if self.param(n).is_some() => {
-                match self.tuple_var(n) {
-                    Some(t) => self.use_param(n, t)?,
-                    None => self.count_param(n),
+            Node::Name(n) if self.param(*n).is_some() => {
+                match self.tuple_var(*n) {
+                    Some(t) => self.use_param(*n, t)?,
+                    None => self.count_param(*n),
                 }
-                Ok(name_read(n.to_string()))
+                Ok(name_read(*n))
             }
-            Node::Name(n) if self.value_var(n) => Ok(name_read(n.to_string())),
+            Node::Name(n) if self.value_var(*n) => Ok(name_read(*n)),
             Node::Tuple(_) => Ok(self.tuple_literal(x, Wanted::Nothing)?.0),
             _ => self.stage(x),
         }
@@ -54,9 +55,9 @@ impl<'a> Elab<'a> {
     /// written; `want` reads the positions of one written out.
     pub(crate) fn tuple_term(&mut self, x: &Syn, want: Wanted) -> Result<(Pipe, Ty), String> {
         match &x.node {
-            Node::Name(n) if let Some(ty) = self.tuple_var(n) => {
-                self.use_param(n, ty.clone())?;
-                Ok((name_read(n.to_string()), ty))
+            Node::Name(n) if let Some(ty) = self.tuple_var(*n) => {
+                self.use_param(*n, ty.clone())?;
+                Ok((name_read(*n), ty))
             }
             _ => self.tuple_literal(x, want),
         }
@@ -91,17 +92,17 @@ impl<'a> Elab<'a> {
         let out = match &x.node {
             Node::Assign(super::syntax::Lhs::Name(n), _) => return Err(format!("a position of a tuple is a value, not an assignment: {n} = ...")),
             Node::Tuple(_) => self.tuple_literal(x, want)?,
-            Node::Name(n) if alone && self.tuple_var(n).is_some() => self.tuple_term(x, want)?,
-            Node::Name(n) if alone && self.param(n).is_none() && self.fn_var(n).is_some() => {
-                let f = self.fn_read(n.to_string());
+            Node::Name(n) if alone && self.tuple_var(*n).is_some() => self.tuple_term(x, want)?,
+            Node::Name(n) if alone && self.param(*n).is_none() && self.fn_var(*n).is_some() => {
+                let f = self.fn_read(*n);
                 let Pipe::Var(Slot::Local(_, Holds::Fn(t, _))) = &f else { unreachable!("a function variable read") };
                 let t = t.clone();
                 (f, t)
             }
-            Node::Name(n) if alone && self.param(n).is_some_and(|i| self.params[i].ty.as_ref().is_some_and(Ty::is_function)) => {
-                let i = self.param(n).unwrap();
-                self.count_param(n);
-                (Pipe::Var(Slot::Param(i, n.to_string(), Default::default())), self.params[i].ty.clone().unwrap())
+            Node::Name(n) if alone && self.param(*n).is_some_and(|i| self.params[i].ty.as_ref().is_some_and(Ty::is_function)) => {
+                let i = self.param(*n).unwrap();
+                self.count_param(*n);
+                (Pipe::Var(Slot::Param(i, (*n).into(), Default::default())), self.params[i].ty.clone().unwrap())
             }
             _ if let Wanted::Type(w) = want
                 && w.is_function() =>
@@ -145,7 +146,7 @@ impl<'a> Elab<'a> {
     fn may_be_function(&self, x: &Syn) -> bool {
         match &x.node {
             Node::Str(_) | Node::Tuple(_) => false,
-            Node::Name(n) => self.param(n).is_none() && self.fn_var(n).is_none() && !self.value_var(n) && var_index(n).is_none() && !self.unknown(n),
+            Node::Name(n) => self.param(*n).is_none() && self.fn_var(*n).is_none() && !self.value_var(*n) && var_index(*n).is_none() && !self.unknown(*n),
             _ => true,
         }
     }
@@ -153,20 +154,20 @@ impl<'a> Elab<'a> {
     /// The position `x` read as a value, `alone` where it is all the position holds.
     fn position_value(&mut self, x: &Syn, alone: bool) -> Result<(Pipe, Ty), String> {
         Ok(match &x.node {
-            Node::Name(n) if alone && self.names_value(n) => {
-                let t = self.param(n).and_then(|i| self.params[i].ty.clone()).unwrap_or_else(super::elab::some_value);
-                self.use_param(n, some_value())?;
-                (name_read(n.to_string()), t)
+            Node::Name(n) if alone && self.names_value(*n) => {
+                let t = self.param(*n).and_then(|i| self.params[i].ty.clone()).unwrap_or_else(super::elab::some_value);
+                self.use_param(*n, some_value())?;
+                (name_read(*n), t)
             }
-            Node::Name(n) if alone && self.param(n).is_none() && self.unknown(n) && self.local_kind(n).is_none() => {
-                self.known_local(n)?;
-                self.value_use(n)?;
-                (name_read(n.to_string()), some_value())
+            Node::Name(n) if alone && self.param(*n).is_none() && self.unknown(*n) && self.local_kind(*n).is_none() => {
+                self.known_local(*n)?;
+                self.value_use(*n)?;
+                (name_read(*n), some_value())
             }
-            Node::Name(n) if alone && self.param(n).is_some_and(|i| self.params[i].ty.is_none()) => {
-                self.count_param(n);
-                self.holes.push(n.to_string());
-                (Pipe::Var(Slot::Param(self.param(n).unwrap(), n.to_string(), Default::default())), some_value())
+            Node::Name(n) if alone && self.param(*n).is_some_and(|i| self.params[i].ty.is_none()) => {
+                self.count_param(*n);
+                self.holes.push(*n);
+                (Pipe::Var(Slot::Param(self.param(*n).unwrap(), (*n).into(), Default::default())), some_value())
             }
             _ if self.value_step(x) => (self.expr(x)?, some_value()),
             _ => (self.rhs_step(x)?, some_value()),
@@ -176,10 +177,10 @@ impl<'a> Elab<'a> {
     /// `(a, b, ...) = t`: each name bound to its position of the tuple `t`, a value variable,
     /// or a function variable where a function type is written for it (`(h:term->num, k) =
     /// t`).
-    pub(crate) fn unpack(&mut self, names: &[(&str, Option<String>)], rhs: &Syn) -> Result<Pipe, String> {
+    pub(crate) fn unpack(&mut self, names: &[(Sym, Option<String>)], rhs: &Syn) -> Result<Pipe, String> {
         for (i, (n, _)) in names.iter().enumerate() {
             if names[..i].iter().any(|(m, _)| m == n) {
-                let before: Vec<&str> = names[..i].iter().map(|(m, _)| *m).collect();
+                let before: Vec<&str> = names[..i].iter().map(|(m, _)| m.as_str()).collect();
                 return Err(format!("{n} is written twice in ({}, {n}, ...) = ...", before.join(", ")));
             }
         }
@@ -198,19 +199,19 @@ impl<'a> Elab<'a> {
                 },
             };
             let kind = if matches!(holds, Holds::Fn(..)) { "function" } else { "value" };
-            if let Some(k) = self.local_kind(n).filter(|k| *k != kind) {
+            if let Some(k) = self.local_kind(*n).filter(|k| *k != kind) {
                 return Err(format!("{n} is a {k} variable, so it cannot hold position {i} of {}", show_tuple_taken(&e)));
             }
-            if var_index(n).is_some() {
+            if var_index(*n).is_some() {
                 return Err(format!("{n} is a global variable; {lhs} = ... binds local variables"));
             }
-            self.local_name(n)?;
+            self.local_name(*n)?;
             match &holds {
-                Holds::Value if !self.value_var(n) => self.values.push(n.to_string()),
-                Holds::Fn(t, _) => self.fns.push((n.to_string(), t.clone())),
+                Holds::Value if !self.value_var(*n) => self.values.push(*n),
+                Holds::Fn(t, _) => self.fns.push((*n, t.clone())),
                 _ => {}
             }
-            slots.push(Slot::Local(n.to_string(), holds));
+            slots.push(Slot::Local((*n).into(), holds));
         }
         Ok(Pipe::Unpack(slots.into(), Arc::new(e)))
     }
@@ -220,7 +221,7 @@ impl<'a> Elab<'a> {
     pub(crate) fn fill_holes(&mut self, e: &Pipe, have: &Ty, want: &Ty) {
         match (have, want, e) {
             (Ty::Var(ELEM), w, Pipe::Var(Slot::Param(_, n, _))) => {
-                let _ = self.use_param(n, w.clone());
+                let _ = self.use_param(n.base, w.clone());
             }
             (Ty::Tuple(hs), Ty::Tuple(ws), Pipe::Tuple(ps, _)) if hs.len() == ws.len() => ps.iter().zip(ws.iter()).for_each(|((q, h), w)| self.fill_holes(q, h, w)),
             _ => {}
@@ -250,7 +251,7 @@ impl<'a> Elab<'a> {
                 Ty::Tuple(_) => self.tuple_reads(q),
                 _ => false,
             }),
-            Pipe::Name(n) => n == super::ast::GIVEN,
+            Pipe::Name(n) => *n == super::ast::given(),
             Pipe::App(Fun::Def(c), args) => c.def.step() && args.len() <= c.def.params.len(),
             Pipe::Apply(a) => a.takes_previous,
             // Bindings of values pass on the previous step's output to the step after them.
@@ -274,7 +275,7 @@ pub(crate) fn fill(p: &Pipe, params: &[super::infer::ParamUse]) -> Pipe {
                 .map(|(q, t)| match (t, q) {
                     (Ty::Var(ELEM), Pipe::Var(Slot::Param(i, n, _))) => match params[*i].ty.clone().unwrap_or_else(some_value) {
                         t @ Ty::Fn(..) => (q.clone(), t),
-                        t => (name_read(n.clone()), t),
+                        t => (name_read(n.base), t),
                     },
                     (t, q) => (fill(q, params), t.clone()),
                 })

@@ -1,6 +1,7 @@
 //! The tree of Tenon and how it is printed back as source.
 
 use super::defs::Call;
+use super::sym::{Name, Sym};
 use super::types::{Param, Ty};
 use super::vars::var;
 use std::fmt;
@@ -15,7 +16,7 @@ pub enum Pipe {
     /// A literal, of the type a `(literal ...)` item seen where it is written binds.
     Lit(Lit),
     /// The value variable a built-in binds or reads (`(label t)`).
-    Name(String),
+    Name(Name),
     /// A read of a variable or parameter.
     Var(Slot),
     /// A function applied to its arguments in the order of its parameters; a last parameter
@@ -832,12 +833,12 @@ pub enum Slot {
     Global(usize),
     /// A local variable of the run, looked up in the text. A value variable read gives its
     /// value whatever the step is given; a function variable is applied to that value.
-    Local(String, Holds),
+    Local(Name, Holds),
     /// A function parameter of the function whose body this is, by its position, and its name:
     /// the argument runs where the call is written (a value parameter is read as a local
     /// variable; this reads its argument only where an `@inline` call binds it). The cell holds
     /// how a step of it is fed the value it is given.
-    Param(usize, String, Cell),
+    Param(usize, Name, Cell),
     /// The argument a function value was given for its parameter `k` (`Apply::holes`), in the
     /// run of the call it completes.
     Given(usize),
@@ -1013,28 +1014,32 @@ impl Pipe {
 
 /// The module and name of the operator `p` is a call of, written infix or prefix, and its
 /// operands.
-pub(crate) fn op_of(p: &Pipe) -> Option<(&str, &str, &[Pipe])> {
+pub(crate) fn op_of(p: &Pipe) -> Option<(Sym, Sym, &[Pipe])> {
     match p {
         Pipe::App(Fun::Builtin(b), args) if b.sig.is_op() => Some((b.module, b.name, args)),
-        Pipe::App(Fun::Def(c), args) if super::lexer::is_operator_name(&c.def.name) => Some((c.def.module.as_str(), c.def.name.as_str(), args)),
+        Pipe::App(Fun::Def(c), args) if super::lexer::is_operator_name(&c.def.name) => Some((c.def.module, c.def.name, args)),
         _ => None,
+    }
+}
+
+/// Whether `p` is a call written infix or prefix (`op_of`).
+pub(crate) fn is_op(p: &Pipe) -> bool {
+    match p {
+        Pipe::App(Fun::Builtin(b), _) => b.sig.is_op(),
+        Pipe::App(Fun::Def(c), _) => super::lexer::is_operator_name(&c.def.name),
+        _ => false,
     }
 }
 
 /// Whether `p` is written as a value: a literal or a call written infix or prefix.
 pub(crate) fn written_value(p: &Pipe) -> bool {
-    matches!(p, Pipe::Lit(_)) || op_of(p).is_some()
-}
-
-/// The local variable `n` as written: a name renamed apart (`g#3`, `v#c1`, `v#i2`) is `g`, `v`.
-pub(crate) fn written(n: &str) -> &str {
-    n.split('#').next().unwrap_or(n)
+    matches!(p, Pipe::Lit(_)) || is_op(p)
 }
 
 /// The name of the value variable or the global variable `p` reads, as written.
 pub(crate) fn value_name(p: &Pipe) -> Option<String> {
     match p {
-        Pipe::Var(Slot::Local(n, Holds::Value)) => Some(written(n).to_string()),
+        Pipe::Var(Slot::Local(n, Holds::Value)) => Some(n.written().to_string()),
         Pipe::Var(Slot::Global(i)) => Some(var(*i).shown()),
         _ => None,
     }
@@ -1072,14 +1077,20 @@ pub fn value_ty(p: &Pipe) -> Option<Ty> {
 /// language.
 pub(crate) const GIVEN: &str = "#given";
 
+/// `GIVEN`.
+pub(crate) fn given() -> Sym {
+    static G: std::sync::LazyLock<Sym> = std::sync::LazyLock::new(|| Sym::of_static(GIVEN));
+    *G
+}
+
 /// The tuple the step is given, read: a name, which a step reads as the value it is given.
 pub(crate) fn given_value() -> Pipe {
-    Pipe::Name(GIVEN.into())
+    Pipe::Name(given().into())
 }
 
 /// Whether `p` reads the tuple the step is given (`given_value`).
 pub(crate) fn is_given(p: &Pipe) -> bool {
-    matches!(p, Pipe::Name(n) if n == GIVEN)
+    matches!(p, Pipe::Name(n) if *n == given())
 }
 
 /// Whether the step `p` gives no value of its own, passing on the one it is given: an
@@ -1132,8 +1143,8 @@ pub(crate) fn show_expr(e: &Pipe, need: u8) -> String {
     let (s, prec) = match e {
         Pipe::Lit(l) => (l.written().to_string(), ATOM),
         _ if let Some((m, n, args)) = op_of(e) => {
-            let prefix = super::lexer::is_prefix(n);
-            let fixity = super::names::with(|s| s.fixity(m, n, prefix));
+            let prefix = super::lexer::is_prefix(&n);
+            let fixity = super::names::with(|s| s.fixity(m, &n, prefix));
             let o = super::names::shown(m, n);
             let (assoc, p) = fixity.map_or((Assoc::None, 0), |f| (f.assoc, f.level));
             match (args, assoc) {
@@ -1145,9 +1156,9 @@ pub(crate) fn show_expr(e: &Pipe, need: u8) -> String {
         }
         Pipe::App(Fun::Builtin(b), args) if let Some(c) = super::sums::cases(b) => (super::sums::shown(c, args, &stage), ATOM),
         Pipe::App(Fun::Builtin(b), args) if args.is_empty() => (b.shown(), ATOM),
-        Pipe::App(Fun::Builtin(b), args) => (form(&b.shown(), &args.iter().map(|a| if let Pipe::Name(n) = a { n.clone() } else { show_expr(a, 0) }).collect::<Vec<_>>()), ATOM),
+        Pipe::App(Fun::Builtin(b), args) => (form(&b.shown(), &args.iter().map(|a| if let Pipe::Name(n) = a { n.to_string() } else { show_expr(a, 0) }).collect::<Vec<_>>()), ATOM),
         Pipe::Var(Slot::Global(i)) => (var(*i).shown(), ATOM),
-        Pipe::Var(Slot::Param(_, n, _)) => (n.clone(), ATOM),
+        Pipe::Var(Slot::Param(_, n, _)) => (n.to_string(), ATOM),
         p @ Pipe::Seq(_) if let Some(s) = inline_last_written(p) => (s, ATOM),
         Pipe::Seq(ps) => match &ps[..] {
             [g, f] if let Some(r) = value_name(g)
@@ -1183,7 +1194,7 @@ pub(crate) fn piped(e: &Pipe) -> Option<String> {
 /// `e` as an argument of a form.
 fn show_arg(e: &Pipe) -> String {
     match op_of(e) {
-        Some((m, n, [x])) if super::lexer::is_prefix(n) => format!("{}{}", super::names::shown(m, n), show_arg(x)),
+        Some((m, n, [x])) if super::lexer::is_prefix(&n) => format!("{}{}", super::names::shown(m, n), show_arg(x)),
         _ => show_expr(e, ATOM),
     }
 }
@@ -1239,7 +1250,7 @@ pub(crate) fn form(head: &str, args: &[String]) -> String {
 /// An argument of a step that is not a pipeline.
 fn show_fixed(a: &Pipe) -> String {
     match a {
-        Pipe::Name(n) => n.clone(),
+        Pipe::Name(n) => n.to_string(),
         a => show_arg(a),
     }
 }
@@ -1247,7 +1258,7 @@ fn show_fixed(a: &Pipe) -> String {
 /// The argument `a` of a call for the parameter `p`.
 fn show_call_arg(a: &Pipe, p: &Param) -> String {
     match (&p.ty, a) {
-        (_, Pipe::Name(n)) => n.clone(),
+        (_, Pipe::Name(n)) => n.to_string(),
         (t, a) if !t.is_step() && let Some(n) = value_name(a) => n,
         (t, a) if t.is_step() => arg_stage(a),
         (_, a) => show_arg(a),
@@ -1258,7 +1269,7 @@ fn show_call_arg(a: &Pipe, p: &Param) -> String {
 pub fn show(p: &Pipe) -> String {
     let stages = |ps: &[Pipe]| ps.iter().map(stage).collect::<Vec<_>>();
     match p {
-        p if op_of(p).is_some() => show_expr(p, 0),
+        p if is_op(p) => show_expr(p, 0),
         Pipe::App(Fun::Builtin(b), args) if let Some(c) = super::sums::cases(b) => super::sums::shown(c, args, &stage),
         Pipe::App(Fun::Builtin(b), args) if b.sig.params.is_empty() && !args.is_empty() => form(&b.shown(), &args.iter().map(|a| show_expr(a, ATOM)).collect::<Vec<_>>()),
         Pipe::App(Fun::Builtin(b), args) => {
@@ -1280,8 +1291,8 @@ pub fn show(p: &Pipe) -> String {
             let names: Vec<String> = slots
                 .iter()
                 .map(|x| match x {
-                    Slot::Local(n, Holds::Fn(t, _)) => format!("{}:{t}", written(n)),
-                    Slot::Local(n, _) => written(n).to_string(),
+                    Slot::Local(n, Holds::Fn(t, _)) => format!("{}:{t}", n.written()),
+                    Slot::Local(n, _) => n.written().to_string(),
                     x => format!("{x:?}"),
                 })
                 .collect();
@@ -1291,11 +1302,12 @@ pub fn show(p: &Pipe) -> String {
             let all: Vec<String> = args.iter().zip(c.params().iter()).map(|(a, p)| show_call_arg(a, p)).chain(args.get(c.def.params.len()).map(arg_stage)).collect();
             if all.is_empty() { c.def.shown() } else { form(&c.def.shown(), &all) }
         }
-        Pipe::Var(Slot::Param(_, n, _) | Slot::Local(n, _)) | Pipe::Name(n) => written(n).into(),
+        Pipe::Var(Slot::Param(_, n, _)) | Pipe::Name(n) => n.written().to_string(),
+        Pipe::Var(Slot::Local(n, _)) => n.written().to_string(),
         Pipe::Var(Slot::Given(k)) => format!("#{k}"),
-        Pipe::Bind(Slot::Local(n, Holds::Value), q, _) => format!("{} = {}", written(n), bound(q, show(q))),
-        Pipe::Bind(Slot::Local(n, Holds::Fn(t, _)), q, _) if t.is_step() => format!("{}:{t} = {}", written(n), stage(q)),
-        Pipe::Bind(Slot::Local(n, Holds::Fn(t, _)), q, _) => format!("{}:{t} = {}", written(n), show_assigned(q)),
+        Pipe::Bind(Slot::Local(n, Holds::Value), q, _) => format!("{} = {}", n.written(), bound(q, show(q))),
+        Pipe::Bind(Slot::Local(n, Holds::Fn(t, _)), q, _) if t.is_step() => format!("{}:{t} = {}", n.written(), stage(q)),
+        Pipe::Bind(Slot::Local(n, Holds::Fn(t, _)), q, _) => format!("{}:{t} = {}", n.written(), show_assigned(q)),
         Pipe::Bind(Slot::Global(i), v, _) => format!("{} = {}", var(*i).shown(), show_assigned(v)),
         Pipe::Bind(Slot::Param(..), _, _) => unreachable!("a parameter is not assigned"),
         e => show_expr(e, 0),
@@ -1306,7 +1318,7 @@ pub fn show(p: &Pipe) -> String {
 fn show_value_arg(q: &Pipe, t: &Ty) -> String {
     match (t, q) {
         (_, q) if written_value(q) => show_arg(q),
-        (_, Pipe::Var(Slot::Local(n, _))) => written(n).to_string(),
+        (_, Pipe::Var(Slot::Local(n, _))) => n.written().to_string(),
         (_, q) => stage(q),
     }
 }
@@ -1387,13 +1399,13 @@ pub(crate) fn pretty_at(p: &Pipe, indent: usize) -> String {
             }
             nested(&c.def.shown(), args[..names].iter().zip(params).map(|(a, p)| show_call_arg(a, p)).collect(), pipes)
         }
-        Pipe::Bind(Slot::Local(n, Holds::Value), q, _) => format!("{} = {}", written(n), bound(q, pretty_at(q, indent + 2))),
+        Pipe::Bind(Slot::Local(n, Holds::Value), q, _) => format!("{} = {}", n.written(), bound(q, pretty_at(q, indent + 2))),
         Pipe::Unpack(slots, q) if matches!(&**q, Pipe::App(..)) => {
             let names: Vec<String> = slots
                 .iter()
                 .map(|x| match x {
-                    Slot::Local(n, Holds::Fn(t, _)) => format!("{}:{t}", written(n)),
-                    Slot::Local(n, _) => written(n).to_string(),
+                    Slot::Local(n, Holds::Fn(t, _)) => format!("{}:{t}", n.written()),
+                    Slot::Local(n, _) => n.written().to_string(),
                     _ => unreachable!("a tuple binds local variables"),
                 })
                 .collect();

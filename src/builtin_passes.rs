@@ -584,8 +584,8 @@ type FastPass = fn(&Term, &Ctx, &[Value], &[Fun<'_>]) -> Option<Term>;
 
 /// The passes `Sub` runs at once, by `Builtin::id`.
 static FAST: LazyLock<Vec<Option<FastPass>>> = LazyLock::new(|| {
-    let fast = |b: &tenon_lang::Builtin| match b.module {
-        "mba" => FAST_PASSES.iter().find(|(n, _)| *n == b.name).map(|(_, f)| *f),
+    let fast = |b: &tenon_lang::Builtin| match b.module.as_str() {
+        "mba" => FAST_PASSES.iter().find(|(n, _)| b.name == *n).map(|(_, f)| *f),
         _ => None,
     };
     tenon_lang::installed().builtins().iter().map(fast).collect()

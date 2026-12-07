@@ -27,13 +27,13 @@ type Seen = Vec<(Vec<Weak<Def>>, (Ty, bool), Pick<(Weak<Def>, Option<Weak<Def>>)
 pub(crate) fn scope<'d, R>(defs: impl Iterator<Item = &'d Arc<Def>>, f: impl FnOnce() -> R) -> R {
     let mut roles: Vec<Arc<Def>> = Vec::new();
     super::names::with(|s| {
-        let read = s.read_by(&s.own);
-        for d in defs.filter(|d| d.role.is_some() && read.contains(&d.module.as_str())) {
+        let read = s.read_by(s.own);
+        for d in defs.filter(|d| d.role.is_some() && read.contains(&d.module)) {
             roles.retain(|e| e.module != d.module || e.name != d.name);
             roles.push(d.clone());
         }
     });
-    roles.sort_by(|a, b| (&a.module, &a.name).cmp(&(&b.module, &b.name)));
+    roles.sort_by(|a, b| (a.module.as_str(), a.name.as_str()).cmp(&(b.module.as_str(), b.name.as_str())));
     let outer = ROLES.with(|r| std::mem::replace(&mut *r.borrow_mut(), Arc::from(roles)));
     let out = f();
     ROLES.with(|r| *r.borrow_mut() = outer);
@@ -50,7 +50,7 @@ pub(crate) fn roles() -> Arc<[Arc<Def>]> {
 pub(crate) enum Pick<T> {
     One(T),
     Zero,
-    Many(Vec<String>),
+    Many(Vec<super::sym::Sym>),
 }
 
 /// A junction chosen, and the `@convert` its filled value takes.
@@ -168,7 +168,7 @@ fn pair((x, y): (Ty, Ty)) -> Ty {
 }
 
 /// The one of `found` more specific than every other, by their patterns; else all of them.
-fn most_specific<T: Clone>(found: Vec<(T, Ty, String)>) -> Pick<T> {
+fn most_specific<T: Clone>(found: Vec<(T, Ty, super::sym::Sym)>) -> Pick<T> {
     if found.is_empty() {
         return Pick::Zero;
     }
@@ -193,7 +193,7 @@ fn convert_in(m: &mut M, roles: &[Arc<Def>], from: &Ty, to: &Ty) -> Pick<Arc<Def
         let mut map = Vec::new();
         let (f, g) = (t.renamed(&f, &|_| false, &mut map), t.renamed(&g, &|_| false, &mut map));
         if t.unify(&f, from) && t.unify(&g, to) {
-            found.push(((t, d.clone()), pair((f, g)), d.name.clone()));
+            found.push(((t, d.clone()), pair((f, g)), d.name));
         }
     }
     match most_specific(found) {
@@ -311,7 +311,7 @@ fn choose(roles: &[Arc<Def>], g: &Ty, param: &Ty, result: &Ty, converts: bool) -
             t.freeze(site);
             if t.unify(gives, &result) {
                 let chosen = Chosen { junction: d.clone(), convert };
-                found.push((chosen, pair((flow, step.clone())), d.name.clone()));
+                found.push((chosen, pair((flow, step.clone())), d.name));
             }
         }
         match most_specific(found) {
@@ -348,7 +348,7 @@ fn applies(d: &Def) -> bool {
 /// its parameters in order and none of them converted; a run calls it in place of the body.
 fn direct(run: &Def) -> Option<super::builtins::BuiltinRef> {
     use super::ast::{Fun, Pipe, Slot};
-    let names: Vec<&str> = run.params.iter().map(|p| p.name.as_str()).chain(run.last.as_deref()).collect();
+    let names: Vec<super::sym::Sym> = run.params.iter().map(|p| p.name).chain(run.last).collect();
     let body = match &*run.body {
         Pipe::Seq(ps) if ps.len() == 1 => &ps[0],
         body => body,
