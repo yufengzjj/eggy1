@@ -17,8 +17,11 @@
 | 运行 | `Program`、`Compiled`、`run`、`execute`、`execute_then`、`Options`、`Outcome`、`Ran`；交互式会话 `Session`、`Reply` |
 | 视图 | `Expr`、`Module` |
 | 签名 | `Sig`、`Param`、`Ty` |
+| 名字 | `Sym`、`Full` |
 | 文本 | `quoted`；时钟是 std 的 `tenon_lang::std::time::clock_ns` |
 | 命令行和测试 | `shell::main`；`testing::{lang_files, LangFiles, golden, Golden}`（feature `testing`） |
+
+**名字**：语言里的名字都驻留：每个进程一张名字表，每个不同的名字一个号，`Sym`（`Copy`，按号比较、哈希）；登记的源里的名字（`&'static str`）不复制，别的文本每个不同的名字复制一次。`Sym` 当 `&str` 用（`Deref<Target = str>`、`as_str()`、`AsRef<str>`），能和 `&str`、`str` 比较（`b.module == "toy"`），`Display` 写出文本，按文本排序（`Ord`），`Sym::of(s)`、`Sym::of_static(s)` 驻留，`Sym::find(s)` 只查。`Full` 是全名，模块和名字两个 `Sym`（`module()`、`name()`），`Display` 写成 `M.n`，`Full::of_text`、`Full::find` 从这样的文本得到。公开的声明里的名字都是它们：`Sig` 的 `name`、`module`（`Sig::full_name()` 是 `Full`），`Param` 的 `name`，`Builtin` 的 `name`、`module`，`Ty::foreign_name()`，`Sig::wheres` 里 trait 的 `name`、`module`（`full_name()`）和它的 Rust trait 的路径、方法名，外部类型的 `name`、`module`、`params`，`RustType` 的 `name`。`tenon_lang::ir` 里的名字也是：全局变量、函数、局部变量、trait、方法和内置函数的名字是 `Sym` 或 `Full`，Rust 路径是 `Sym`。
 
 宏 `rust_path!`、`typed!`、`run_dict!` 由 `#[macro_export]` 放在 crate 的根上（宿主写 `tenon_lang::typed!`）。
 
@@ -50,13 +53,13 @@ pub fn library() -> Library {
 
 - `source(module, text, about)`：模块 `module` 的源文本 `text`（一般是 `include_str!`），按登记的顺序读；`about` 是几个字的说明，列出模块时（`Module::about`，第 9 节）写在模块名旁边。源里只读 `foreign`、`trait`、`type`、`extern`、`impl`、`(infix ...)`、`(prefix ...)`、`(literal ...)` 项和定义（也包括 `@junction`、`@convert` 的 `def`）（《[语言的模块](std.md#declarations)》 第 1、1.1 节）。库给字面量一个类型时写 `(literal integer SUFFIX MODULE.FN)` 或 `(literal string TYPE MODULE.FN)`（《[词法和语法](syntax.md#literals)》 第 8 节），`FN` 是 `@pure` 的 `extern`，唯一的参数写 `@literal NAME`、不写类型，代码收 `&str`（`Shape::Str`，`install` 核对），给出 `TYPE` 的值或 `Result`：玩具宿主的 `(literal integer s toy.sym_of)`、`(extern @pure (sym_of @literal digits) sym)`、`fn sym_of(digits: &str) -> Result<Sym, Error>`，数字串照写的样子给（`"0x1f"`），范围由它查。
 - `opens(module)`：每个程序都打开 `module`，它必须是本库的一个源（`toy` 打开 `sym`）。别的源由程序 `(import "NAME")` 读入（`(import "toy")`）；每个程序都打开的不能导入。
-- `carried::<T>(name, path, carrier)`：外部类型 `name` 的值由 Rust 类型 `T` 存，载体是 `carrier`（`float`、`str`、`seq`、`obj` 都可以；`word` 的由下面的 `word` 登记，`carried` 给 `word` 是 `install` 的错误，第 5 节）。`word::<T>(name, path)`：载体 `word` 的外部类型 `name` 的值由整数类型 `T`（`T: rt::Word`）存；不带后缀的整数字面量（`(literal integer name)`）的值是它截到 `T` 的位宽的位模式（`as`，有符号的符号扩展：`T` 是 `u32` 时 `0x100000005` 是 5），进程里和编译后一样。`foreign::<T>(path)` 是 `carried::<T>(T::NAME, path, Carrier::Obj)`：外部类型 `T::NAME` 的值由 Rust 类型 `T` 存，载体 `obj`；`path` 是 `T` 的 Rust 路径，明确写出（`rust_path!(Sym)`，在测试 `lang_files` 的模块 `toy` 里得 `lang_files::toy::Sym`），不用 `std::any::type_name`（它的写法不保证稳定）。登记的源里同时要有 `(foreign NAME obj)` 项，它的 Rust 路径（`@rust PATH` 或 `(rust MODULE)` 的 `MODULE::NAME`，《[语言的模块](std.md#rust-paths)》 第 1 节）要和 `path` 相同（玩具宿主写 `(foreign @rust crate::toy::Sym sym obj)`）。std 也经同一条路（`word`、`carried`）登记 `num`（`u64`，`word`）、`f64`（`f64`，`float`）、`u8 u16 u32 i8 i16 i32 i64`（同名的 Rust 类型，`word`）、`f32`（`f32`，`float`）、`text`（`std::sync::Arc<str>`，`str`）、`array`（`std::vec::Vec<a>`，`seq`，参数的字母代表参数的 Rust 类型）。`TypeId` 只对 `obj` 的类型核对（第 5 节），`seq` 的类型登记的是任何一个元素类型的 `Vec`（std 的是 `Vec<Value>`）。`Registry::rust_type(name)` 给出登记的 `TypeId`、路径和载体。`Registry::rust_path(sig)` 给出一个 `extern` 项声明的 Rust 路径。
+- `carried::<T>(name, path, carrier)`：外部类型 `name` 的值由 Rust 类型 `T` 存，载体是 `carrier`（`float`、`str`、`seq`、`obj` 都可以；`word` 的由下面的 `word` 登记，`carried` 给 `word` 是 `install` 的错误，第 5 节）。`word::<T>(name, path)`：载体 `word` 的外部类型 `name` 的值由整数类型 `T`（`T: rt::Word`）存；不带后缀的整数字面量（`(literal integer name)`）的值是它截到 `T` 的位宽的位模式（`as`，有符号的符号扩展：`T` 是 `u32` 时 `0x100000005` 是 5），进程里和编译后一样。`foreign::<T>(path)` 是 `carried::<T>(T::NAME, path, Carrier::Obj)`：外部类型 `T::NAME` 的值由 Rust 类型 `T` 存，载体 `obj`；`path` 是 `T` 的 Rust 路径，明确写出（`rust_path!(Sym)`，在测试 `lang_files` 的模块 `toy` 里得 `lang_files::toy::Sym`），不用 `std::any::type_name`（它的写法不保证稳定）。登记的源里同时要有 `(foreign NAME obj)` 项，它的 Rust 路径（`@rust PATH` 或 `(rust MODULE)` 的 `MODULE::NAME`，《[语言的模块](std.md#rust-paths)》 第 1 节）要和 `path` 相同（玩具宿主写 `(foreign @rust crate::toy::Sym sym obj)`）。std 也经同一条路（`word`、`carried`）登记 `num`（`u64`，`word`）、`f64`（`f64`，`float`）、`u8 u16 u32 i8 i16 i32 i64`（同名的 Rust 类型，`word`）、`f32`（`f32`，`float`）、`text`（`std::sync::Arc<str>`，`str`）、`array`（`std::vec::Vec<a>`，`seq`，参数的字母代表参数的 Rust 类型）。`TypeId` 只对 `obj` 的类型核对（第 5 节），`seq` 的类型登记的是任何一个元素类型的 `Vec`（std 的是 `Vec<Value>`）。`Registry::rust_type(name)` 给出外部类型 `name`（`Sym`）登记的 `TypeId`、路径和载体。`Registry::rust_path(sig)` 给出一个 `extern` 项声明的 Rust 路径。
 
 ### 2.2 代码
 
 每个 `extern` 项（`impl` 的 `extern` 方法也是）的代码按**全名**登记：`"sym.size"`、`"toy.memo"`、方法写 `"sym.(show sym).show"`、`"toy.(show tally).show"`（模块、`.`、`(TRAIT 类型)`、`.`、方法名）。短名不认：登记 `"f"` 而源声明的是 `t1.f` 时报 `the code of f is registered, and its sources declare no extern f`。写在操作数前的运算符（`@prefix`，《[函数定义](functions.md#def)》 第 1 节）登记为 `"@prefix num.!"`，同一个模块可以另有同名的中缀运算符 `"num.!"`；运算符的 `extern` 必须写 `@rust PATH`。
 
-- `typed(full, typed!(f))`：有类型的宿主函数 `f`（第 3 节）；`f` 的路径要是它的项声明的 Rust 路径（第 5 节）。这是登记代码的唯一方法，std 也用它，运算符的代码也是（`num` 的 `eq`、`ord`、`arith` 的实现和 `!`）。
+- `typed(full, typed!(f))`：有类型的宿主函数 `f`（第 3 节）；`full` 是 `&'static str`（字面量或 `concat!`），驻留时不复制；`f` 的路径要是它的项声明的 Rust 路径（第 5 节）。这是登记代码的唯一方法，std 也用它，运算符的代码也是（`num` 的 `eq`、`ord`、`arith` 的实现和 `!`）。
 
 时限不归语言管：要限时的宿主在自己的函数里查（玩具宿主的 `upper`、`best`、`memo`……、mba 的 pass 和组合子开头 `if past() { return ...; }`，把最后一个参数的值作成结果类型的值给出：原样、它的 `some` 或只有它的列表）。
 - `on_start(f)`：每次程序开始运行、第一步之前调用 `f(&Start)`：进程里运行的（`execute`、`Session` 的每一项，第 6 节），和装了这个库的进程里编译成 Rust 的程序（生成的 `run_with`，第 10 节）；一个库至多一个。玩具宿主在这里找到 `toy.time_limit`、清空它的缓存和计数（第 8 节）。
@@ -326,7 +329,7 @@ fn past() -> bool {
 
 - **`Expr`**：`Compiled::def_body(full)` 给出的函数体：`text()`（一行）。
 - `Compiled` 的查询：`full_names(n)`（不带模块的名字在程序里指哪些全名）、`global(full)`、`variables(m)`（程序定义的模块 `m` 的变量名，按首次定义的顺序，如 `toy` 的 `keep`、`limit`、`use_upper`……）、`did_you_mean(said, n, known)`（未知名字的报错加上建议）、`signature(name)`、`def_signatures(keep)`、`value_type()`。
-- **`Registry::modules()`**：登记的模块，`Module { name, about, opened }`，每个程序都打开的在前；**`Registry::module_listing(m, &compiled)`**：模块 `m` 的声明，各带说明，外部类型在前，然后是 `compiled` 在这个模块里的 `def` 的签名。宿主列出它的库时由这两个写出。`Registry::builtins()` 是全部内置函数，按 `Builtin::id` 排（`Builtin` 的 `name`、`module`、`sig`、`id`、`typed()`）。
+- **`Registry::modules()`**：登记的模块，`Module { name, about, opened }`，每个程序都打开的在前；**`Registry::module_listing(m, &compiled)`**：模块 `m` 的声明，各带说明，外部类型在前，然后是 `compiled` 在这个模块里的 `def` 的签名。宿主列出它的库时由这两个写出。`Registry::builtins()` 是全部内置函数，按 `Builtin::id` 排（`Builtin` 的 `name`、`module`（`Sym`）、`sig`、`id`、`typed()`）。
 
 <a id="rust"></a>
 ## 10. 编译成 Rust
