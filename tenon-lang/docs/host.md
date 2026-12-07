@@ -275,7 +275,7 @@ fn run_fast<S: Step<Vec<Sym>, Vec<Sym>>>(cx: &Cx, p: &S, g: Vec<Sym>) -> Result<
 
 ## 7. 值和 Rust 类型
 
-**`Value`** 是进程里运行的值（编译成 Rust 的代码不用它，值是各自的 Rust 类型，第 10.3 节；宿主读它的全局变量时才换成 `Value`，第 8 节），变体按载体分：`Word(u64)`（载体 `word`：`num`、`bool` 的条件）、`Str(Arc<str>)`（`str`：`text`）、`Seq(Vec<Value>)`（`seq`：列表）、`Obj(Obj)`（`obj`：宿主的外部值）、`Fn(...)`（函数值）、`Tuple(Rc<[Value]>)`、`Sum(tag, Option<Rc<Value>>)`（和类型的值，`X?` 也是：`Value::none()`、`Value::some(v)`、`Value::opt(o)`、`as_some()`、`into_some()`，`tag_name()` 是标签名）、`Nothing`（没有值的位置）。`elems()`、`into_elems()` 读列表，`same(o)` 是元素的相等（外部值按 `Foreign::same`）。
+**`Value`** 是进程里运行的值（编译成 Rust 的代码不用它，值是各自的 Rust 类型，第 10.3 节；宿主读它的全局变量时才换成 `Value`，第 8 节），变体按载体分：`Word(u64)`（载体 `word`：`num`、`bool` 的条件）、`Str(Rc<Arc<str>>)`（`str`：`text`）、`Seq(Rc<Vec<Value>>)`（`seq`：列表）、`Obj(Obj)`（`obj`：宿主的外部值）、`Fn(...)`（函数值）、`Tuple(Rc<Vec<Value>>)`、`Sum(tag, Option<Rc<Value>>)`（和类型的值，`X?` 也是：`Value::none()`、`Value::some(v)`、`Value::opt(o)`、`as_some()`、`into_some()`，`tag_name()` 是标签名）、`Nothing`（没有值的位置）。`Value` 是 16 字节（`Result<Value, Error>` 经寄存器返回），列表和元组由克隆共享；`elems()`、`into_elems()` 读列表（`into_elems()` 在列表不共享时取走，不复制），`same(o)` 是元素的相等（外部值按 `Foreign::same`）。
 
 一个宿主的外部类型 `T` 要：
 
