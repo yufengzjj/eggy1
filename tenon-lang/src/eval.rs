@@ -206,9 +206,15 @@ impl Shared {
         }
         self.depth.set(depth + 1);
         let _up = Up(&self.depth);
-        match stacker::remaining_stack().is_some_and(|left| left >= RED_ZONE) {
+        let here = 0u8;
+        match std::ptr::from_ref(&here).addr() > STACK_LOW.with(Cell::get) || stack_left() {
             true => f(),
-            false => stacker::grow(STACK_SEGMENT, f),
+            false => {
+                let low = STACK_LOW.with(|l| l.replace(usize::MAX));
+                let r = stacker::grow(STACK_SEGMENT, f);
+                STACK_LOW.with(|l| l.set(low));
+                r
+            }
         }
     }
 }
@@ -499,6 +505,27 @@ pub(crate) fn clear_failed() {
 /// stacks (a Windows main thread) before.
 const RED_ZONE: usize = 1 << 20;
 const STACK_SEGMENT: usize = 8 << 20;
+
+thread_local! {
+    /// The address of the stack above which a call has `RED_ZONE` bytes left; `usize::MAX`
+    /// where it is not known, on a stack `stacker::grow` made.
+    static STACK_LOW: Cell<usize> = const { Cell::new(usize::MAX) };
+}
+
+/// Whether the stack has `RED_ZONE` bytes left, its address of that kept for the next calls.
+#[cold]
+#[inline(never)]
+fn stack_left() -> bool {
+    let here = 0u8;
+    let at = std::ptr::from_ref(&here).addr();
+    match stacker::remaining_stack() {
+        Some(left) if left >= RED_ZONE => {
+            STACK_LOW.with(|l| l.set(at - (left - RED_ZONE)));
+            true
+        }
+        _ => false,
+    }
+}
 
 /// The run's output channel: `None` is the process's stderr.
 pub(crate) type Output = Option<Rc<dyn Fn(&str)>>;

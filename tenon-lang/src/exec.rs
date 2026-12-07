@@ -443,7 +443,7 @@ pub(crate) struct View<'a> {
     cells: &'a [Slot],
     fns: &'a [FnRef<'a>],
     dicts: Option<&'a Arc<[Dict]>>,
-    next: Option<&'a RefCell<Option<Next>>>,
+    next: Option<&'a RefCell<Next>>,
 }
 
 impl<'a> View<'a> {
@@ -494,10 +494,12 @@ impl IdCode {
 }
 
 /// A self tail call made: the values of the parameters (none for a function parameter), the
-/// function arguments it gives anew, and the value it is fed.
+/// function arguments it gives anew by parameter, and the value it is fed; its lists kept for
+/// the next round.
 struct Next {
+    made: bool,
     vals: Vec<Option<Value>>,
-    fns: Vec<Option<Closure>>,
+    fns: Vec<(usize, Closure)>,
     input: Value,
 }
 
@@ -763,6 +765,15 @@ enum ParamAt {
 }
 
 impl FnCode {
+    /// `run`, its body in place where it neither loops nor opens a scope.
+    #[inline(always)]
+    fn run_here<'a>(&self, env: &'a Run<'a>, table: &'a Arc<Table>, own: &mut [Value], cells: &'a [Slot], fns: &mut [FnRef<'a>], dicts: Option<Arc<[Dict]>>) -> Result<Value, Error> {
+        match self.loops || self.scope {
+            false => self.body.run(&mut Ctx { own, v: &View { env: env, table: table, plain: &[], cells: cells, fns: fns, dicts: dicts.as_ref(), next: None } }),
+            true => self.run(env, table, own, cells, fns, dicts),
+        }
+    }
+
     /// The call on the frame `own` and `cells` its arguments are bound in, its function
     /// arguments `fns`.
     fn run<'a>(&self, env: &'a Run<'a>, table: &'a Arc<Table>, own: &mut [Value], cells: &'a [Slot], fns: &mut [FnRef<'a>], dicts: Option<Arc<[Dict]>>) -> Result<Value, Error> {
@@ -770,28 +781,31 @@ impl FnCode {
             if !self.loops {
                 return self.body.run(&mut Ctx { own: &mut *own, v: &View { env: env, table: table, plain: &[], cells: cells, fns: &fns, dicts: dicts.as_ref(), next: None } });
             }
-            let next = RefCell::new(None);
+            let next = RefCell::new(Next { made: false, vals: Vec::new(), fns: Vec::new(), input: Value::Nothing });
             loop {
                 let r = self.body.run(&mut Ctx { own: &mut *own, v: &View { env: env, table: table, plain: &[], cells: cells, fns: &fns, dicts: dicts.as_ref(), next: Some(&next) } });
                 super::vars::left_for_tail_call();
-                let n = next.borrow_mut().take();
-                let (Ok(_), Some(n)) = (&r, n) else { return r };
-                for (k, p) in self.params.iter().enumerate() {
-                    match p {
-                        ParamAt::Value(s) => {
-                            if let (Some(at), Some(v)) = (s, n.vals[k].clone()) {
-                                put(own, cells, *at, v);
-                            }
-                        }
-                        ParamAt::Fn(j) => {
-                            if let Some(c) = n.fns[k].clone() {
-                                fns[*j as usize] = FnRef::Val(c);
-                            }
-                        }
+                let mut n = next.borrow_mut();
+                if r.is_err() || !std::mem::take(&mut n.made) {
+                    return r;
+                }
+                drop_value(r?);
+                let n = &mut *n;
+                for (p, v) in self.params.iter().zip(n.vals.iter_mut()) {
+                    if let (ParamAt::Value(Some(at)), Some(v)) = (p, v.take()) {
+                        put(own, cells, *at, v);
                     }
                 }
+                for (k, c) in n.fns.drain(..) {
+                    if let ParamAt::Fn(j) = self.params[k] {
+                        fns[j as usize] = FnRef::Val(c);
+                    }
+                }
+                let input = std::mem::replace(&mut n.input, Value::Nothing);
                 if let Some(at) = self.input {
-                    put(own, cells, at, n.input);
+                    put(own, cells, at, input);
+                } else {
+                    drop_value(input);
                 }
             }
         };
@@ -2060,6 +2074,10 @@ impl<'f> Cc<'f> {
             let ws = args.into_iter().filter_map(|a| if let Arg::Val(e) = a { Some(e.w()) } else { None }).chain(last.map(Ex::w)).collect();
             return Ok(Ex::W((f.words().expect("its code on words").code)(ws)));
         }
+        if !b.constrained && f.choose().is_none() && args.iter().all(|a| matches!(a, Arg::Val(_))) {
+            let vals: Box<[Ex]> = args.into_iter().filter_map(|a| if let Arg::Val(e) = a { Some(e) } else { None }).collect();
+            return Ok(Ex::V(Box::new(move |cx| plain_call(&f, &vals, &last, cx))));
+        }
         let evaluates = args.iter().any(|a| matches!(a, Arg::Val(_) | Arg::Fn(FnSrc::Val(_))));
         let code = BuiltinCode { choose: f.choose().cloned(), f, constrained: b.constrained, args: args.into(), evaluates, last, dicts };
         Ok(Ex::V(Box::new(move |cx| code.run(cx))))
@@ -2586,10 +2604,10 @@ impl CallCode {
             }
         }
         match self.depth {
-            0 => code.run(env, table, own, cells, &mut fns, dicts),
-            1 => env.deeper(|| code.name.clone(), || code.run(env, table, own, cells, &mut fns, dicts)),
+            0 => code.run_here(env, table, own, cells, &mut fns, dicts),
+            1 => env.deeper(|| code.name.clone(), || code.run_here(env, table, own, cells, &mut fns, dicts)),
             k => {
-                let mut once = Some(move || code.run(env, table, own, cells, &mut fns, dicts));
+                let mut once = Some(move || code.run_here(env, table, own, cells, &mut fns, dicts));
                 deeper_by(env, &code.name, k, &mut || once.take().expect("one call")())
             }
         }
@@ -2599,29 +2617,25 @@ impl CallCode {
     /// next round. `params` says which parameters are function parameters, and of those which
     /// it passes on as they are.
     fn tail(&self, cx: &mut Ctx, params: &[Option<bool>]) -> Result<Value, Error> {
-        let mut vals = Vec::with_capacity(self.args.len());
-        let mut fns = Vec::with_capacity(self.args.len());
-        for (a, p) in self.args.iter().zip(params) {
+        let next = cx.next.ok_or_else(|| Error::new("internal error: a self tail call outside its function's body"))?;
+        let (mut vals, mut fns) = {
+            let mut n = next.borrow_mut();
+            (std::mem::take(&mut n.vals), std::mem::take(&mut n.fns))
+        };
+        vals.clear();
+        fns.clear();
+        for (k, (a, p)) in self.args.iter().zip(params).enumerate() {
             match (a, p) {
-                (Arg::Val(e), None) => {
-                    vals.push(Some(e.eval(cx)?));
-                    fns.push(None);
-                }
-                (Arg::Fn(f), None) => {
-                    vals.push(Some(Value::Fn(f.value(cx, false)?)));
-                    fns.push(None);
-                }
-                (_, Some(true)) => {
-                    vals.push(None);
-                    fns.push(None);
-                }
+                (Arg::Val(e), None) => vals.push(Some(e.eval(cx)?)),
+                (Arg::Fn(f), None) => vals.push(Some(Value::Fn(f.value(cx, false)?))),
+                (_, Some(true)) => vals.push(None),
                 (Arg::Fn(f), Some(false)) => {
                     vals.push(None);
-                    fns.push(Some(f.value(cx, matches!(f, FnSrc::Static(_)))?));
+                    fns.push((k, f.value(cx, matches!(f, FnSrc::Static(_)))?));
                 }
                 (Arg::Val(e), Some(false)) => {
                     vals.push(None);
-                    fns.push(Some(fn_of(e.eval(cx)?)?));
+                    fns.push((k, fn_of(e.eval(cx)?)?));
                 }
                 (Arg::Branch(_), _) => return Err(Error::new("internal error: a branch passed to a function")),
             }
@@ -2630,8 +2644,12 @@ impl CallCode {
             Some(e) => e.eval(cx)?,
             None => Value::Nothing,
         };
-        let next = cx.next.ok_or_else(|| Error::new("internal error: a self tail call outside its function's body"))?;
-        *next.borrow_mut() = Some(Next { vals, fns, input });
+        let mut n = next.borrow_mut();
+        n.vals = vals;
+        n.fns = fns;
+        n.input = input;
+        n.made = true;
+        drop(n);
         super::vars::leaving_for_tail_call();
         Ok(Value::Nothing)
     }
@@ -2654,6 +2672,40 @@ fn pack(cx: &mut Ctx, args: &[E]) -> Result<Value, Error> {
                 vs.push(e(cx)?);
             }
             Ok(Value::Tuple(vs.into()))
+        }
+    }
+}
+
+/// A call of a built-in that takes no function, chooses no branch and has no constraints.
+#[inline]
+fn plain_call(f: &NativeFn, vals: &[Ex], last: &Option<Ex>, cx: &mut Ctx) -> Result<Value, Error> {
+    let go = |cx: &mut Ctx, vs: &[Value]| {
+        let last = match last {
+            Some(e) => e.eval(cx)?,
+            None => Value::Nothing,
+        };
+        after(f.call(&Call::of_ir(&NoFns, vs, cx.env), Last::Own(last)))
+    };
+    fn with<const N: usize>(vals: &[Ex], cx: &mut Ctx, go: impl FnOnce(&mut Ctx, &[Value]) -> Result<Value, Error>) -> Result<Value, Error> {
+        let mut vs: [Value; N] = std::array::from_fn(|_| Value::Nothing);
+        for (v, e) in vs.iter_mut().zip(vals) {
+            *v = e.eval(cx)?;
+        }
+        let r = go(cx, &vs);
+        vs.into_iter().for_each(drop_value);
+        r
+    }
+    match vals.len() {
+        0 => go(cx, &[]),
+        1 => with::<1>(vals, cx, go),
+        2 => with::<2>(vals, cx, go),
+        3 => with::<3>(vals, cx, go),
+        _ => {
+            let mut vs = Vec::with_capacity(vals.len());
+            for e in vals {
+                vs.push(e.eval(cx)?);
+            }
+            go(cx, &vs)
         }
     }
 }
