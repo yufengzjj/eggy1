@@ -106,21 +106,15 @@ impl<'p> Gen<'p> {
                 true => ("rt::WordCell".to_string(), "rt::WordCell::new()".to_string(), "g.get()".to_string()),
                 false => (format!("RefCell<Option<{t}>>"), "RefCell::new(None)".to_string(), format!("g.borrow().clone().expect(\"{} is read before it is bound\")", g.name)),
             };
-            let (take, put) = match word {
-                true => ("g.held()", "g.put(old)"),
-                false => ("g.borrow_mut().take()", "*g.borrow_mut() = old"),
-            };
-            let set = match word {
-                true => "g.set(v)",
-                false => "*g.borrow_mut() = Some(v)",
-            };
             writeln!(globals, "thread_local! {{ static G{i}: {cell} = const {{ {init} }}; }}").unwrap();
             writeln!(globals, "fn g{i}() -> {t} {{ G{i}.with(|g| {read}) }}").unwrap();
-            writeln!(
-                globals,
-                "fn set_g{i}(v: {t}) {{ if rt::scope::keeps({i}) {{ let old = G{i}.with(|g| {take}); rt::scope::keep({i}, Box::new(move || G{i}.with(|g| {put}))); }} G{i}.with(|g| {set}); }}"
-            )
-            .unwrap();
+            let set = match word {
+                true => format!("fn set_g{i}(v: {t}) {{ rt::scope::set_word({i}, &G{i}, v) }}"),
+                false => format!(
+                    "fn set_g{i}(v: {t}) {{ if rt::scope::keeps({i}) {{ let old = G{i}.with(|g| g.borrow_mut().take()); rt::scope::keep({i}, Box::new(move || G{i}.with(|g| *g.borrow_mut() = old))); }} G{i}.with(|g| *g.borrow_mut() = Some(v)); }}"
+                ),
+            };
+            writeln!(globals, "{set}").unwrap();
         }
         let mut bodies = Vec::new();
         for (i, f) in self.p.fns.iter().enumerate() {

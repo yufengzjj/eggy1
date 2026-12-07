@@ -38,34 +38,28 @@ fn f0 program.sum(lo%0: num, hi%1: num) -> num
   ret %27
 
 fn f1 program.mix(k%0: num) -> num
-  let %23: num = scope
-    let %15: (num, num) = scope
-      let %1: num = k%0
-      let %2: (num, num) = tuple(%1, 1)  # (k, 1)
-      let %10: fn((num, num)) -> (num, num) = closure by_ref id none(x%3) "next"
-        let %8: fn((num, num)) -> (num, num) = closure copy id none(p%4) handed handed%5 "next"
-          let %6: (num, num) = p%4
-          let %7: (num, num) = call f2 program.next(%6) on nothing depth 1  # (next #0)
-          ret %7
-        end  # next
-        let %9: (num, num) = apply %8() on x%3 handed x%3  # next
-        ret %9
-      end  # next
-      let x%11: (num, num) = %2  # x = 
-      let %12: (num, num) = x%11
-      let %13: (num, num) = apply %10() on %12
-      let %14: (num, num) = apply %10() on %13
-      ret %14
-    end
-    unpack (a%16, b%17) = %15  # (a, b) = ((k, 1) |> (twice next))
-    let %18: num = a%16
-    let %19: num = b%17
-    let %20: num = method num.arith.*#2[num] by i1(%18) on %19  # a * b
-    let %21: num = global g1 program.bump
-    let %22: num = method num.arith.+#0[num] by i1(%20) on %21  # a * b + bump
-    ret %22
-  end
-  ret %23
+  let %1: num = k%0
+  let %2: (num, num) = tuple(%1, 1)  # (k, 1)
+  let %10: fn((num, num)) -> (num, num) = closure by_ref id none(x%3) "next"
+    let %8: fn((num, num)) -> (num, num) = closure copy id none(p%4) handed handed%5 "next"
+      let %6: (num, num) = p%4
+      let %7: (num, num) = call f2 program.next(%6) on nothing depth 1  # (next #0)
+      ret %7
+    end  # next
+    let %9: (num, num) = apply %8() on x%3 handed x%3  # next
+    ret %9
+  end  # next
+  let x%11: (num, num) = %2  # x = 
+  let %12: (num, num) = x%11
+  let %13: (num, num) = apply %10() on %12
+  let %14: (num, num) = apply %10() on %13
+  unpack (a%15, b%16) = %14  # (a, b) = ((k, 1) |> (twice next))
+  let %17: num = a%15
+  let %18: num = b%16
+  let %19: num = method num.arith.*#2[num] by i1(%17) on %18  # a * b
+  let %20: num = global g1 program.bump
+  let %21: num = method num.arith.+#0[num] by i1(%19) on %20  # a * b + bump
+  ret %21
 
 fn f2 program.next(p%0: (num, num)) -> (num, num)
   let %1: (num, num) = p%0
@@ -131,34 +125,28 @@ fn f0 program.sum(lo%0: num borrow, hi%1: num borrow) -> num
   ret %27
 
 fn f1 program.mix(k%0: num borrow) -> num
-  let %23: num = scope
-    let %15: (num, num) = scope
-      let %1: num = k%0
-      let %2: (num, num) = tuple(%1, 1)  # (k, 1)
-      let %10: fn((num, num)) -> (num, num) = closure by_ref id none(x%3) "next"
-        let %8: fn((num, num)) -> (num, num) = closure copy id none(p%4) handed handed%5 "next"
-          let %6: (num, num) = p%4  ; moves p%4
-          let %7: (num, num) = call f2 program.next(%6) on nothing depth 1  ; moves %6  # (next #0)
-          ret %7
-        end  # next
-        let %9: (num, num) = apply %8() on x%3 handed x%3  ; moves x%3  # next
-        ret %9
-      end  # next
-      let x%11: (num, num) = %2  ; moves %2  # x = 
-      let %12: (num, num) = x%11
-      let %13: (num, num) = apply %10() on %12  ; moves %12
-      let %14: (num, num) = apply %10() on %13  ; moves %13
-      ret %14
-    end
-    unpack (a%16, b%17) = %15  ; moves %15  # (a, b) = ((k, 1) |> (twice next))
-    let %18: num = a%16
-    let %19: num = b%17
-    let %20: num = method num.arith.*#2[num] by i1(%18) on %19  # a * b
-    let %21: num = global g1 program.bump
-    let %22: num = method num.arith.+#0[num] by i1(%20) on %21  # a * b + bump
-    ret %22
-  end
-  ret %23
+  let %1: num = k%0
+  let %2: (num, num) = tuple(%1, 1)  # (k, 1)
+  let %10: fn((num, num)) -> (num, num) = closure by_ref id none(x%3) "next"
+    let %8: fn((num, num)) -> (num, num) = closure copy id none(p%4) handed handed%5 "next"
+      let %6: (num, num) = p%4  ; moves p%4
+      let %7: (num, num) = call f2 program.next(%6) on nothing depth 1  ; moves %6  # (next #0)
+      ret %7
+    end  # next
+    let %9: (num, num) = apply %8() on x%3 handed x%3  ; moves x%3  # next
+    ret %9
+  end  # next
+  let x%11: (num, num) = %2  ; moves %2  # x = 
+  let %12: (num, num) = x%11
+  let %13: (num, num) = apply %10() on %12  ; moves %12
+  let %14: (num, num) = apply %10() on %13  ; moves %13
+  unpack (a%15, b%16) = %14  ; moves %14  # (a, b) = ((k, 1) |> (twice next))
+  let %17: num = a%15
+  let %18: num = b%16
+  let %19: num = method num.arith.*#2[num] by i1(%17) on %18  # a * b
+  let %20: num = global g1 program.bump
+  let %21: num = method num.arith.+#0[num] by i1(%19) on %20  # a * b + bump
+  ret %21
 
 fn f2 program.next(p%0: (num, num) take) -> (num, num)
   let %1: (num, num) = p%0  ; moves p%0

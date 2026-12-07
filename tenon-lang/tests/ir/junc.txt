@@ -60,54 +60,51 @@ fn f1 program.rounds(n%0: num) -> num
   ret %16
 
 fn f2 program.round(k%0: num) -> num
-  let %40: num = scope
-    let %1: [num] = global g1 program.xs
-    let %9: fn(num) -> num = closure by_ref id none(y%2) "step"
-      let %7: fn(num) -> num = closure copy id none(x%3) handed handed%4 "inc"
-        let %5: num = x%3
-        let %6: num = call f3 program.inc(%5) on nothing depth 1  # (inc #0)
-        ret %6
-      end  # inc
-      let %8: num = apply %7() on y%2 handed y%2  # inc
-      ret %8
-    end  # @junction program.map
-    let %10: [num] = builtin list.map <map(cx; &any->any, [any]) -> [any]>[num, num](%9) on %1  # @junction program.map
-    let %18: fn(num) -> num = closure by_ref id none(y%11) "step"
-      let %16: fn(num) -> num = closure copy id none(x%12) handed handed%13 "dbl"
-        let %14: num = x%12
-        let %15: num = call f4 program.dbl(%14) on nothing depth 1  # (dbl #0)
-        ret %15
-      end  # dbl
-      let %17: num = apply %16() on y%11 handed y%11  # dbl
-      ret %17
-    end  # @junction program.map
-    let %19: [num] = builtin list.map <map(cx; &any->any, [any]) -> [any]>[num, num](%18) on %10  # @junction program.map
-    let %24: fn(num) -> num = closure by_ref id none(y%20) "step"
-      let %21: num = builtin pipe.id <id(any) -> any>[num]() on y%20  # id
-      let %22: num = k%0
-      let %23: num = method num.arith.+#0[num] by i1(%21) on %22  # id + k
-      ret %23
-    end  # @junction program.map
-    let %25: [num] = builtin list.map <map(cx; &any->any, [any]) -> [any]>[num, num](%24) on %19  # @junction program.map
-    let %33: fn(num) -> num = closure by_ref id none(y%26) "step"
-      let %31: fn(num) -> num = closure copy id none(x%27) handed handed%28 "inc"
-        let %29: num = x%27
-        let %30: num = call f3 program.inc(%29) on nothing depth 1  # (inc #0)
-        ret %30
-      end  # inc
-      let %32: num = apply %31() on y%26 handed y%26  # inc
-      ret %32
-    end  # @junction program.map
-    let %34: [num] = builtin list.map <map(cx; &any->any, [any]) -> [any]>[num, num](%33) on %25  # @junction program.map
-    let %38: fn(num) -> num = closure by_ref id #1(x%35) "id == 0"
-      let %36: num = builtin pipe.id <id(any) -> any>[num]() on x%35  # id
-      let %37: num = same(%36, 0)  # id == 0
-      ret %37
-    end  # id == 0
-    let %39: num = builtin list.any <any(cx; &any->bool, &[any]) -> word>[num](%38) on %34  # (any (id == 0))
-    ret %39
-  end
-  ret %40
+  let %1: [num] = global g1 program.xs
+  let %9: fn(num) -> num = closure by_ref id none(y%2) "step"
+    let %7: fn(num) -> num = closure copy id none(x%3) handed handed%4 "inc"
+      let %5: num = x%3
+      let %6: num = call f3 program.inc(%5) on nothing depth 1  # (inc #0)
+      ret %6
+    end  # inc
+    let %8: num = apply %7() on y%2 handed y%2  # inc
+    ret %8
+  end  # @junction program.map
+  let %10: [num] = builtin list.map <map(cx; &any->any, [any]) -> [any]>[num, num](%9) on %1  # @junction program.map
+  let %18: fn(num) -> num = closure by_ref id none(y%11) "step"
+    let %16: fn(num) -> num = closure copy id none(x%12) handed handed%13 "dbl"
+      let %14: num = x%12
+      let %15: num = call f4 program.dbl(%14) on nothing depth 1  # (dbl #0)
+      ret %15
+    end  # dbl
+    let %17: num = apply %16() on y%11 handed y%11  # dbl
+    ret %17
+  end  # @junction program.map
+  let %19: [num] = builtin list.map <map(cx; &any->any, [any]) -> [any]>[num, num](%18) on %10  # @junction program.map
+  let %24: fn(num) -> num = closure by_ref id none(y%20) "step"
+    let %21: num = builtin pipe.id <id(any) -> any>[num]() on y%20  # id
+    let %22: num = k%0
+    let %23: num = method num.arith.+#0[num] by i1(%21) on %22  # id + k
+    ret %23
+  end  # @junction program.map
+  let %25: [num] = builtin list.map <map(cx; &any->any, [any]) -> [any]>[num, num](%24) on %19  # @junction program.map
+  let %33: fn(num) -> num = closure by_ref id none(y%26) "step"
+    let %31: fn(num) -> num = closure copy id none(x%27) handed handed%28 "inc"
+      let %29: num = x%27
+      let %30: num = call f3 program.inc(%29) on nothing depth 1  # (inc #0)
+      ret %30
+    end  # inc
+    let %32: num = apply %31() on y%26 handed y%26  # inc
+    ret %32
+  end  # @junction program.map
+  let %34: [num] = builtin list.map <map(cx; &any->any, [any]) -> [any]>[num, num](%33) on %25  # @junction program.map
+  let %38: fn(num) -> num = closure by_ref id #1(x%35) "id == 0"
+    let %36: num = builtin pipe.id <id(any) -> any>[num]() on x%35  # id
+    let %37: num = same(%36, 0)  # id == 0
+    ret %37
+  end  # id == 0
+  let %39: num = builtin list.any <any(cx; &any->bool, &[any]) -> word>[num](%38) on %34  # (any (id == 0))
+  ret %39
 
 fn f3 program.inc(x%0: num) -> num
   let %1: num = x%0
@@ -194,54 +191,51 @@ fn f1 program.rounds(n%0: num borrow) -> num
   ret %16
 
 fn f2 program.round(k%0: num borrow) -> num
-  let %40: num = scope
-    let %1: [num] = global g1 program.xs
-    let %9: fn(num) -> num = closure by_ref id none(y%2) "step"
-      let %7: fn(num) -> num = closure copy id none(x%3) handed handed%4 "inc"
-        let %5: num = x%3
-        let %6: num = call f3 program.inc(%5) on nothing depth 1  # (inc #0)
-        ret %6
-      end  # inc
-      let %8: num = apply %7() on y%2 handed y%2  # inc
-      ret %8
-    end  # @junction program.map
-    let %10: [num] = builtin list.map <map(cx; &any->any, [any]) -> [any]>[num, num](%9) on %1  ; moves %1  # @junction program.map
-    let %18: fn(num) -> num = closure by_ref id none(y%11) "step"
-      let %16: fn(num) -> num = closure copy id none(x%12) handed handed%13 "dbl"
-        let %14: num = x%12
-        let %15: num = call f4 program.dbl(%14) on nothing depth 1  # (dbl #0)
-        ret %15
-      end  # dbl
-      let %17: num = apply %16() on y%11 handed y%11  # dbl
-      ret %17
-    end  # @junction program.map
-    let %19: [num] = builtin list.map <map(cx; &any->any, [any]) -> [any]>[num, num](%18) on %10  ; moves %10  # @junction program.map
-    let %24: fn(num) -> num = closure by_ref id none(y%20) "step"
-      let %21: num = builtin pipe.id <id(any) -> any>[num]() on y%20  # id
-      let %22: num = k%0
-      let %23: num = method num.arith.+#0[num] by i1(%21) on %22  # id + k
-      ret %23
-    end  # @junction program.map
-    let %25: [num] = builtin list.map <map(cx; &any->any, [any]) -> [any]>[num, num](%24) on %19  ; moves %19  # @junction program.map
-    let %33: fn(num) -> num = closure by_ref id none(y%26) "step"
-      let %31: fn(num) -> num = closure copy id none(x%27) handed handed%28 "inc"
-        let %29: num = x%27
-        let %30: num = call f3 program.inc(%29) on nothing depth 1  # (inc #0)
-        ret %30
-      end  # inc
-      let %32: num = apply %31() on y%26 handed y%26  # inc
-      ret %32
-    end  # @junction program.map
-    let %34: [num] = builtin list.map <map(cx; &any->any, [any]) -> [any]>[num, num](%33) on %25  ; moves %25  # @junction program.map
-    let %38: fn(num) -> num = closure by_ref id #1(x%35) "id == 0"
-      let %36: num = builtin pipe.id <id(any) -> any>[num]() on x%35  # id
-      let %37: num = same(%36, 0)  # id == 0
-      ret %37
-    end  # id == 0
-    let %39: num = builtin list.any <any(cx; &any->bool, &[any]) -> word>[num](%38) on %34  # (any (id == 0))
-    ret %39
-  end
-  ret %40
+  let %1: [num] = global g1 program.xs
+  let %9: fn(num) -> num = closure by_ref id none(y%2) "step"
+    let %7: fn(num) -> num = closure copy id none(x%3) handed handed%4 "inc"
+      let %5: num = x%3
+      let %6: num = call f3 program.inc(%5) on nothing depth 1  # (inc #0)
+      ret %6
+    end  # inc
+    let %8: num = apply %7() on y%2 handed y%2  # inc
+    ret %8
+  end  # @junction program.map
+  let %10: [num] = builtin list.map <map(cx; &any->any, [any]) -> [any]>[num, num](%9) on %1  ; moves %1  # @junction program.map
+  let %18: fn(num) -> num = closure by_ref id none(y%11) "step"
+    let %16: fn(num) -> num = closure copy id none(x%12) handed handed%13 "dbl"
+      let %14: num = x%12
+      let %15: num = call f4 program.dbl(%14) on nothing depth 1  # (dbl #0)
+      ret %15
+    end  # dbl
+    let %17: num = apply %16() on y%11 handed y%11  # dbl
+    ret %17
+  end  # @junction program.map
+  let %19: [num] = builtin list.map <map(cx; &any->any, [any]) -> [any]>[num, num](%18) on %10  ; moves %10  # @junction program.map
+  let %24: fn(num) -> num = closure by_ref id none(y%20) "step"
+    let %21: num = builtin pipe.id <id(any) -> any>[num]() on y%20  # id
+    let %22: num = k%0
+    let %23: num = method num.arith.+#0[num] by i1(%21) on %22  # id + k
+    ret %23
+  end  # @junction program.map
+  let %25: [num] = builtin list.map <map(cx; &any->any, [any]) -> [any]>[num, num](%24) on %19  ; moves %19  # @junction program.map
+  let %33: fn(num) -> num = closure by_ref id none(y%26) "step"
+    let %31: fn(num) -> num = closure copy id none(x%27) handed handed%28 "inc"
+      let %29: num = x%27
+      let %30: num = call f3 program.inc(%29) on nothing depth 1  # (inc #0)
+      ret %30
+    end  # inc
+    let %32: num = apply %31() on y%26 handed y%26  # inc
+    ret %32
+  end  # @junction program.map
+  let %34: [num] = builtin list.map <map(cx; &any->any, [any]) -> [any]>[num, num](%33) on %25  ; moves %25  # @junction program.map
+  let %38: fn(num) -> num = closure by_ref id #1(x%35) "id == 0"
+    let %36: num = builtin pipe.id <id(any) -> any>[num]() on x%35  # id
+    let %37: num = same(%36, 0)  # id == 0
+    ret %37
+  end  # id == 0
+  let %39: num = builtin list.any <any(cx; &any->bool, &[any]) -> word>[num](%38) on %34  # (any (id == 0))
+  ret %39
 
 fn f3 program.inc(x%0: num borrow) -> num
   let %1: num = x%0

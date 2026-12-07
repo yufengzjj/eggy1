@@ -31,7 +31,10 @@ pub(crate) trait IrArgs {
 #[inline]
 pub(crate) fn nonzero(v: Value) -> Result<bool, Error> {
     match v {
-        Value::Word(n) => Ok(n != 0),
+        Value::Word(n) => {
+            std::mem::forget(v);
+            Ok(n != 0)
+        }
         w => Err(super::eval::no_word_of("step", &w)),
     }
 }
@@ -74,7 +77,7 @@ impl<'c> Call<'c> {
     }
 
     /// The function argument `i` applied to `v`, its result made the value its parameter takes.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn run(&self, i: usize, v: Value) -> Result<Value, Error> {
         if let Some(e) = super::eval::failed() {
             return Err(e);

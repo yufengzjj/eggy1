@@ -82,7 +82,7 @@ impl<'a> Cx<'a> {
         match self.shared.compiled {
             true => {
                 let _scope = super::rt::scope::Scope::open();
-                scoped(f)
+                f()
             }
             false => scoped(f),
         }

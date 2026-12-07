@@ -187,6 +187,11 @@ thread_local! {
     /// The variables bound in the scopes under way and their values outside, innermost last, each
     /// with the depth of its scope.
     static SAVED: std::cell::RefCell<Vec<(u32, usize, Value)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The depth of the scope of the last entry of `SAVED`, 0 for none.
+    static TOP: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// By variable, the depth of the scope `SAVED` last kept its value for, 0 for none: the
+    /// scope under way at that depth has kept it. A scope that ends sets those it kept to 0.
+    static KEPT: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
     /// How many scopes are under way.
     static DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// How many times a global variable was given a value (`version`).
@@ -215,30 +220,34 @@ pub fn value(i: usize) -> Value {
     GLOBAL_VALS.with(|g| g.borrow().get(i).cloned().unwrap_or(Value::Nothing))
 }
 
-/// Sets variable `i` outside any binding: a scope that binds it later restores this value.
-pub fn set_value(i: usize, v: Value) {
+/// Binds variable `i` to `v` in the innermost scope (`in_scope`) until it ends.
+pub fn bind(i: usize, v: Value) {
+    let d = DEPTH.with(|d| d.get());
+    let keeps = d > 0 && (TOP.with(|t| t.get()) < d || KEPT.with(|k| k.borrow().get(i) != Some(&d)));
     VERSION.with(|n| n.set(n.get() + 1));
-    GLOBAL_VALS.with(|g| {
+    let old = GLOBAL_VALS.with(|g| {
         let mut g = g.borrow_mut();
         if i >= g.len() {
             g.resize(i + 1, Value::Nothing);
         }
-        g[i] = v;
+        std::mem::replace(&mut g[i], v)
     });
+    if keeps {
+        SAVED.with(|s| s.borrow_mut().push((d, i, old)));
+        TOP.with(|t| t.set(d));
+        mark(i, d);
+    }
 }
 
-/// Binds variable `i` to `v` in the innermost scope (`in_scope`) until it ends.
-pub fn bind(i: usize, v: Value) {
-    let d = DEPTH.with(|d| d.get());
-    if d > 0 {
-        SAVED.with(|s| {
-            let mut s = s.borrow_mut();
-            if !s.iter().rev().take_while(|e| e.0 == d).any(|e| e.1 == i) {
-                s.push((d, i, value(i)));
-            }
-        });
-    }
-    set_value(i, v);
+/// Records in `KEPT` that the scope at depth `d` keeps the value of variable `i`.
+fn mark(i: usize, d: u32) {
+    KEPT.with(|k| {
+        let mut k = k.borrow_mut();
+        if i >= k.len() {
+            k.resize(i + 1, 0);
+        }
+        k[i] = d;
+    });
 }
 
 /// `f` as a scope: the variables bound inside it are back after.
@@ -250,7 +259,7 @@ pub fn in_scope<R>(f: impl FnOnce() -> R) -> R {
     });
     let r = f();
     DEPTH.with(|x| x.set(d - 1));
-    if SAVED.with(|s| s.borrow().last().is_some_and(|e| e.0 >= d)) {
+    if TOP.with(|t| t.get()) >= d {
         end_scope(d);
     }
     r
@@ -262,22 +271,33 @@ pub fn in_scope<R>(f: impl FnOnce() -> R) -> R {
 #[inline(never)]
 fn end_scope(d: u32) {
     if !TAIL_CALL.with(|t| t.get()) {
-        while let Some((_, i, old)) = SAVED.with(|s| s.borrow_mut().pop_if(|e| e.0 >= d)) {
-            set_value(i, old);
-        }
-        return;
-    }
-    SAVED.with(|s| {
-        let mut s = s.borrow_mut();
-        let start = s.iter().rposition(|e| e.0 < d).map_or(0, |k| k + 1);
-        let outer = s[..start].iter().rposition(|e| e.0 < d - 1).map_or(0, |k| k + 1);
-        let inner: Vec<(u32, usize, Value)> = s.drain(start..).collect();
-        for (_, i, old) in inner {
-            if !s[outer..].iter().any(|e| e.1 == i) {
-                s.push((d - 1, i, old));
+        VERSION.with(|n| n.set(n.get() + 1));
+        SAVED.with(|s| {
+            KEPT.with(|k| {
+                GLOBAL_VALS.with(|g| {
+                    let (mut s, mut k, mut g) = (s.borrow_mut(), k.borrow_mut(), g.borrow_mut());
+                    while let Some((_, i, old)) = s.pop_if(|e| e.0 >= d) {
+                        k[i] = 0;
+                        g[i] = old;
+                    }
+                })
+            })
+        });
+    } else {
+        SAVED.with(|s| {
+            let mut s = s.borrow_mut();
+            let start = s.iter().rposition(|e| e.0 < d).map_or(0, |k| k + 1);
+            let outer = s[..start].iter().rposition(|e| e.0 < d - 1).map_or(0, |k| k + 1);
+            let inner: Vec<(u32, usize, Value)> = s.drain(start..).collect();
+            for (_, i, old) in inner {
+                mark(i, d - 1);
+                if !s[outer..].iter().any(|e| e.1 == i) {
+                    s.push((d - 1, i, old));
+                }
             }
-        }
-    });
+        });
+    }
+    TOP.with(|t| t.set(SAVED.with(|s| s.borrow().last().map_or(0, |e| e.0))));
 }
 
 /// The scopes that end from now until `left_for_tail_call` end for a call in tail position,
@@ -295,16 +315,18 @@ pub(crate) fn left_for_tail_call() {
 /// `f` with `vals` as the values of the variables and no scope under way, so that its
 /// assignments outside scopes stay; `vals` holds the values it leaves.
 pub(crate) fn with_values<R>(vals: &mut Vec<Value>, f: impl FnOnce() -> R) -> R {
-    let swap = |vals: &mut Vec<Value>, saved: &mut Vec<(u32, usize, Value)>, depth: &mut u32| {
+    let swap = |vals: &mut Vec<Value>, saved: &mut Vec<(u32, usize, Value)>, kept: &mut Vec<u32>, depth: &mut u32, top: &mut u32| {
         VERSION.with(|n| n.set(n.get() + 1));
         GLOBAL_VALS.with(|g| std::mem::swap(&mut *g.borrow_mut(), vals));
         SAVED.with(|s| std::mem::swap(&mut *s.borrow_mut(), saved));
+        KEPT.with(|k| std::mem::swap(&mut *k.borrow_mut(), kept));
         DEPTH.with(|d| *depth = d.replace(*depth));
+        TOP.with(|t| *top = t.replace(*top));
     };
-    let (mut saved, mut depth) = (Vec::new(), 0);
-    swap(vals, &mut saved, &mut depth);
+    let (mut saved, mut kept, mut depth, mut top) = (Vec::new(), Vec::new(), 0, 0);
+    swap(vals, &mut saved, &mut kept, &mut depth, &mut top);
     let r = f();
-    swap(vals, &mut saved, &mut depth);
+    swap(vals, &mut saved, &mut kept, &mut depth, &mut top);
     r
 }
 

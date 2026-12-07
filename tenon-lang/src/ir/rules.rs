@@ -2,10 +2,10 @@
 //! what a call of a `def` that is not `@inline` is given, tail calls and the scopes of global
 //! variables.
 
-use crate::ast::{Args, Fun, Holds, Pipe, Slot};
+use crate::ast::{Args, Fun, Head, Holds, Pipe, Slot};
 use crate::builtins::{BuiltinRef, Impl};
 use crate::defs::Def;
-use crate::types::Ty;
+use crate::types::{Param, Ty};
 
 /// How an argument of a parameter of a type is read: as a value, a tuple or a function.
 pub(crate) enum ArgKind {
@@ -100,34 +100,61 @@ pub(crate) fn passes_through(d: &Def, args: &Args, n: usize) -> bool {
 
 /// Whether running `p` as a step of a sequence may bind a global variable in that sequence's
 /// scope: an assignment there, in the body of an `@inline` call or in an argument it reads
-/// there, or in a function, junction or conversion written elsewhere that it runs.
+/// there, or in a function parameter, function variable or function value it applies.
 pub(crate) fn may_bind(p: &Pipe) -> bool {
-    binds_in(p, &Inside(None))
+    binds_in(p, &Inside(None), &Holes(None))
 }
 
 /// `may_bind` of `p` written in the body of an `@inline` call with the arguments `args`.
 pub(crate) fn may_bind_inside(p: &Pipe, args: &[Pipe]) -> bool {
-    binds_in(p, &Inside(Some((args, &Inside(None)))))
+    binds_in(p, &Inside(Some((args, &Inside(None)))), &Holes(None))
 }
 
 /// The arguments of the `@inline` call whose body is under way, and where they are written.
 struct Inside<'p>(Option<(&'p [Pipe], &'p Inside<'p>)>);
 
-fn binds_in(p: &Pipe, inside: &Inside) -> bool {
+/// The parameters left of the applications (`Apply`) whose calls are under way, innermost first.
+struct Holes<'p>(Option<(&'p [Param], &'p Holes<'p>)>);
+
+impl Holes<'_> {
+    /// The argument `Slot::Given(k)` reads may be a function, which may bind where it runs.
+    fn function(&self, k: usize) -> bool {
+        let mut at = self;
+        let mut any = false;
+        while let Some((hs, outer)) = at.0 {
+            any = true;
+            if hs.get(k).is_none_or(|p| matches!(ArgKind::of(&p.ty), ArgKind::Function)) {
+                return true;
+            }
+            at = outer;
+        }
+        !any
+    }
+}
+
+// A junction or conversion runs as a call of a `def`, which scopes its own body, or of a
+// built-in given the site as a step: only the site's arguments may bind here.
+fn binds_in(p: &Pipe, inside: &Inside, holes: &Holes) -> bool {
+    let binds = |q: &Pipe| binds_in(q, inside, holes);
     match p {
-        Pipe::Bind(Slot::Global(_), ..) | Pipe::Apply(_) | Pipe::FnValue(_) => true,
+        Pipe::Bind(Slot::Global(_), ..) => true,
+        Pipe::Apply(a) => match &a.head {
+            Head::Call { call, .. } => binds_in(call, inside, &Holes(Some((&a.holes, holes)))),
+            Head::Value(..) => true,
+        },
+        Pipe::FnValue(q) => binds(q),
         Pipe::Var(Slot::Param(i, ..)) => match inside.0 {
-            Some((args, outer)) => args.get(*i).is_some_and(|a| binds_in(a, outer)),
+            Some((args, outer)) => args.get(*i).is_some_and(|a| binds_in(a, outer, holes)),
             None => true,
         },
-        Pipe::Var(Slot::Given(_) | Slot::Local(_, Holds::Fn(..))) => true,
-        Pipe::App(_, args) if args.cell.joint().is_some_and(|j| !j.plain) => true,
-        Pipe::App(Fun::Def(c), args) if c.def.inline => args.iter().any(|a| binds_in(a, inside)) || binds_in(&c.body, &Inside(Some((&args[..], inside)))),
-        Pipe::App(_, args) => args.iter().any(|a| binds_in(a, inside)),
-        Pipe::Seq(ps) => ps.iter().any(|q| binds_in(q, inside)),
-        Pipe::Tuple(ps, _) => ps.iter().any(|(q, _)| binds_in(q, inside)),
-        Pipe::Bind(_, q, _) | Pipe::Unpack(_, q) => binds_in(q, inside),
-        Pipe::Choice(c) => c.readings.iter().flatten().any(|q| binds_in(q, inside)),
+        Pipe::Var(Slot::Given(k)) => holes.function(*k),
+        Pipe::Var(Slot::Local(_, Holds::Fn(..))) => true,
+        Pipe::App(Fun::Def(c), args) if c.def.inline => args.iter().any(binds) || binds_in(&c.body, &Inside(Some((&args[..], inside))), holes),
+        Pipe::App(_, args) => args.iter().any(binds),
+        Pipe::Seq(ps) => ps.iter().any(binds),
+        Pipe::Tuple(ps, _) => ps.iter().any(|(q, _)| binds(q)),
+        Pipe::Bind(_, q, _) | Pipe::Unpack(_, q) => binds(q),
+        Pipe::Choice(c) => c.readings.iter().flatten().any(binds),
         Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) => false,
     }
 }

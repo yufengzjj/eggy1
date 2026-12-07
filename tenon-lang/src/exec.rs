@@ -324,7 +324,7 @@ impl Slot {
 
     #[inline]
     fn set(&self, v: Value) {
-        drop(self.val.replace(v));
+        drop_value(self.val.replace(v));
     }
 }
 
@@ -394,10 +394,14 @@ fn replace(place: &mut Value, v: Value) {
 fn put(own: &mut [Value], cells: &[Slot], at: At, v: Value) {
     match at {
         At::Own(s) => replace(&mut own[s as usize], v),
-        At::Word(s) => cells[s as usize].word.set(match v {
-            Value::Word(n) => n,
-            _ => 0,
-        }),
+        At::Word(s) => {
+            let n = match &v {
+                Value::Word(n) => *n,
+                _ => 0,
+            };
+            drop_value(v);
+            cells[s as usize].word.set(n);
+        }
         At::Cell(s) => cells[s as usize].set(v),
     }
 }
@@ -443,7 +447,7 @@ pub(crate) struct View<'a> {
     cells: &'a [Slot],
     fns: &'a [FnRef<'a>],
     dicts: Option<&'a Arc<[Dict]>>,
-    next: Option<&'a RefCell<Next>>,
+    next: Option<&'a Next>,
 }
 
 impl<'a> View<'a> {
@@ -493,14 +497,27 @@ impl IdCode {
     }
 }
 
-/// A self tail call made: the values of the parameters (none for a function parameter), the
-/// function arguments it gives anew by parameter, and the value it is fed; its lists kept for
-/// the next round.
+/// A self tail call made: `Taken::InFrame` where it put its values in the frame itself, else
+/// `Taken::Left` with what it left for the loop in `left`.
 struct Next {
-    made: bool,
+    made: Cell<Taken>,
+    left: RefCell<Left>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Taken {
+    No,
+    InFrame,
+    Left,
+}
+
+/// What a self tail call leaves for the loop to put in the frame: the values of the parameters
+/// (none for a function parameter or one already put), the function arguments it gives anew by
+/// parameter, and the value it is fed where not already put; its lists kept for the next round.
+struct Left {
     vals: Vec<Option<Value>>,
     fns: Vec<(usize, Closure)>,
-    input: Value,
+    input: Option<Value>,
 }
 
 /// A function argument: the closure of a step written in a frame, run there, or a function value.
@@ -772,31 +789,17 @@ impl FnCode {
             if !self.loops {
                 return self.body.run(&mut Ctx { own: &mut *own, v: &View { env: env, table: table, plain: &[], cells: cells, fns: &fns, dicts: dicts.as_ref(), next: None } });
             }
-            let next = RefCell::new(Next { made: false, vals: Vec::new(), fns: Vec::new(), input: Value::Nothing });
+            let next = Next { made: Cell::new(Taken::No), left: RefCell::new(Left { vals: Vec::new(), fns: Vec::new(), input: None }) };
             loop {
                 let r = self.body.run(&mut Ctx { own: &mut *own, v: &View { env: env, table: table, plain: &[], cells: cells, fns: &fns, dicts: dicts.as_ref(), next: Some(&next) } });
                 super::vars::left_for_tail_call();
-                let mut n = next.borrow_mut();
-                if r.is_err() || !std::mem::take(&mut n.made) {
+                let made = next.made.replace(Taken::No);
+                if r.is_err() || made == Taken::No {
                     return r;
                 }
                 drop_value(r?);
-                let n = &mut *n;
-                for (p, v) in self.params.iter().zip(n.vals.iter_mut()) {
-                    if let (ParamAt::Value(Some(at)), Some(v)) = (p, v.take()) {
-                        put(own, cells, *at, v);
-                    }
-                }
-                for (k, c) in n.fns.drain(..) {
-                    if let ParamAt::Fn(j) = self.params[k] {
-                        fns[j as usize] = FnRef::Val(c);
-                    }
-                }
-                let input = std::mem::replace(&mut n.input, Value::Nothing);
-                if let Some(at) = self.input {
-                    put(own, cells, at, input);
-                } else {
-                    drop_value(input);
+                if made == Taken::Left {
+                    self.take_left(&mut next.left.borrow_mut(), own, cells, fns);
                 }
             }
         };
@@ -805,11 +808,32 @@ impl FnCode {
             false => go(),
         }
     }
+
+    #[inline(never)]
+    fn take_left<'a>(&self, n: &mut Left, own: &mut [Value], cells: &[Slot], fns: &mut [FnRef<'a>]) {
+        for (p, v) in self.params.iter().zip(n.vals.iter_mut()) {
+            if let (ParamAt::Value(Some(at)), Some(v)) = (p, v.take()) {
+                put(own, cells, *at, v);
+            }
+        }
+        for (k, c) in n.fns.drain(..) {
+            if let ParamAt::Fn(j) = self.params[k] {
+                fns[j as usize] = FnRef::Val(c);
+            }
+        }
+        match (n.input.take(), self.input) {
+            (Some(v), Some(at)) => put(own, cells, at, v),
+            (Some(v), None) => drop_value(v),
+            (None, _) => {}
+        }
+    }
 }
 
 /// The closure of a step run in the frame it is written in.
 pub(crate) struct ByRef {
     params: Box<[Option<At>]>,
+    /// Some parameter is read.
+    reads: bool,
     body: BlockCode,
     out: Option<Arc<ConvCode>>,
     name: ir::Text,
@@ -1062,7 +1086,7 @@ enum Through {
 
 impl ByRef {
     /// It applied to `v` in the frame `view` it is written in; it binds only cells there.
-    #[inline]
+    #[inline(always)]
     fn call(&self, view: &View, v: Value) -> Result<Value, Error> {
         let mut cx = view.ctx();
         bind(&self.params, &mut [], cx.cells, v);
@@ -1073,7 +1097,7 @@ impl ByRef {
     #[inline]
     fn test(&self, view: &View, v: &Value) -> Result<bool, Error> {
         let mut cx = view.ctx();
-        if self.params.iter().any(Option::is_some) {
+        if self.reads {
             bind(&self.params, &mut [], cx.cells, v.clone());
         }
         match (&self.out, &self.body.ret) {
@@ -1408,9 +1432,15 @@ impl Ex {
     fn w(self) -> W {
         match self {
             Ex::W(w) => w,
-            Ex::V(e) => Box::new(move |cx| match e(cx)? {
-                Value::Word(n) => Ok(n),
-                v => Err(no_word_of("an operand", &v)),
+            Ex::V(e) => Box::new(move |cx| {
+                let v = e(cx)?;
+                match v {
+                    Value::Word(n) => {
+                        std::mem::forget(v);
+                        Ok(n)
+                    }
+                    v => Err(no_word_of("an operand", &v)),
+                }
             }),
         }
     }
@@ -2011,6 +2041,10 @@ impl<'f> Cc<'f> {
     }
 
     fn call(&mut self, c: &'f ir::Call, fused: &mut Vec<(LocalId, Ex)>, here: Here) -> R<Ex> {
+        let reads: Vec<Touch> = match c.tail {
+            Tail::Loop { .. } => c.args.iter().chain([&c.input]).map(|a| self.touch(a, fused)).collect(),
+            Tail::No => Vec::new(),
+        };
         let mut args = Vec::new();
         for a in &c.args {
             let function = matches!(a, Atom::Local(l) if self.is_fn(*l));
@@ -2029,9 +2063,67 @@ impl<'f> Cc<'f> {
                     ParamKind::Value => None,
                     ParamKind::Fn => Some(through || *a == Atom::Local(p.local)),
                 }).collect();
-                Box::new(move |cx| code.tail(cx, &params))
+                match self.tail_puts(c, &params, &reads) {
+                    Some((mut puts, input)) => {
+                        for (p, a) in puts.iter_mut().zip(&code.args) {
+                            if let (Put::Later(at), Arg::Val(Ex::W(_))) = (*p, a) {
+                                *p = Put::LaterWord(at);
+                            }
+                        }
+                        let vals = puts.iter().any(|p| matches!(p, Put::Later(_)));
+                        let words = puts.iter().any(|p| matches!(p, Put::LaterWord(_)));
+                        match (vals, words) {
+                            (false, false) => Box::new(move |cx| code.tail_in_frame::<0, 0>(cx, &puts, input)),
+                            (false, true) => Box::new(move |cx| code.tail_in_frame::<0, LATER>(cx, &puts, input)),
+                            (true, false) => Box::new(move |cx| code.tail_in_frame::<LATER, 0>(cx, &puts, input)),
+                            (true, true) => Box::new(move |cx| code.tail_in_frame::<LATER, LATER>(cx, &puts, input)),
+                        }
+                    }
+                    None => Box::new(move |cx| code.tail(cx, &params)),
+                }
             }
         }))
+    }
+
+    /// What evaluating `a` as an operand of the statement being made may read of the frame.
+    fn touch(&self, a: &Atom, fused: &[(LocalId, Ex)]) -> Touch {
+        match a {
+            Atom::Local(l) if self.is_fn(*l) || fused.iter().any(|(x, _)| x == l) => Touch::Any,
+            Atom::Local(l) => Touch::Local(*l),
+            _ => Touch::None,
+        }
+    }
+
+    /// Where the self tail call `c` puts its arguments and the value it is fed, writing the frame
+    /// itself; none where its code runs in a frame it cannot write or waits on too many values.
+    /// `reads` says what each argument, then the value fed, reads.
+    fn tail_puts(&self, c: &ir::Call, params: &[Option<bool>], reads: &[Touch]) -> Option<(Box<[Put]>, Put)> {
+        if self.byref || self.sizes.len() != 1 {
+            return None;
+        }
+        let f = self.f;
+        let mut puts: Vec<Put> = f.params.iter().zip(&c.args).zip(params).map(|((p, a), k)| match k {
+            Some(true) => Put::Keep,
+            Some(false) => Put::Fn,
+            None if *a == Atom::Local(p.local) && !self.mutable(p.local) => Put::Keep,
+            None => self.slot[p.local as usize].map_or(Put::Drop, Put::Now),
+        }).collect();
+        let input = match (&c.input, f.input.and_then(|l| self.slot[l as usize])) {
+            (_, Some(at)) => Put::Now(at),
+            (Atom::Nothing, None) => Put::Keep,
+            (_, None) => Put::Drop,
+        };
+        let evaluated: Vec<bool> = puts.iter().chain([&input]).map(|p| !matches!(p, Put::Keep)).collect();
+        let mut later = 0;
+        for k in 0..puts.len() {
+            let Put::Now(at) = puts[k] else { continue };
+            let l = f.params[k].local;
+            if !matches!(at, At::Own(_)) || (k + 1..evaluated.len()).any(|j| evaluated[j] && (reads[j] == Touch::Any || reads[j] == Touch::Local(l))) {
+                puts[k] = Put::Later(at);
+                later += 1;
+            }
+        }
+        (later <= LATER).then(|| (puts.into(), input))
     }
 
     fn builtin(&mut self, bc: &'f ir::BuiltinCall, fused: &mut Vec<(LocalId, Ex)>, here: Here) -> R<Ex> {
@@ -2324,7 +2416,7 @@ impl<'f> Cc<'f> {
     }
 
     fn by_ref_code(&mut self, c: &'f ir::Closure) -> R<ByRef> {
-        let params = c.params.iter().map(|p| self.target_if_read(*p)).collect::<R<_>>()?;
+        let params: Box<[Option<At>]> = c.params.iter().map(|p| self.target_if_read(*p)).collect::<R<_>>()?;
         let id = self.id_code(c.id);
         c.params.iter().for_each(|p| self.reads.bind(*p));
         self.reads.block(&c.body);
@@ -2359,7 +2451,7 @@ impl<'f> Cc<'f> {
         free.dedup();
         free_fns.sort_unstable();
         free_fns.dedup();
-        Ok(ByRef { params, body, out, name: c.name.clone(), value_name: c.value_name.clone(), free: free.into(), free_fns: free_fns.into(), id, through, native })
+        Ok(ByRef { reads: params.iter().any(Option::is_some), params, body, out, name: c.name.clone(), value_name: c.value_name.clone(), free: free.into(), free_fns: free_fns.into(), id, through, native })
     }
 
     /// The call of a built-in the closure `c` is, as a host makes it itself (`ir::Native`).
@@ -2619,9 +2711,9 @@ impl CallCode {
     /// next round. `params` says which parameters are function parameters, and of those which
     /// it passes on as they are.
     fn tail(&self, cx: &mut Ctx, params: &[Option<bool>]) -> Result<Value, Error> {
-        let next = cx.next.ok_or_else(|| Error::new("internal error: a self tail call outside its function's body"))?;
+        let next = cx.next.ok_or_else(outside_body)?;
         let (mut vals, mut fns) = {
-            let mut n = next.borrow_mut();
+            let mut n = next.left.borrow_mut();
             (std::mem::take(&mut n.vals), std::mem::take(&mut n.fns))
         };
         vals.clear();
@@ -2646,15 +2738,124 @@ impl CallCode {
             Some(e) => e.eval(cx)?,
             None => Value::Nothing,
         };
-        let mut n = next.borrow_mut();
+        let mut n = next.left.borrow_mut();
         n.vals = vals;
         n.fns = fns;
-        n.input = input;
-        n.made = true;
+        n.input = Some(input);
         drop(n);
+        next.made.set(Taken::Left);
         super::vars::leaving_for_tail_call();
         Ok(Value::Nothing)
     }
+
+    /// `tail` writing the frame itself as `puts` and `input` say: every argument is evaluated
+    /// before a parameter another one reads is put, the `V` values and `W` numbers at most it
+    /// keeps till then.
+    fn tail_in_frame<const V: usize, const W: usize>(&self, cx: &mut Ctx, puts: &[Put], input: Put) -> Result<Value, Error> {
+        let next = cx.next.ok_or_else(outside_body)?;
+        let mut later: [Value; V] = [const { Value::Nothing }; V];
+        let mut words = [0u64; W];
+        let (mut n, mut m) = (0, 0);
+        let mut made = Taken::InFrame;
+        for (k, (a, p)) in self.args.iter().zip(puts).enumerate() {
+            match (a, *p) {
+                (_, Put::Keep) => {}
+                (Arg::Val(e), Put::Now(at)) => e.put_cx(cx, at)?,
+                (Arg::Val(e), Put::Later(_)) => {
+                    replace(&mut later[n], e.eval(cx)?);
+                    n += 1;
+                }
+                (Arg::Val(Ex::W(w)), Put::LaterWord(_)) => {
+                    words[m] = w(cx)?;
+                    m += 1;
+                }
+                (Arg::Val(e), Put::Drop) => drop_value(e.eval(cx)?),
+                (Arg::Fn(f), Put::Now(at)) => {
+                    let v = Value::Fn(f.value(cx, false)?);
+                    set(cx, at, v);
+                }
+                (Arg::Fn(f), Put::Later(_)) => {
+                    replace(&mut later[n], Value::Fn(f.value(cx, false)?));
+                    n += 1;
+                }
+                (Arg::Fn(f), Put::Drop) => drop(f.value(cx, false)?),
+                (Arg::Fn(f), Put::Fn) => {
+                    let c = f.value(cx, matches!(f, FnSrc::Static(_)))?;
+                    next.left.borrow_mut().fns.push((k, c));
+                    made = Taken::Left;
+                }
+                (Arg::Val(e), Put::Fn) => {
+                    let c = fn_of(e.eval(cx)?)?;
+                    next.left.borrow_mut().fns.push((k, c));
+                    made = Taken::Left;
+                }
+                (_, Put::LaterWord(_)) => return Err(Error::new("internal error: a number kept that is no word")),
+                (Arg::Branch(_), _) => return Err(Error::new("internal error: a branch passed to a function")),
+            }
+        }
+        match (&self.input, input) {
+            (Some(e), Put::Now(at)) => e.put_cx(cx, at)?,
+            (Some(e), _) => drop_value(e.eval(cx)?),
+            (None, Put::Now(at)) => set(cx, at, Value::Nothing),
+            (None, _) => {}
+        }
+        if n + m > 0 {
+            let (mut i, mut j) = (0, 0);
+            for p in puts {
+                match *p {
+                    Put::Later(at) => {
+                        set(cx, at, std::mem::replace(&mut later[i], Value::Nothing));
+                        i += 1;
+                    }
+                    Put::LaterWord(at) => {
+                        match at {
+                            At::Word(s) => cx.cells[s as usize].word.set(words[j]),
+                            at => set(cx, at, Value::Word(words[j])),
+                        }
+                        j += 1;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        next.made.set(made);
+        super::vars::leaving_for_tail_call();
+        Ok(Value::Nothing)
+    }
+}
+
+fn outside_body() -> Error {
+    Error::new("internal error: a self tail call outside its function's body")
+}
+
+/// The most values a self tail call writing the frame itself keeps until every argument is
+/// evaluated.
+const LATER: usize = 4;
+
+/// Where a self tail call writing the frame itself puts an argument or the value it is fed.
+#[derive(Clone, Copy)]
+enum Put {
+    /// A function parameter passed on as it is, a value parameter given itself, no value fed.
+    Keep,
+    /// Evaluated and dropped, its parameter never read.
+    Drop,
+    /// Put once evaluated: the value fed, or an own value of the frame that nothing evaluated
+    /// after it reads, so a failure after it leaves no cell changed.
+    Now(At),
+    /// Put once every argument is evaluated.
+    Later(At),
+    /// `Later` of a number its code gives as a word.
+    LaterWord(At),
+    /// A function argument given anew, which the loop puts.
+    Fn,
+}
+
+/// What an operand may read of the frame: nothing, one local, or anything.
+#[derive(Clone, Copy, PartialEq)]
+enum Touch {
+    None,
+    Local(LocalId),
+    Any,
 }
 
 fn deeper_by(env: &Run, name: &str, k: u8, f: &mut dyn FnMut() -> Result<Value, Error>) -> Result<Value, Error> {

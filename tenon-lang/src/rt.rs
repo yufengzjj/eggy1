@@ -695,13 +695,22 @@ pub fn start(globals: &'static [(&'static str, super::registry::Global)]) {
 pub mod scope {
     use std::cell::{Cell, RefCell};
 
-    type Saved = (u32, usize, Box<dyn FnOnce()>);
+    /// What puts back the value a binding hid.
+    enum Back {
+        Word(&'static std::thread::LocalKey<super::WordCell>, Option<u64>),
+        Other(Box<dyn FnOnce()>),
+    }
+
+    type Saved = (u32, usize, Back);
 
     thread_local! {
         static DEPTH: Cell<u32> = const { Cell::new(0) };
         /// The depth of the scope of the last value kept, 0 for none.
         static TOP: Cell<u32> = const { Cell::new(0) };
         static SAVED: RefCell<Vec<Saved>> = const { RefCell::new(Vec::new()) };
+        /// By variable, the depth of the scope `SAVED` last kept its value for, 0 for none: the
+        /// scope under way at that depth has kept it. A scope that ends sets those it kept to 0.
+        static KEPT: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
     }
 
     /// A scope under way, which ends when it is dropped.
@@ -730,14 +739,29 @@ pub mod scope {
     /// Puts back the values the scope at depth `d` and those inside it kept.
     #[cold]
     fn put_back(d: u32) {
-        while let Some((_, _, back)) = SAVED.with(|s| s.borrow_mut().pop_if(|e| e.0 >= d)) {
-            back();
+        while let Some((_, g, back)) = SAVED.with(|s| s.borrow_mut().pop_if(|e| e.0 >= d)) {
+            mark(g, 0);
+            match back {
+                Back::Word(cell, old) => cell.with(|c| c.put(old)),
+                Back::Other(f) => f(),
+            }
         }
         settle_top();
     }
 
     fn settle_top() {
         TOP.with(|t| t.set(SAVED.with(|s| s.borrow().last().map_or(0, |e| e.0))));
+    }
+
+    /// Records in `KEPT` that the scope at depth `d` keeps the value of the variable `g`.
+    fn mark(g: usize, d: u32) {
+        KEPT.with(|k| {
+            let mut k = k.borrow_mut();
+            if g >= k.len() {
+                k.resize(g + 1, 0);
+            }
+            k[g] = d;
+        });
     }
 
     impl Scope {
@@ -753,6 +777,7 @@ pub mod scope {
                 let outer = s[..start].iter().rposition(|e| e.0 < d - 1).map_or(0, |k| k + 1);
                 let inner: Vec<Saved> = s.drain(start..).collect();
                 for (_, g, back) in inner {
+                    mark(g, d - 1);
                     if !s[outer..].iter().any(|e| e.1 == g) {
                         s.push((d - 1, g, back));
                     }
@@ -767,21 +792,26 @@ pub mod scope {
     #[inline]
     pub fn keeps(g: usize) -> bool {
         let d = DEPTH.with(Cell::get);
-        d > 0 && (TOP.with(Cell::get) < d || !SAVED.with(|s| s.borrow().iter().rev().take_while(|e| e.0 == d).any(|e| e.1 == g)))
+        d > 0 && (TOP.with(Cell::get) < d || KEPT.with(|k| k.borrow().get(g) != Some(&d)))
     }
 
     /// Keeps `back`, which puts back the value of the variable `g`, for the innermost scope.
     pub fn keep(g: usize, back: Box<dyn FnOnce()>) {
+        push(g, Back::Other(back));
+    }
+
+    fn push(g: usize, back: Back) {
         let d = DEPTH.with(Cell::get);
         SAVED.with(|s| s.borrow_mut().push((d, g, back)));
         TOP.with(|t| t.set(d));
+        mark(g, d);
     }
 
     /// Binds the variable `g` holding a number in `cell` to `v` in the innermost scope.
+    #[inline]
     pub fn set_word(g: usize, cell: &'static std::thread::LocalKey<super::WordCell>, v: u64) {
         if keeps(g) {
-            let old = cell.with(super::WordCell::held);
-            keep(g, Box::new(move || cell.with(|c| c.put(old))));
+            push(g, Back::Word(cell, cell.with(super::WordCell::held)));
         }
         cell.with(|c| c.set(v));
     }
