@@ -170,7 +170,7 @@ pub(crate) fn literals(p: &Compiled) -> Result<Rc<[Value]>, Error> {
     let env = Run::new(p, super::run::DEFAULT_MAX_DEPTH, Rc::from([]));
     ls.iter()
         .map(|l| match super::builtins::builtin(&l.callee).map(|b| b.imp.clone()) {
-            Some(super::builtins::Impl::Native(f)) => f.call(&Call::of_ir(&NoFns, &[], &env), Last::Own(Value::Str(l.text.clone()))),
+            Some(super::builtins::Impl::Native(f)) => f.call(&Call::of_ir(&NoFns, &[], &env), Last::Own(Value::Str(Rc::new(l.text.clone())))),
             _ => Err(Error::new(format!("{} has no code to convert {}", l.callee, crate::lexer::quoted(&l.text)))),
         })
         .collect()
@@ -675,8 +675,8 @@ impl FnValue {
                     },
                 }
                 .into_iter();
-                let all: Rc<[Value]> = given.iter().map(|g| g.clone().or_else(|| more.next()).unwrap_or(Value::Nothing)).collect();
-                call_closure(env, f, Value::Tuple(all), None)
+                let all: Vec<Value> = given.iter().map(|g| g.clone().or_else(|| more.next()).unwrap_or(Value::Nothing)).collect();
+                call_closure(env, f, Value::Tuple(Rc::new(all)), None)
             }
             FnValue::Then { f, conv, dicts, table } => {
                 let r = call_closure(env, f, v, handed)?;
@@ -956,7 +956,7 @@ impl NativeVals {
                 }
                 failed().map_or(Ok(()), Err)?;
                 if let Some(k) = self.kept {
-                    shared.keep_value(k, at, &Value::Tuple(Rc::from(&*vals)));
+                    shared.keep_value(k, at, &Value::Tuple(Rc::new(vals.to_vec())));
                 }
                 vals
             }

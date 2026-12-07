@@ -224,17 +224,19 @@ impl Shared {
 /// those or a value of a sum, which a value of `X?` is (`Value::none`, `Value::some`).
 pub enum Value {
     Word(u64),
-    Str(std::sync::Arc<str>),
-    Seq(Vec<Value>),
+    Str(Rc<std::sync::Arc<str>>),
+    Seq(Rc<Vec<Value>>),
     Obj(Obj),
     Fn(Closure),
-    Tuple(Rc<[Value]>),
+    Tuple(Rc<Vec<Value>>),
     /// A value of a sum: its tag (`sums::tag_id`) and the value it carries.
     Sum(u32, Option<Rc<Value>>),
     /// The value of `Ty::Nothing`: what a branch of a tag without a value starts on, and the
     /// places of arguments a call does not evaluate.
     Nothing,
 }
+
+const _: () = assert!(size_of::<Value>() == 16, "a `Result<Value, Error>` returns in registers only at 16 bytes");
 
 impl Clone for Value {
     #[inline]
@@ -320,7 +322,7 @@ impl Value {
     /// `elems`, owned.
     pub fn into_elems(self) -> Vec<Value> {
         match self {
-            Value::Seq(g) => g,
+            Value::Seq(g) => Rc::try_unwrap(g).unwrap_or_else(|g| (*g).clone()),
             v => unreachable!("the check gives a list where elements are read, not {}", kind_of(&v)),
         }
     }
@@ -332,7 +334,7 @@ impl Value {
             (Value::Word(a), Value::Word(b)) => a == b,
             (Value::Str(a), Value::Str(b)) => a == b,
             (Value::Obj(a), Value::Obj(b)) => a.same(b),
-            (Value::Seq(a), Value::Seq(b)) => a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.same(y)),
+            (Value::Seq(a), Value::Seq(b)) => a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.same(y)),
             (Value::Tuple(a), Value::Tuple(b)) => a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.same(y)),
             (Value::Sum(s, x), Value::Sum(t, y)) => s == t && match (x, y) {
                 (Some(x), Some(y)) => x.same(y),

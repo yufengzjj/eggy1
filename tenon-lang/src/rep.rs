@@ -225,13 +225,13 @@ impl Rep for Arc<str> {
     #[inline]
     fn from_value(v: &Value) -> Arc<str> {
         match v {
-            Value::Str(t) => t.clone(),
+            Value::Str(t) => (**t).clone(),
             _ => unreachable!("a text, which the check gives"),
         }
     }
     #[inline]
     fn into_value(self) -> Value {
-        Value::Str(self)
+        Value::Str(Rc::new(self))
     }
 }
 
@@ -244,7 +244,7 @@ impl Rep for String {
         str::from_ref(v).to_string()
     }
     fn into_value(self) -> Value {
-        Value::Str(self.into())
+        Value::Str(Rc::new(self.into()))
     }
 }
 
@@ -261,7 +261,7 @@ impl<T: Rep> Rep for Vec<T> {
         v.into_elems().into_iter().map(T::from_owned).collect()
     }
     fn into_value(self) -> Value {
-        Value::Seq(self.into_iter().map(T::into_value).collect())
+        Value::Seq(Rc::new(self.into_iter().map(T::into_value).collect()))
     }
 }
 
@@ -484,7 +484,7 @@ macro_rules! tuple_args {
                 Shape::Tuple(vec![$($a::shape()),*])
             }
             fn ret(self) -> Result<Value, Error> {
-                Ok(Value::Tuple(Rc::from([$(self.$k.ret()?),*])))
+                Ok(Value::Tuple(Rc::new(vec![$(self.$k.ret()?),*])))
             }
         }
     )*};
@@ -561,7 +561,7 @@ impl Ret for Vec<Value> {
     }
     #[inline]
     fn ret(self) -> Result<Value, Error> {
-        Ok(Value::Seq(self))
+        Ok(Value::Seq(Rc::new(self)))
     }
 }
 
@@ -661,11 +661,11 @@ impl<T: Data + Clone> Data for Option<T> {
 impl Data for Vec<Value> {
     #[inline]
     fn make(self) -> Value {
-        Value::Seq(self)
+        Value::Seq(Rc::new(self))
     }
     #[inline]
     fn with_value<R>(&self, f: impl FnOnce(&Value) -> R) -> R {
-        f(&Value::Seq(self.clone()))
+        f(&Value::Seq(Rc::new(self.clone())))
     }
     #[inline]
     fn read(v: Value) -> Vec<Value> {

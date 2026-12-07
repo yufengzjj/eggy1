@@ -591,7 +591,7 @@ impl Conv for u64 {
 
 impl Conv for Arc<str> {
     fn value(&self) -> super::eval::Value {
-        super::eval::Value::Str(self.clone())
+        super::eval::Value::Str(Rc::new(self.clone()))
     }
     fn of(v: &super::eval::Value) -> Arc<str> {
         <Arc<str> as super::rep::Rep>::from_value(v)
@@ -616,7 +616,7 @@ impl<T: super::value::Foreign + Clone> Conv for T {
 
 impl<T: Conv> Conv for Vec<T> {
     fn value(&self) -> super::eval::Value {
-        super::eval::Value::Seq(self.iter().map(Conv::value).collect())
+        super::eval::Value::Seq(Rc::new(self.iter().map(Conv::value).collect()))
     }
     fn of(v: &super::eval::Value) -> Vec<T> {
         v.elems().iter().map(T::of).collect()
@@ -645,7 +645,7 @@ macro_rules! conv_tuples {
     ($(($($a:ident $k:tt),*)),*) => {$(
         impl<$($a: Conv),*> Conv for ($($a,)*) {
             fn value(&self) -> super::eval::Value {
-                super::eval::Value::Tuple(Rc::from([$(self.$k.value()),*]))
+                super::eval::Value::Tuple(Rc::new(vec![$(self.$k.value()),*]))
             }
             fn of(v: &super::eval::Value) -> Self {
                 match v {

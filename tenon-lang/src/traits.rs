@@ -8,6 +8,7 @@ use super::error::Error;
 use super::rep::Carrier;
 use super::eval::{Run, Last, Steps, Value};
 use super::types::{Param, Rep, Sig, Ty};
+use std::rc::Rc;
 use std::sync::{Arc, OnceLock, RwLock};
 
 /// The operands of a method on words a dictionary calls it with on the stack, at most.
@@ -263,7 +264,7 @@ impl Dict {
             return match self.0.tr.core {
                 Some(Core::Eq) => Ok(Value::Word(self.tuple_eq(env, &vals[0], last.get())? as u64)),
                 Some(Core::Ord) => Ok(Value::Word(self.tuple_lt(env, &vals[0], last.get())? as u64)),
-                _ => Ok(Value::Str(self.tuple_show(env, last.get())?.into())),
+                _ => Ok(Value::Str(Rc::new(self.tuple_show(env, last.get())?.into()))),
             };
         };
         match &imp.methods[m] {
@@ -306,12 +307,12 @@ impl Dict {
                         (Value::Sum(s, _), Value::Sum(t, _)) => super::sums::tag_name(*s) < super::sums::tag_name(*t),
                         _ => false,
                     } as u64)),
-                    _ => Ok(Value::Str(match last.get() {
+                    _ => Ok(Value::Str(Rc::new(match last.get() {
                         Value::Sum(t, None) => super::sums::tag_name(*t).to_string(),
                         Value::Sum(t, Some(v)) => format!("({} {})", super::sums::tag_name(*t), carried(*t).show(env, v)?),
                         v => unreachable!("a derived show of a sum, not {}", super::builtins::shown(v)),
                     }
-                    .into())),
+                    .into()))),
                 }
             }
         }
@@ -393,7 +394,7 @@ impl Dict {
         if self.structural() {
             match self.0.tr.core {
                 Some(Core::Eq) => return Ok(Value::Word(vals[0].same(last) as u64)),
-                Some(Core::Show) => return Ok(Value::Str(super::builtins::shown(last).into())),
+                Some(Core::Show) => return Ok(Value::Str(Rc::new(super::builtins::shown(last).into()))),
                 _ => {}
             }
         }
