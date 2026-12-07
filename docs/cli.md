@@ -2,7 +2,7 @@
 
 `eggy1` 把命令行写成一段程序再运行它（《[eggy1 的程序](mba/program.md#command-line)》 第 3 节）：`-n`、`-m`、`-i`、`--trace`、`--time-limit` 是程序里的定义，`--program FILE` 的文件的各项排在它们之后、化简的语句之前。只有前面这几个选项时命令行跑编译好的程序，结果相同（第 5 节）。
 
-程序文件不经 `eggy1` 运行，用 `tenon`（`tenon-lang` 的 `tenon` 只有 std；eggy1 的 feature `tenon` 编出装了 mba 的 `tenon-mba`，用法相同：`cargo run --features tenon --bin tenon-mba -- FILE`）：`tenon FILE.tn` 执行一个程序文件（文件里的 `import` 按它所在的目录找），`tenon -e SOURCE` 执行一段源代码字符串，`tenon -` 从标准输入读入程序（这两种的 `import` 按当前目录找）：警告和错误写到 stderr（`warning: ...`、`error: ...`，出错时退出码 1），程序的值写到 stdout：数、文本照写，`inf` 写成 `inf`，列表写成 `[a, b, ...]`，元素（单独的也一样，如以 `main` 结束的程序）按它自己的类型写成中缀，none 写成 `none`，元组写成 `(v1, v2)`，函数值写成 `function`；最后一条语句没有值时什么都不写。`print` 写到 stderr。
+程序文件不经 `eggy1` 运行，用 `tenon`（`tenon-lang` 的 `tenon` 只有 std；eggy1 的 feature `tenon` 编出装了 mba 的 `tenon-mba`，用法相同：`cargo run --features tenon --bin tenon-mba -- FILE`）：`tenon FILE.tn` 执行一个程序文件（文件里的 `import` 按它所在的目录找），`tenon -e SOURCE` 执行一段源代码字符串，`tenon -` 从标准输入读入程序（这两种的 `import` 按当前目录找）：警告和错误写到 stderr（`warning: ...`、`error: ...`，出错时退出码 1），程序的值写到 stdout：数写十进制，文本照写，列表写成 `[a, b, ...]`，元素（单独的也一样，如以 `main` 结束的程序）按它自己的类型写成中缀，none 写成 `none`，元组写成 `(v1, v2)`，函数值写成 `function`；最后一条语句没有值时什么都不写。`print` 写到 stderr。
 
 `eggy1 --show-builtins` 按模块写出内置函数：每个模块一节，节里按源里的顺序写每个声明的说明和用全名写的 `extern` 声明（核心的带类型变量和 `where`），再写这个模块的 `type`、`trait`、`impl` 项（`opt` 一节是 `(type @postfix @default else (opt a) <none | some: a>)`，节末是 `@inline (opt.else d x)`；`num`、`io` 两节各加一行注释说明元组的规则，《[trait 和实现](../tenon-lang/docs/traits.md#builtin-traits)》 第 7 节），节末是这个模块的 `def` 的签名；有 `--program` 时，程序自己定义的 `def` 的签名在最后一节。
 
@@ -14,7 +14,7 @@
 | `-m N` | `mba.restarts = N`（默认 2） |
 | `-i N` | `mba.iter_limit = N`（默认 10） |
 | `--trace` | `mba.trace = 1` |
-| `--time-limit MS` | `mba.time_limit = clock + MS`：从程序开始执行起 `MS` 毫秒（《[化简库的变量](mba/variables.md)》 第 3 节）；`0` 是已经过去的截止时刻，`inf` 不限；不写时是 `mba.tn` 的 `inf`。`MS` 不是十进制的数或 `inf` 时报 `invalid value ... for '--time-limit <MS>'`，退出码 2 |
+| `--time-limit MS` | `mba.time_limit = clock + MS`：从程序开始执行起 `MS` 毫秒（《[化简库的变量](mba/variables.md)》 第 3 节）；`0` 是已经过去的截止时刻；`inf` 不限，写成 `mba.time_limit = unlimited`（`clock + MS` 会超过最大的数时也是）；不写时是 `mba.tn` 的 `unlimited`。`MS` 不是十进制的数或 `inf` 时报 `invalid value ... for '--time-limit <MS>'`，退出码 2 |
 | `--program FILE` | 文件里的各项（第 2 节） |
 
 这些定义写全名，照《[变量与作用域](../tenon-lang/docs/variables.md#top-level-definitions)》 第 7 节在 `mba.tn` 里的定义的位置替换它们，所以 `mba.tn` 里排在后面、读它们的定义（`semi_leaves = max_leaves`）读到的是命令行给的值。`--stats` 把各个 pass 的计数、时间写到 stderr，不改程序。
@@ -24,7 +24,7 @@
 
 `--program FILE` 的文件是普通的程序项（第 3 节），一行一项：变量的定义（`mba.max_leaves = 7`）、函数的定义（`(def (mba.rewrite g) g |> P)`、程序自己的 `def`）、`import`。命令行读入的顺序是序言（`(import "mba")` 和第 1 节的定义）、这个文件、化简的语句，所以：
 
-- 文件里 `mba.NAME = VALUE` 在 `mba.tn` 的定义的位置替换它，也替换第 1 节写的（`mba.iter_limit = 6` 替换 `-i` 的，`mba.time_limit = inf` 替换 `--time-limit` 的）；不带模块的 `NAME = VALUE` 定义程序（模块 `program`）自己的变量。值可以是表达式，在那个位置求值，所以不能读它自己定义的名字或在那个位置之后才定义的名字（`mba.iter_limit = iter_limit * 2` 报 `iter_limit = iter_limit * 2 reads iter_limit, the name it defines`）。顶层的定义在表达式之前执行，那时还没有上一步的输出：要按要化简的项算的值写进管线里。
+- 文件里 `mba.NAME = VALUE` 在 `mba.tn` 的定义的位置替换它，也替换第 1 节写的（`mba.iter_limit = 6` 替换 `-i` 的，`mba.time_limit = unlimited` 替换 `--time-limit` 的）；不带模块的 `NAME = VALUE` 定义程序（模块 `program`）自己的变量。值可以是表达式，在那个位置求值，所以不能读它自己定义的名字或在那个位置之后才定义的名字（`mba.iter_limit = iter_limit * 2` 报 `iter_limit = iter_limit * 2 reads iter_limit, the name it defines`）。顶层的定义在表达式之前执行，那时还没有上一步的输出：要按要化简的项算的值写进管线里。
 - `(def (mba.NAME ...) ...)` 重新定义 `mba.tn` 的函数（《[化简库的内置函数](mba/builtins.md)》 第 1 节），所有调用都跑新的定义；`mba.tn` 定义的函数（`first_round`、`later`、`gates`、`rebuild_main`、`rebuild`、`finish`……）都能用。
 - 文件读成模块 `program` 的一段源文本，它的 `import` 按当前目录找。
 
@@ -66,7 +66,7 @@ python -I scripts/pass-value.py out/base relate=out/no_relate
 `src/mba.tn`、`import` 读的文件和 `--program` 的文件都是源文件，由《[程序](../tenon-lang/docs/program.md#program)》 第 1 节的顶层项组成，一行一项（《[词法和语法](../tenon-lang/docs/syntax.md#lines)》 第 2 节；`import` 读的文件是一个模块，名字是文件名去掉 `.tn`，《[名字和模块](../tenon-lang/docs/modules.md#import)》 第 3 节）；`mba.tn` 只写定义：
 
 - 括号形式 `(def ...)`（`extern` 只在语言和宿主登记的源里），可以跨行；
-- 定义行 `NAME = VALUE`，到行尾为止。它**定义** `NAME`：之后它就是《[变量与作用域](../tenon-lang/docs/variables.md#global-scope)》 第 1 节的全局变量，值是这一步的结果。是程序顶层的一步，在导入的位置按出现的顺序执行；后面（程序里、命令行写的）同名的定义在它的位置替换它（《[变量与作用域](../tenon-lang/docs/variables.md#top-level-definitions)》 第 7 节）。`mba.tn` 里的定义（`restarts = inf`、`time_limit = inf`、`rewrites = (new_counter inf)`……）也是这样的定义。
+- 定义行 `NAME = VALUE`，到行尾为止。它**定义** `NAME`：之后它就是《[变量与作用域](../tenon-lang/docs/variables.md#global-scope)》 第 1 节的全局变量，值是这一步的结果。是程序顶层的一步，在导入的位置按出现的顺序执行；后面（程序里、命令行写的）同名的定义在它的位置替换它（《[变量与作用域](../tenon-lang/docs/variables.md#top-level-definitions)》 第 7 节）。`mba.tn` 里的定义（`restarts = unlimited`、`time_limit = unlimited`、`rewrites = (new_counter unlimited)`……）也是这样的定义。
 - 语句（《[程序](../tenon-lang/docs/program.md#program)》 第 1 节），`mba.tn` 里没有。
 - `#` 到行尾是注释。
 
@@ -75,7 +75,7 @@ keep = 2
 use_relate = 1
 max_leaves = 6
 semi_leaves = max_leaves
-rewrites = (new_counter inf)
+rewrites = (new_counter unlimited)
 (def (later rebuilt:[term]->[term] seen:[term]->[term] g) g |> rebuilt |> seen |> (if (prove_minimal && (minimal minimal_lims)) (take_minimal minimal_lims) (egglog "later" iter_limit match_limit ban_length trace)) |> seen)
 (def (pipeline g)
   g |> pre_of = empty
@@ -107,7 +107,7 @@ crate `eggy1-py`（目录 `py/`）编出 Python 模块 `eggy1`：Tenon 的 Pytho
 |---|---|
 | 要化简的表达式 | `program.expression`（换行换成空格） |
 | `-n`、`-m`、`-i`、`--trace` | `mba.num_type`、`mba.restarts`、`mba.iter_limit`、`mba.trace` |
-| `--time-limit MS` | `mba.time_limit` 是开始运行前的 `clock` 加 `MS`（在 Rust 里算好，`inf` 加上去还是 `inf`） |
+| `--time-limit MS` | `mba.time_limit` 是开始运行前的 `clock` 加 `MS`（在 Rust 里算好，加到超过最大的数时是最大的数，即 `unlimited`；`inf` 是 `unlimited`） |
 
 有 `--program` 时由**闭包编译**跑：命令行照第 1、2 节写出整个程序，在进程里读入、检查，由 Tenon 的执行器运行（`tenon-lang` 把降低后的 IR 做成闭包），错误也由检查报。`--show-builtins`、`tenon-mba` 和 Python 的 `run`、`Program`、`Session` 也总是读入程序。
 

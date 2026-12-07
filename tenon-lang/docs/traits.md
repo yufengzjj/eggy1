@@ -19,7 +19,7 @@
 (some 3) |> pretty                         # 同上
 ```
 
-语言自己的 trait `eq`（`==` 是它的方法）、`ord`（`<`）、`arith`（`+ - * /`）和 `show`（`print` 照它写出值）见第 7 节，`@derive` 见第 8 节。这一节的例子在 `tests/lang/parse-trait.tn`、`infer-trait.tn`、`eval-eq.tn`、`eval-ord-arith.tn` 和 `tenon-lang/tests/lang/eval-trait.tn` 里运行。本文件的例子都先写《[求值](evaluation.md#choosing)》 第 3.2 节的那组接点定义，和 `(def (inc n:num) n + 1)`。
+语言自己的 trait `eq`（`==` 是它的方法）、`ord`（`<`、`<=`）、`arith`（`+ - * /` 和前缀的 `-`）和 `show`（`print` 照它写出值）见第 7 节，`@derive` 见第 8 节。这一节的例子在 `tests/lang/parse-trait.tn`、`infer-trait.tn`、`eval-eq.tn`、`eval-ord-arith.tn` 和 `tenon-lang/tests/lang/eval-trait.tn` 里运行。本文件的例子都先写《[求值](evaluation.md#choosing)》 第 3.2 节的那组接点定义，和 `(def (inc n:num) n + 1)`。
 
 <a id="trait"></a>
 ## 1. trait 的写法
@@ -55,7 +55,7 @@ METHOD := [@pure] [@rust RNAME] (MNAME PARAM:TYPE ...) RESULT
 ```
 
 - `impl` 是顶层的一项，任何源都可以写。头 `(TRAIT TYPE)` 写 trait 和实现它的类型。`TYPE` 是一个类型构造子带各不相同的字母：`num`、`text`、外部类型 `(table k v)`（测试登记的），别名 `result`、`(list a)`、`(opt a)`（写作 `a?`，两种写法是同一个头），列表 `[a]`。不能是 `(opt num)`、`(table a a)`、单独的字母、函数类型或元组：`the type of an impl is a type with distinct letters as its parameters, as in (opt a); found (opt num)`。字母只在这一项里有意义。
-- 后面是 trait 的每个方法恰好一个实现，写成 `def`：名字是方法名，没有属性，参数个数同方法的签名。参数的类型是方法的签名代入 `TYPE` 之后的类型（`(impl (pretty (opt a)) ...)` 里 `(pretty x)` 的 `x` 是 `(opt a)`）；函数体照这个签名检查，同重新定义的 `def`（《[函数定义](functions.md#redefinition-recursion)》 第 6 节），要给出方法的结果类型。函数体不能把 `TYPE` 的字母定成具体的类型（`the body of pretty takes num?, where pretty in (impl (pretty (opt a))) takes a?`）。缺一个方法报 `(impl (pretty (opt a))) has no pretty: write (def (pretty x) ...)`；不是方法的报 `k is no method of pretty; its methods: pretty`；写两次报 `(impl (pretty (opt a))) writes pretty twice`；参数个数不对报 `def (m x y) in (impl (eg num)): m takes 1 argument: (m x:num) num`；写出的类型不同报 `def (m x) in (impl (eg num)): parameter x:text is num in (impl (eg num))`；带属性报 `def (m x) in (impl (eg num)): the def of a method has no attributes`。
+- 后面是 trait 的每个方法恰好一个实现，写成 `def`：名字是方法名，参数个数同方法的签名，没有属性，只有前缀的方法写 `@prefix`（`(def @prefix (- x) ...)`）。参数的类型是方法的签名代入 `TYPE` 之后的类型（`(impl (pretty (opt a)) ...)` 里 `(pretty x)` 的 `x` 是 `(opt a)`）；函数体照这个签名检查，同重新定义的 `def`（《[函数定义](functions.md#redefinition-recursion)》 第 6 节），要给出方法的结果类型。函数体不能把 `TYPE` 的字母定成具体的类型（`the body of pretty takes num?, where pretty in (impl (pretty (opt a))) takes a?`）。缺一个方法报 `(impl (pretty (opt a))) has no pretty: write (def (pretty x) ...)`（缺前缀的方法时 `(impl (arith money)) has no -: write (def @prefix (- x) ...)`）；不是方法的报 `k is no method of pretty; its methods: pretty`；写两次报 `(impl (pretty (opt a))) writes pretty twice`；参数个数不对报 `def (m x y) in (impl (eg num)): m takes 1 argument: (m x:num) num`；写出的类型不同报 `def (m x) in (impl (eg num)): parameter x:text is num in (impl (eg num))`；带属性报 `def (m x) in (impl (eg num)): the def of a method has no attributes`。
 - 这些 `def` 不是模块的名字，只能经过方法调用。函数体里的名字照所在的源查找，可以调用别的 `def`、方法（也包括这个 trait 的方法，在别的类型或同一个类型上：递归的类型的实现这样调用自己）。
 - 登记的源里方法也可以写成 `extern`（函数体在 Rust 里）：`(extern @pure (MNAME PARAM:TYPE ...) RESULT [where ...])`，类型里的字母是 `TYPE` 的字母，签名要是方法的签名代入 `TYPE` 之后的样子，参数名可以不同；`where` 写它要的这些字母的实现（第 3 节）。Rust 的实现按全名 `MODULE.(TRAIT TYPE).MNAME` 找（测试登记的 `table.(weighted (table k v)).weight`）。别处报 `extern declarations are only read from the sources the language and the host register`。
 - **结构化的实现**：登记的源可以在 `impl` 之后、头之前写 `@structural`：`(impl @structural (eq num) (extern ...))`，声明这个实现等价于按值的载体比较、写出（`word` 是同一个数、十进制，`float` 是 IEEE 754 的 `==`（`NaN` 不等于任何值，`0.0` 等于 `-0.0`）、Rust 的 `{:?}`，`str` 是同一段文本、原样，`seq` 逐个元素，外部值按 `Foreign::same`、`Foreign::show`，`X?` 和别的和类型按标签和带的值），所带的字母的实现也是结构化的时候成立（`(impl @structural (eq [a]) ...)`）。核心照这个标注走快路（第 7 节），不检查它是否属实，那是登记它的库的保证。只能标在 `@equality` 或 `@display` 的 trait 的实现上（`(impl (ord num)): @structural marks an implementation of a trait @equality or @display, ...`），方法要是 `extern`（`@structural marks an implementation whose method is an extern`）；别的属性报 `unknown attribute @fast; known: @structural`。程序写不出 `extern`，所以只有登记的源能标；没有标注的实现都不是结构化的。
@@ -137,41 +137,43 @@ METHOD := [@pure] [@rust RNAME] (MNAME PARAM:TYPE ...) RESULT
 
 ```
 (trait @equality (eq a) @pure (== x:a y:a) num)   # 模块 num：x 等于 y 时为 1
-(trait @order (ord a) @pure (< x:a y:a) num)       # 模块 num：x 在 y 之前时为 1
-(trait (arith a)                            # 模块 num：x 加、减、乘、除 y
-  @pure (+ x:a y:a) a @pure (- x:a y:a) a @pure (* x:a y:a) a @pure (/ x:a y:a) a)
+(trait @order (ord a)                       # 模块 num：x 在 y 之前、x 在 y 之前或等于 y 时为 1
+  @pure (< x:a y:a) num @pure (<= x:a y:a) num)
+(trait (arith a)                            # 模块 num：x 加、减、乘、除 y，0 减 x
+  @pure (+ x:a y:a) a @pure (- x:a y:a) a @pure (* x:a y:a) a @pure (/ x:a y:a) a @prefix @pure (- x:a) a)
 (trait @display (show a) @pure (show x:a) text)   # 模块 io：x 写成的文本
 ```
 
-源里还给每个写了 `@rust`（第 1 节）：Rust trait `tenon_lang::std::num::Eq`（方法 `eq`）、`tenon_lang::std::num::Ord`（`lt`）、`tenon_lang::std::num::Arith`（`add sub mul div`）、`tenon_lang::std::io::Show`（`show`）。
+源里还给每个写了 `@rust`（第 1 节）：Rust trait `tenon_lang::std::num::Eq`（方法 `eq`）、`tenon_lang::std::num::Ord`（`lt le`）、`tenon_lang::std::num::Arith`（`add sub mul div neg`）、`tenon_lang::std::io::Show`（`show`）。
 
-- **角色的属性**：`@equality`、`@order`、`@display` 告诉核心这个 trait 担任的角色：`@equality` 的方法是比较（`distinct`、`==` 的元组规则、结构化的比较），`@order` 的是先后，`@display` 的是 `print` 和程序的值的写出；元组的规则和 `@derive` 只对这三个。核心按属性找它们，不按名字。属性写在 `trait` 之后、头之前，每个 trait 至多一个（`trait eq has one role; found @equality and @order`），每个属性至多一个 trait 有（`@equality is declared on eq and on eq2: one trait has it`），方法要合这个角色：`@equality`、`@order` 的 trait 只有一个方法、是两个参数类型的值给出一个载体为 `word` 的类型（std 的是 `num`）的运算符，`@display` 的只有一个方法、取一个参数类型的值给出一个载体为 `str` 的类型（std 的是 `text`）；核心只看载体，不按名字认结果的类型，元组的规则和 `@derive` 的结果是 trait 声明的那个类型；别的属性报 `unknown attribute @hash; known: @equality @order @display`。这些是读登记的源时的错误；程序的 trait 不能写属性（`trait same2: @equality is written only in the sources the language and the host register`）。
+- **角色的属性**：`@equality`、`@order`、`@display` 告诉核心这个 trait 担任的角色：`@equality` 的方法是比较（`distinct`、`==` 的元组规则、结构化的比较），`@order` 的是先后，`@display` 的是 `print` 和程序的值的写出；元组的规则和 `@derive` 只对这三个。核心按属性找它们，不按名字。属性写在 `trait` 之后、头之前，每个 trait 至多一个（`trait eq has one role; found @equality and @order`），每个属性至多一个 trait 有（`@equality is declared on eq and on eq2: one trait has it`），方法要合这个角色：`@equality` 的 trait 只有一个方法、是两个参数类型的值给出一个载体为 `word` 的类型（std 的是 `num`）的运算符，`@order` 的恰好有两个这样的方法（先是“在前”，再是“在前或相等”），`@display` 的只有一个方法、取一个参数类型的值给出一个载体为 `str` 的类型（std 的是 `text`），不合时报 `trait NAME: @order is on a trait whose methods are (== x:a y:a), or (< x:a y:a) and (<= x:a y:a), giving a type carried as word, or (show x:a) giving one carried as str`（三个角色同一段话）；核心只看载体，不按名字认结果的类型，元组的规则和 `@derive` 的结果是 trait 声明的那个类型；别的属性报 `unknown attribute @hash; known: @equality @order @display`。这些是读登记的源时的错误；程序的 trait 不能写属性（`trait same2: @equality is written only in the sources the language and the host register`）。
 
-- **运算符是方法**：`==`、`<`、`+ - * /` 是这些 trait 的方法，只写成中缀（`a == b`、`a < b`、带模块 `a num.< b`），不按名字写成调用；程序的 trait 也能用运算符名作方法名，写出来要有看得见的声明（《[词法和语法](syntax.md#fixity)》 第 7 节），写在操作数前的方法标 `@prefix`。`!= > <= >=` 不是方法，是模块 `num` 的 `@inline` 定义（《[表达式](expressions.md#operators)》 第 1 节），所以一个类型有 `ord` 就有 `> <= >=`，有 `eq` 就有 `!=`。`ord` 没有超类：有 `ord` 不要求有 `eq`。
+- **运算符是方法**：`==`、`<`、`<=`、`+ - * /` 和前缀的 `-` 是这些 trait 的方法，只写成中缀或前缀（`a == b`、`a <= b`、`-a`、带模块 `a num.< b`），不按名字写成调用；程序的 trait 也能用运算符名作方法名，写出来要有看得见的声明（《[词法和语法](syntax.md#fixity)》 第 7 节），写在操作数前的方法标 `@prefix`。`!= > >=` 不是方法，是模块 `num` 的 `@inline` 定义（《[表达式](expressions.md#operators)》 第 1 节），所以一个类型有 `ord` 就有 `> >=`，有 `eq` 就有 `!=`。`ord` 没有超类：有 `ord` 不要求有 `eq`。
 - **`eq`**：两边要是同一类型（`"x" == 3 compares text and num`），同其他 trait 的方法，没有例外：一边是 `X?`、另一边是 `X` 也是类型不同（`o == 3 compares num? and num: write (else D o)`），和类型的值也一样（`(some (some 1)) == (some 1)` 报两边的类型不同）。
 - **`show`** 的方法 `show` 是普通的函数：`(show x)`、`x |> show`。它的参数是类型变量，所以列表交给它时 `apply` 和 `map` 一样具体，`[num] |> show` 报 `show gets [num] by @junction apply and @junction map alike: write the type it takes`（《[求值](evaluation.md#choosing)》 第 3.2 节）；整个列表的文本写 `(show l)`（`[1, 2]`），每个元素的文本给元素类型的参数写函数（`(def (txt n:num) (show n))`，`l |> txt`）。`(list.index 0) |> show` 给出 `text`（none 写成 `none`）。
 - **实现**：
 
   | 类型 | `eq` | `ord` | `arith` | `show` | 写在 |
   |---|---|---|---|---|---|
-  | `num` | 同一个数 | 从小到大，`inf` 最后 | 《[表达式](expressions.md#arithmetic)》 第 2 节的饱和算术 | 十进制，最大的数（`inf` 给出的）写 `inf` | `core/num.tn`、`core/io.tn` |
+  | `num` | 同一个数 | 从小到大 | 《[表达式](expressions.md#arithmetic)》 第 2 节的回绕算术 | 十进制 | `core/num.tn`、`core/io.tn` |
+  | `f64` | IEEE 754 的 `==`（`nan` 不等于任何值，`0.0` 等于 `-0.0`） | 从 `-inf` 到 `inf`，`nan` 和谁都比不出先后（`<`、`<=` 都是 0） | IEEE 754 | 能读回同一个值的最短的文本（《[语言的模块](std.md#io)》 第 6 节） | 同上 |
   | `text` | 同一段文本 | 逐个字节的字典序，前缀在前 | 没有 | 原样 | 同上 |
   | `[a]` | 长度相同、逐个位置按 `a` 的相等，要 `a: eq` | 没有 | 没有 | `[x, y, ...]`，要 `a: show` | 同上 |
   | `a?`（`opt` 的别名，结构相同的别名也是） | 都是 none 为相等，一个是 none 不等，否则按 `a` 的，要 `a: eq` | 没有 | 没有 | 值照 `a` 的写，none 写 `none`，要 `a: show` | 同上 |
-  | 元组 | 语言的规则：每个位置的类型有 `eq` 时有，逐个位置比 | 语言的规则：每个位置的类型有 `ord` 时有，按第一个位置，相等时按下一个（字典序） | 没有 | 同样，写成 `(a, b, ...)` | 无 |
+  | 元组 | 语言的规则：每个位置的类型有 `eq` 时有，逐个位置比 | 语言的规则：每个位置的类型有 `ord` 时有，逐个位置看：`<` 成立的位置给出 1，`<=` 不成立的（在后，或比不出先后，如 `nan`）给出 0，否则看下一个；到头时 `<` 给出 0、`<=` 给出 1（`(nan, 1) < (nan, 2)` 是 0，同 Rust 的元组） | 没有 | 同样，写成 `(a, b, ...)` | 无 |
   | 宿主的外部类型 | 登记它的源写的实现（可以没有） | 同左 | 同左 | 同左 | 登记它的源 |
   | 别名 | `@derive eq` 或写出的 `impl` | `@derive ord` 或写出的 `impl` | 写出的 `impl` | `@derive show` 或写出的 `impl` | 别名所在的模块 |
   | 函数类型 | 没有，也写不出 | 没有 | 没有 | 没有 | — |
 
-  元组的位置个数不定，写不成有限个 `impl` 项，所以是语言的一条规则；只对 `eq`、`ord`、`show`，程序的 trait 照旧没有元组的实现（`a tuple has no impls`）。`core/num.tn`、`core/io.tn` 各写一行注释说明它。列表、`X?` 先没有 `ord`；`arith` 只有 `num` 的，程序可以给自己的类型写（`(impl (arith money) (def (+ x y) ...) ...)`）。
-- **没有实现**：`(type t <a: num>)` 之后 `(a 1) < (a 1)` 报 `(a 1) < (a 1): t has no ord: write (impl (ord t) ...)`，`>` 同样（`>` 调用 `<`）；`"a" + "b"` 报 `"a" + "b": text has no arith: write (impl (arith text) ...)`。一个操作数是 `X?` 或列表、而另一个是 `X` 或要的实现在 `X` 上有时，提示写出 `X`：`(o < 3)` 报 `o gives num?, where a num is needed: write (else D o)`，在列表上 map 出 `[num]` 的调用报 `inc takes n:num and gives num; here it gets a list: write (inc X), X one element of it`（`((l |> inc) < 3)`）。
+  元组的位置个数不定，写不成有限个 `impl` 项，所以是语言的一条规则；只对 `eq`、`ord`、`show`，程序的 trait 照旧没有元组的实现（`a tuple has no impls`）。`core/num.tn`、`core/io.tn` 各写一行注释说明它。列表、`X?` 先没有 `ord`；`arith` 有 `num`、`f64` 的，程序可以给自己的类型写（`(impl (arith money) (def (+ x y) ...) ...)`），要写出全部五个方法，`ord` 的实现写出 `<` 和 `<=`（缺 `<=` 报 `(impl (ord money)) has no <=: write (def (<= x y) ...)`）。
+- **没有实现**：`(type t <a: num>)` 之后 `(a 1) < (a 1)` 报 `(a 1) < (a 1): t has no ord: write (impl (ord t) ...)`，`>`、`<=`、`>=` 同样；`"a" + "b"` 报 `"a" + "b": text has no arith: write (impl (arith text) ...)`。一个操作数是 `X?` 或列表、而另一个是 `X` 或要的实现在 `X` 上有时，提示写出 `X`：`(o < 3)` 报 `o gives num?, where a num is needed: write (else D o)`，在列表上 map 出 `[num]` 的调用报 `inc takes n:num and gives num; here it gets a list: write (inc X), X one element of it`（`((l |> inc) < 3)`）。
 - **约束**：只用比较、算术的没写类型的参数，类型由检查给，签名带约束：`(def (lt m n) m < n)` 是 `(lt m:a n:a) num where a: ord`，`(def (add m n) m + n)` 是 `(add m:a n:a) a where a: arith`；字面量定下类型：`(def (inc n) n + 1)` 是 `(inc n:num) num`。
 - **用到它们的内置函数**带约束：`(extern @pure (distinct l:[a]) [a] where a: eq)`、`(extern (first p:[a]->[a]... l:[a]) [a] where a: eq)`（"和收到的值不同"逐个元素按 `eq` 比）、`(extern @pure (same r:a? x:a?) num where a: eq)`、`(extern (print x:a...) where a: show)`。它们照约束收实现，写出的实现（不按结构比较的 `eq`）对 `==`、`distinct`、`same`、`first`、列表、`X?`、元组、derive 的和都给出同一个答案。
 - **`print`** 的每个实参各有自己的类型：声明里只有最后一个 `TYPE...` 参数用到的类型变量（`print` 的 `a`）在每个实参处各是那个实参的类型（《[语言的模块](std.md#declarations)》 第 1 节），所以 `(print 1 "a" (1, "x"))` 对 `num`、`text`、`(num, text)` 各要一个 `show`；没写实参、写上一步的输出时要那个值的类型的 `show`。每个值照它的类型的 `show` 写出，用空格隔开。
 - **程序的值**同样照它的类型的 `show` 写出（运行程序时写到 stdout），所以检查整个程序时要它的类型有 `show`。
 - 所以**函数值不能写出**：`print` 和程序的值照值的类型的 `show` 写出（`(extern (print x:a...) where a: show)`），函数类型没有 `show`（同 Haskell 的 `print` 要 `Show`，函数没有）。函数变量、单独写的函数名、部分应用都是函数值，含函数值的列表、元组、`X?`、和类型的值也一样没有 `show`：`(print inc)` 报 `print writes inc: num->num has no show: function values have no impls`，`(print (inc, 1))` 报 `print writes (inc, 1): num->num has no show: function values have no impls`，最后一步给出 `inc` 的程序报 `the program writes its value inc (the program starts with no previous output): num->num has no show: function values have no impls`（《[求值](evaluation.md#bare-names)》 第 4、6 节）。经过类型变量传过去的也在检查时报出：`(def (f x) (print x))` 推出 `(f x:a) where a: show`，之后的 `(f inc)` 报 `f: num->num has no show: function values have no impls`。
 - 类型定不下时同第 4 节的歧义，`print` 的参数、程序的值、比较都没有例外：`empty |> distinct` 报 `distinct needs eq for a type nothing tells: ...`，`empty == empty` 报 `empty == empty needs eq for a type nothing tells: ...`，`(print none)`（`none` 是 `a?` 的标签）报 `print writes none needs show for a type nothing tells: ...`。写出类型的写法：给参数写类型的 `def`（`(def (unset x:(opt num)) x)`，`(print (unset none))`），或让别的步骤定下它（`l |> (filter 0)` 在 `l` 是 `[num]` 时是 `[num]`）。
-- **运行时**：`eq`、`show` 的实现是**结构化的**（标了 `@structural` 的（第 2 节），derive 的，元组的规则，而且所带的实现也是）时，比较和写出只看值的载体，不运行实现的方法：这样的 `==` 检查不给它写实现，按结构比较（`Rhs::Same`）；`distinct`、`same`、`first` 按结构比较，`print` 和程序的值按结构写。别的实现都运行方法。默认不是结构化的，由登记的源标出，核心不按名字认：std 标了 `(eq num)`、`(eq text)`、`(eq [a])`、`(eq a?)`、`(show text)`；`(show num)`（最大的数写成 `inf`）、`(show [a])`、`(show a?)`（值不写标签）没有标，照它们的方法写。检查定下的字典已知、方法的实现是不收字典的 `extern` 时，调用直接运行那个 `extern` 的代码，不经字典（`num` 的 `<`、`+ - * /` 的代码是字上的有类型宿主函数，进程里经字快路径直接在字上算，《[宿主怎样登记](host.md)》 第 3 节）。
+- **运行时**：`eq`、`show` 的实现是**结构化的**（标了 `@structural` 的（第 2 节），derive 的，元组的规则，而且所带的实现也是）时，比较和写出只看值的载体，不运行实现的方法：这样的 `==` 检查不给它写实现，按结构比较（`Rhs::Same`）；`distinct`、`same`、`first` 按结构比较，`print` 和程序的值按结构写。别的实现都运行方法。默认不是结构化的，由登记的源标出，核心不按名字认：std 标了 `(eq num)`、`(eq f64)`、`(eq text)`、`(eq [a])`、`(eq a?)`、`(show num)`、`(show text)`；`(show f64)`、`(show [a])`、`(show a?)`（值不写标签）没有标，照它们的方法写。检查定下的字典已知、方法的实现是不收字典的 `extern` 时，调用直接运行那个 `extern` 的代码，不经字典（`num` 的 `<`、`<=`、`+ - * /`、前缀 `-` 的代码是字上的有类型宿主函数，进程里经字快路径直接在字上算，《[宿主怎样登记](host.md)》 第 3 节）。
 
 <a id="derive"></a>
 ## 8. `@derive`
@@ -182,7 +184,7 @@ METHOD := [@pure] [@rust RNAME] (MNAME PARAM:TYPE ...) RESULT
 ```
 
 - 写在别名的项上，`(type` 之后、头之前，每个 `@derive` 后面一个 trait 名；能 derive 的只有带角色（`@equality`、`@order`、`@display`）的 trait，std 里是 `eq`、`ord` 和 `show`（报错列出看得见的这些 trait，`@derive takes eq, ord or show; found pretty: write (impl (pretty (maybe a)) ...)`），一个 trait 写一次（`(maybe a) derives eq twice`）。别名的别的属性报 `unknown attribute @derived of a type; known: @derive @postfix @default`（`@postfix` 见《[和类型、case 和类型别名](sums.md#aliases)》 第 2 节）。
-- 生成的实现是普通的 `impl`，写在别名所在的模块，方法的结果是 trait 声明的类型；带的值的类型的实现都是结构化的时，`eq`、`show` 的 derive 的实现也是（第 7 节）：`eq` 在两个值的标签相同、带的值按它的类型的 `eq` 相等时为 1（带的值是元组时照元组的规则）；`ord` 先按标签的名字排（和类型的标签没有先后，所以只能按名字），标签相同时按带的值的 `ord`（不带值的标签相同时不在前）：`(type @derive ord (shape a) <dot | box: a | circle: (a, a)>)` 里 `(box 9) < (circle (1, 1))`、`(circle (1, 2)) < (circle (1, 3))`；`show` 写不带值的标签的名字，带值的写 `(TAG VALUE)`（`(just 3)`、`(cons (1, nil))`，标签只写名字，不写模块），带的值照它的类型的 `show` 写。递归的别名（`list`）带的值里的它自己用这个实现。
+- 生成的实现是普通的 `impl`，写在别名所在的模块，方法的结果是 trait 声明的类型；带的值的类型的实现都是结构化的时，`eq`、`show` 的 derive 的实现也是（第 7 节）：`eq` 在两个值的标签相同、带的值按它的类型的 `eq` 相等时为 1（带的值是元组时照元组的规则）；`ord` 先按标签的名字排（和类型的标签没有先后，所以只能按名字），标签相同时按带的值的 `<`、`<=`（不带值的标签相同时 `<` 是 0、`<=` 是 1）：`(type @derive ord (shape a) <dot | box: a | circle: (a, a)>)` 里 `(box 9) < (circle (1, 1))`、`(circle (1, 2)) < (circle (1, 3))`；`show` 写不带值的标签的名字，带值的写 `(TAG VALUE)`（`(just 3)`、`(cons (1, nil))`，标签只写名字，不写模块），带的值照它的类型的 `show` 写。递归的别名（`list`）带的值里的它自己用这个实现。
 - 上下文由带的值的类型推出（同写出的 `impl`，第 2 节）：`(maybe a)` 的 `eq` 要 `a: eq`；带的类型没有实现时报错（`(type plain <p>)` 之后的 `(type @derive eq budget <b: plain>)` 报 `cannot derive eq for budget: plain has no eq: write (impl (eq plain) ...)`）。
 - 两个模块里结构相同的别名是同一个类型（《[和类型、case 和类型别名](sums.md#tags)》 第 3 节）：都 `@derive` 同一个 trait 时它们是同一个实现，留先读的那个；一个 derive、一个写出 `impl` 报 `eq (maybe a) is implemented in optderived and in program: one impl for a type`。和 `X?` 结构相同的别名不能 derive `eq`、`show`，语言已给 `a?` 写了（第 2 节）。
 - 不写 `@derive` 的别名没有 `eq`、`ord`、`show`：比较它的值报 `(a 1) == (a 1): t has no eq: write (impl (eq t) ...)`，打印报 `print writes (a 1): t has no show: write (impl (show t) ...)`。

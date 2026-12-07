@@ -37,7 +37,7 @@
 ## 5. 相等和打印
 
 - **相等**按类型的 `eq` 的实现（《[trait 和实现](traits.md#builtin-traits)》 第 7 节）：`num`、`text` 按值，列表、元组、`X?` 逐个位置比较（none 只等于 none），别名的值照 `@derive eq`（按标签和带的值）或写出的实现，外部值由登记它的库给实现（宿主的外部类型可以没有）；函数值没有相等。实现标了 `@structural` 的（std 的 `num`、`text`、列表、`X?` 的 `eq`，宿主的外部类型的按 `Foreign::same` 比的）、derive 的、元组的，所带的也是时，运行时直接比较值的载体，不运行方法；别的照实现的方法（《[trait 和实现](traits.md#builtin-traits)》 第 2、7 节）。`distinct`、`first`、`same` 要元素相等，它们的声明带 `where a: eq`（《[语言的模块](std.md#declarations)》 第 1 节），用在没有 `eq` 的类型上是检查错误。
-- **打印**（`print`、程序的值）：列表写成 `[a, b, ...]`，空列表 `[]`，`X?` 的值有值时写那个值、没有时写 `none`（`show a?` 的实现，不照构造的写法），外部值由登记它的库写，元组写成 `(v1, v2)`，别名的值照它的 `show`（`@derive show` 照构造的写法：`nothing`、`(just 3)`）；`X?` 的结构的别名用 `show a?` 的实现，同 `X?`。写出同样只有标了 `@structural` 的实现（`text` 的，宿主的按 `Foreign::show` 写的）、derive 的、元组的按载体直接写，`num`（`inf`）、列表、`X?` 的照它们的方法写。函数值不能打印，也不能作程序的值，含函数值的值也一样（检查报错，《[trait 和实现](traits.md#builtin-traits)》 第 7 节）。
+- **打印**（`print`、程序的值）：列表写成 `[a, b, ...]`，空列表 `[]`，`X?` 的值有值时写那个值、没有时写 `none`（`show a?` 的实现，不照构造的写法），外部值由登记它的库写，元组写成 `(v1, v2)`，别名的值照它的 `show`（`@derive show` 照构造的写法：`nothing`、`(just 3)`）；`X?` 的结构的别名用 `show a?` 的实现，同 `X?`。写出同样只有标了 `@structural` 的实现（`num`、`text` 的，宿主的按 `Foreign::show` 写的）、derive 的、元组的按载体直接写，`f64`、列表、`X?` 的照它们的方法写。函数值不能打印，也不能作程序的值，含函数值的值也一样（检查报错，《[trait 和实现](traits.md#builtin-traits)》 第 7 节）。
 
 <a id="pipeline"></a>
 ## 6. 管线和赋值

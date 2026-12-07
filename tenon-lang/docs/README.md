@@ -81,7 +81,7 @@ Tenon 写的程序是一段源文本，从上到下执行一次。一步拿到�
 | 元组在步骤之间 | [evaluation.md #tuples](evaluation.md#tuples) |
 | 部分应用、`TYPE...` | [evaluation.md #partial](evaluation.md#partial) |
 | 全局变量、作用域、动态作用域 | [variables.md #global-scope](variables.md#global-scope) |
-| `inf`、真假、上限 | [variables.md #global-values](variables.md#global-values) |
+| 数、真假、上限 | [variables.md #global-values](variables.md#global-values) |
 | 时间、`clock` | [variables.md #time](variables.md#time) |
 | 开关 | [variables.md #switches](variables.md#switches) |
 | 局部变量、值变量、函数变量、明确赋值 | [variables.md #locals](variables.md#locals) |
@@ -112,7 +112,7 @@ Tenon 写的程序是一段源文本，从上到下执行一次。一步拿到�
 | `eq`、`ord`、`arith`、`show`、函数值不能写出 | [traits.md #builtin-traits](traits.md#builtin-traits) |
 | `@derive` | [traits.md #derive](traits.md#derive) |
 | 运算符、运算符表达式 | [expressions.md #operators](expressions.md#operators) |
-| 算术、比较、逻辑、饱和 | [expressions.md #arithmetic](expressions.md#arithmetic) |
+| 算术（回绕）、比较、逻辑 | [expressions.md #arithmetic](expressions.md#arithmetic) |
 | 数值函数、`else`、`same`、`any`、`all`、空列表 | [expressions.md #numeric-functions](expressions.md#numeric-functions) |
 | 括号里的管线 | [expressions.md #parenthesized](expressions.md#parenthesized) |
 | 检查错误 | [errors.md #check-errors](errors.md#check-errors) |
@@ -123,6 +123,6 @@ Tenon 写的程序是一段源文本，从上到下执行一次。一步拿到�
 | `opt`：`(opt a)`、`else` | [std.md #opt](std.md#opt) |
 | `list`：`filter`、`any`、`all`、`empty`、`index`、`distinct`、`map`、`flat_map`、`filter_map`、`one`、`concat` | [std.md #list](std.md#list) |
 | `pipe`：`id`、`union`、`first`、`if`、`same` | [std.md #pipe](std.md#pipe) |
-| `num`：`inf`、`! && \|\|`、`eq`、`ord`、`arith` 和实现 | [std.md #num](std.md#num) |
+| `num`：`inf`、`nan`、`! && \|\|`、`eq`、`ord`、`arith` 和实现 | [std.md #num](std.md#num) |
 | `io`：`text`、`print`、`assert`、`show` | [std.md #io](std.md#io) |
 | `time`：`clock` | [std.md #time](std.md#time) |

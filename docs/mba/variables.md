@@ -1,6 +1,6 @@
 # 化简库的变量
 
-全局变量都在 `src/mba.tn` 里定义，属于模块 `mba`（全名 `mba.max_leaves`，《[名字和模块](../../tenon-lang/docs/modules.md#modules)》 第 2 节；程序顶层替换它们要写全名 `mba.max_leaves = 5`，`--program` 的文件也这样写，《[命令行](../cli.md#program)》 第 2 节），默认值也写在那里；下面各表的"默认"就是那里的值。Rust 代码不读这些变量：管线用 `if` 测开关，或者把变量作参数传给内置函数（`(egglog "first" iter_limit match_limit ban_length trace)`、`(semi_linear ... semi_leaves ...)`）；限值由 `mba.tn` 的函数按族放进化简库的外部类型的值里（第 4.1 节），作参数传给 pass；数值类型在项里（`num_type` 只是 `parse` 的参数）。时限 `time_limit` 也是这里的普通变量，由宿主的内置函数读（第 3 节）；语言自己不读任何变量。开关和 `rerun_input`、`prove_minimal`、`relate_parts`、`relate_leaves`、`extra`、`printed`、`pre_*`（第 1 节）、`unclustered_relate_leaves`、`unclustered_rewrites`、`unclustered_after`、`unified_rewrites`、`cand_bit_splits`、`polish_rewrites`、`polish_wins` 只有默认管线读；预算 `rewrites`、`bit_split_budget`（第 3 节）是计数器，默认管线作参数传给用它们的内置函数。上限（`max_leaves` 最多 6 等）由 `mba.tn` 的 `check_limits` 检查（第 4 节），下表的"上限"就是那里写的值。
+全局变量都在 `src/mba.tn` 里定义，属于模块 `mba`（全名 `mba.max_leaves`，《[名字和模块](../../tenon-lang/docs/modules.md#modules)》 第 2 节；程序顶层替换它们要写全名 `mba.max_leaves = 5`，`--program` 的文件也这样写，《[命令行](../cli.md#program)》 第 2 节），默认值也写在那里；下面各表的"默认"就是那里的值。Rust 代码不读这些变量：管线用 `if` 测开关，或者把变量作参数传给内置函数（`(egglog "first" iter_limit match_limit ban_length trace)`、`(semi_linear ... semi_leaves ...)`）；限值由 `mba.tn` 的函数按族放进化简库的外部类型的值里（第 4.1 节），作参数传给 pass；数值类型在项里（`num_type` 只是 `parse` 的参数）。时限 `time_limit` 也是这里的普通变量，由宿主的内置函数读（第 3 节）；语言自己不读任何变量。开关和 `rerun_input`、`prove_minimal`、`relate_parts`、`relate_leaves`、`extra`、`printed`、`pre_*`（第 1 节）、`unclustered_relate_leaves`、`unclustered_rewrites`、`unclustered_after`、`unified_rewrites`、`cand_bit_splits`、`polish_rewrites`、`polish_wins` 只有默认管线读；预算 `rewrites`、`bit_split_budget`（第 3 节）是计数器，默认管线作参数传给用它们的内置函数。上限（`max_leaves` 最多 6 等）由 `mba.tn` 的 `check_limits` 检查（第 4 节），下表的"上限"就是那里写的值。`num` 没有无穷，`mba.tn` 定义 `(def @inline (unlimited) 0xffffffffffffffff)`：最大的数，作预算、次数、时限时是不限（Rust 里是 `eggy1::UNLIMITED`）。
 
 ## 1. 开关
 
@@ -40,7 +40,7 @@ use_poly_mba = use_poly_mba && (on_main 0 mul) > 0        # 按上一步输出�
 
 | 名字 | 默认 | 含义 |
 |---|---|---|
-| `restarts` | 来自 `-m` | 总轮数；默认 `pipeline` 写 `(repeat_then (restarts - 1) later ...)`，因为第一轮单独写出。程序没给时它和 `iter_limit` 是 `inf` |
+| `restarts` | 来自 `-m` | 总轮数；默认 `pipeline` 写 `(repeat_then (less_one restarts) later ...)`，因为第一轮单独写出（`less_one` 是 `mba.tn` 的 `@inline` 定义 `n - (n > 0)`，0 时是 0，所以 `-m 0` 也只跑第一轮）。程序没给时它和 `iter_limit` 是 `unlimited` |
 | `iter_limit` | 来自 `-i` | 每轮 egglog 重复调度几次；默认管线作参数传给 `egglog` |
 | `keep` | 2 | 预处理保留几个重建（`(best keep id)`；`best` 至少保留一个，所以 `keep = 0` 也留一个） |
 | `extra` | 2 | 预处理还在改变结果时，额外跑几轮 |
@@ -50,27 +50,27 @@ use_poly_mba = use_poly_mba && (on_main 0 mul) > 0        # 按上一步输出�
 | `num_type` | 来自 `-n`（`mba.tn` 定义成 `"i64"`） | 数值类型的名字（文本），`parse` 的参数：`(parse num_type "EXPR")`；读入的项带着类型（《[eggy1 的程序](program.md#parse-show)》 第 4 节） |
 | `trace` | 来自 `--trace`（`mba.tn` 定义成 0，关） | 不为 0 时把预处理的各个重建和每轮的大小写到 stderr；作参数传给打印它们的 `tag`、`label`、`pre_done`、`egglog` |
 
-`mba.tn` 先定义 `iter_limit` 后定义 `max_leaves`，所以替换它们的 `mba.max_leaves = 5`、`mba.iter_limit = max_leaves * 2` 报 `iter_limit = max_leaves * 2 reads max_leaves before it is defined`；替换 `mba.tn` 里 `iter_limit = inf` 的 `mba.iter_limit = iter_limit * 2` 报 `iter_limit = iter_limit * 2 reads iter_limit, the name it defines`（《[变量与作用域](../../tenon-lang/docs/variables.md#top-level-definitions)》 第 7 节）。
+`mba.tn` 先定义 `iter_limit` 后定义 `max_leaves`，所以替换它们的 `mba.max_leaves = 5`、`mba.iter_limit = max_leaves * 2` 报 `iter_limit = max_leaves * 2 reads max_leaves before it is defined`；替换 `mba.tn` 里 `iter_limit = unlimited` 的 `mba.iter_limit = iter_limit * 2` 报 `iter_limit = iter_limit * 2 reads iter_limit, the name it defines`（《[变量与作用域](../../tenon-lang/docs/variables.md#top-level-definitions)》 第 7 节）。
 
 ## 3. 预算与时限
 
 化简库的预算不是照最内层绑定起作用的变量，而是外部类型 `counter` 的值：里层绑定一个由外层的值做出的计数器（`rewrites = (counter 8 rewrites)`），用掉的也从外层扣。全局变量的作用域里，`scope` 也是一个作用域（同序列、一次运行），`(if C (split_runs = 1) id)` 的绑定落在 `if` 所在的序列里；`semi_leaves = 2 |> polish` 里 `polish` 读到 2（动态作用域）。
 
-预算是化简库的外部类型 `counter` 的值（计数器）：`(new_counter n)` 做一个有 `n` 次的计数器（`inf` 不限，但用掉一次就少一次），`(counter n from)` 做一个最多有 `from` 剩下的次数的计数器，从它用掉的也从 `from` 扣，`(left c)` 是 `c` 剩下的次数（《[化简库的内置函数](builtins.md)》 第 4.1 节）。给预算变量绑定一个由外层的值做出的计数器，就把作用域里的次数限在外层剩下的之内，用掉的外层也少了：`(rewrites = (counter unified_rewrites rewrites) |> ...)`。用它的内置函数把它当参数收：`(memo "rewrite" memo_key rewrites region_lims ...)`、`(semi_linear semi_lims semi_switches semi_leaves bit_split_budget rewrite)`。
+预算是化简库的外部类型 `counter` 的值（计数器）：`(new_counter n)` 做一个有 `n` 次的计数器（`unlimited` 不限，但用掉一次就少一次），`(counter n from)` 做一个最多有 `from` 剩下的次数的计数器，从它用掉的也从 `from` 扣，`(left c)` 是 `c` 剩下的次数（《[化简库的内置函数](builtins.md)》 第 4.1 节）。给预算变量绑定一个由外层的值做出的计数器，就把作用域里的次数限在外层剩下的之内，用掉的外层也少了：`(rewrites = (counter unified_rewrites rewrites) |> ...)`。用它的内置函数把它当参数收：`(memo "rewrite" memo_key rewrites region_lims ...)`、`(semi_linear semi_lims semi_switches semi_leaves bit_split_budget rewrite)`。
 
 | 名字 | 默认 | 含义 |
 |---|---|---|
-| `rewrites` | `(new_counter inf)` | 剩下的未缓存 `rewrite` 调用次数，`memo` 每算一个新结果用掉一次，用完后原样返回；`within` 在它用完时给出空列表 |
-| `bit_split_budget` | `(new_counter inf)` | 剩下的 `bit_split` 拆分对数，`semi_linear` 用；每个 `cand` 绑定成 `(counter cand_bit_splits bit_split_budget)`（`cand_bit_splits` 是默认管线读的限值，Rust 不读） |
-| `time_limit` | `inf`（全名 `mba.time_limit`） | 截止时刻，`clock` 的毫秒（进程开始以来的毫秒数）：`time_limit = clock + 2000` 是从此刻起 2000 ms，`time_limit = 0` 是已经过去的截止时刻，`inf` 不限；读它得到截止时刻本身，剩下的毫秒数写 `time_limit - clock`。过了它，`mba` 的内置函数和 `timed` 给回最后一个参数的值（见下）。命令行的 `--time-limit MS` 写成 `mba.time_limit = clock + MS`。bench 用 `-t` 乘以它的 `--time-limit` 比例（默认 0.8）作每个用例的时限，比例为 0 时不限；`--program` 的文件里的定义在它之后，所以优先 |
+| `rewrites` | `(new_counter unlimited)` | 剩下的未缓存 `rewrite` 调用次数，`memo` 每算一个新结果用掉一次，用完后原样返回；`within` 在它用完时给出空列表 |
+| `bit_split_budget` | `(new_counter unlimited)` | 剩下的 `bit_split` 拆分对数，`semi_linear` 用；每个 `cand` 绑定成 `(counter cand_bit_splits bit_split_budget)`（`cand_bit_splits` 是默认管线读的限值，Rust 不读） |
+| `time_limit` | `unlimited`（全名 `mba.time_limit`） | 截止时刻，`clock` 的毫秒（进程开始以来的毫秒数）：`time_limit = clock + 2000` 是从此刻起 2000 ms，`time_limit = 0` 是已经过去的截止时刻，`unlimited` 不限；读它得到截止时刻本身，没过截止时刻时剩下的毫秒数写 `time_limit - clock`（过了它减法回绕）。过了它，`mba` 的内置函数和 `timed` 给回最后一个参数的值（见下）。命令行的 `--time-limit MS` 写成 `mba.time_limit = clock + MS`，`--time-limit inf` 写成 `mba.time_limit = unlimited`。bench 用 `-t` 乘以它的 `--time-limit` 比例（默认 0.8）作每个用例的时限，比例为 0 时不限；`--program` 的文件里的定义在它之后，所以优先 |
 
 `time_limit` 是普通的全局变量，照《[变量与作用域](../../tenon-lang/docs/variables.md#global-scope)》 第 1 节最内层的绑定起作用，里层的绑定可以晚于外层：
 
 ```
-a |> time_limit = clock + 1000 |> b |> time_limit = inf |> c     # 只限 b
-a |> (time_limit = clock + 1000 |> b) |> c                     # 同上
-a |> time_limit = clock + 1000 |> b |> c                       # b、c 共用 1000 ms
-a |> time_limit = clock + 1000 |> (time_limit = inf |> b) |> c  # b 不限，c 限 1000 ms
+a |> time_limit = clock + 1000 |> b |> time_limit = unlimited |> c     # 只限 b
+a |> (time_limit = clock + 1000 |> b) |> c                           # 同上
+a |> time_limit = clock + 1000 |> b |> c                             # b、c 共用 1000 ms
+a |> time_limit = clock + 1000 |> (time_limit = unlimited |> b) |> c  # b 不限，c 限 1000 ms
 ```
 
 - 查时限的是 `mba` 的内置函数（《[化简库的内置函数](builtins.md)》 第 2 节）和 `mba.tn` 的 `timed`：过了截止时刻它们不运行，给回最后一个参数的值，计一次跳过。别的步骤（序列、赋值、`print`、`assert`、std 的 `if`、`first`、`union`、`filter`，`mba.tn` 的 `pipeline`、`simplify`、`smallest_first`、`within`）照常执行：`if` 照常算条件、运行一支，里面 `mba` 的函数各自给回最后一个参数的值。所以任何时候停下来结果都正确，`time_limit = 0` 之后 `simplify` 照常给出 `g` 并记下截断，`smallest_first` 照常把记下的最小的项放到前面。
@@ -80,7 +80,7 @@ a |> time_limit = clock + 1000 |> (time_limit = inf |> b) |> c  # b 不限，c �
 ## 4. 限值
 
 <a id="limits-check"></a>
-**上限的检查**：有上限的变量（`max_leaves` 最多 6）的上限不在 Rust 里，而是 `mba.tn` 的检查 `(def @inline (check_limits) ...)`：一串 `(assert (NAME <= CAP) "NAME is at most CAP")`。`simplify` 开始时执行它一次（`simplify` 读到的是读它时的定义，之后重新定义 `check_limits` 不影响 `simplify`）。赋值本身不检查；程序给的值超过上限（`inf` 也算超过）时 `simplify` 停下，返回这个错误（`max_leaves is at most 6`），所以 `--program` 的文件里的 `mba.max_leaves = 7` 在化简开始时报。管线里的赋值（`(max_leaves = 7 |> rewrite)`）不检查，超限的值交给 Rust，后果自负；需要时在赋值后面自己写 `check_limits` 或 `assert`。不经 `simplify` 直接调用 pass 的程序（`(parse num_type s) |> (prepass prepass_steps)`）也不检查。上限类变量（`split_runs`……）是 `inf` 就是不限；开关写 1 或 0（`use_relate = 0`、`prove_minimal = 1`）。
+**上限的检查**：有上限的变量（`max_leaves` 最多 6）的上限不在 Rust 里，而是 `mba.tn` 的检查 `(def @inline (check_limits) ...)`：一串 `(assert (NAME <= CAP) "NAME is at most CAP")`。`simplify` 开始时执行它一次（`simplify` 读到的是读它时的定义，之后重新定义 `check_limits` 不影响 `simplify`）。赋值本身不检查；程序给的值超过上限（`unlimited` 也算超过）时 `simplify` 停下，返回这个错误（`max_leaves is at most 6`），所以 `--program` 的文件里的 `mba.max_leaves = 7` 在化简开始时报。管线里的赋值（`(max_leaves = 7 |> rewrite)`）不检查，超限的值交给 Rust，后果自负；需要时在赋值后面自己写 `check_limits` 或 `assert`。不经 `simplify` 直接调用 pass 的程序（`(parse num_type s) |> (prepass prepass_steps)`）也不检查。上限类变量（`split_runs`……）是 `unlimited` 就是不限；开关写 1 或 0（`use_relate = 0`、`prove_minimal = 1`）。
 
 
 限值都是存数的普通全局变量，下表是它们的默认值和意思。`semi_leaves`（作参数传给 `semi_linear`，也在缓存键 `memo_key` 里）、`relate_leaves`（在缓存键 `memo_key` 里传给 `relate`）、`tiny_size`、`split_size`、`unclustered_*`、`unified_rewrites`、`cand_bit_splits`、`polish_rewrites`、`polish_wins` 由管线直接读；其余的经第 4.1 节的外部类型的值交给 pass。

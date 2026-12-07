@@ -63,7 +63,8 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 **`cand`** 不是内置函数，是 `mba.tn` 里的 `@inline` 函数，过了时限给出它收到的值（不论开关），用库里写的跳过函数 `timed`：
 
 ```
-time_limit = inf
+(def @inline (unlimited) 0xffffffffffffffff)
+time_limit = unlimited
 (def (past) clock >= time_limit)
 (extern (skip x:a) a)
 (def @inline (timed p) (if past skip p all_of))
@@ -82,12 +83,12 @@ time_limit = inf
 (def @inline (on_main d f g:[term]) g |> main |> (case some f none d))
 (def (smaller n:text p:[term]->[term] g)
   g |> (tag n trace
-    (old = all_of |> p |> (if ((on_main inf size) < (on_main inf size old)) id old all_of))))
+    (old = all_of |> p |> (if ((on_main unlimited size) < (on_main unlimited size old)) id old all_of))))
 (def (repeat_smaller n:num p:[term]->[term] g)
   g |> (if (n > 0)
     (old = all_of
      |> p
-     |> (if ((on_main inf size) < (on_main inf size old)) (repeat_smaller (n - 1) p) id all_of))
+     |> (if ((on_main unlimited size) < (on_main unlimited size old)) (repeat_smaller (n - 1) p) id all_of))
     id
     all_of))
 (def (repeat_then n:num p:[term]->[term] rest:[term]->[term] g:[term])
@@ -103,7 +104,7 @@ time_limit = inf
 (def (repeat n:num p:[term]->[term] g:[term]) g |> (repeat_then n p id))
 ```
 
-- `(repeat_then N p rest)` 重复 `p` 至多 `N` 次，第一个元素不再变化时停；第 `N` 次还在变时接着运行 `rest`（`N` 为 0 时直接运行 `rest`）。"不再变化"用 `same` 比较（结果为空时不算不变）。默认 `pipeline` 用它把各轮接起来：`(repeat_then 1 (first_round ...) (repeat_then (restarts - 1) (later ...) (repeat extra ...)))`，后面的轮只在前面的轮次数用完、结果还在变时运行。
+- `(repeat_then N p rest)` 重复 `p` 至多 `N` 次，第一个元素不再变化时停；第 `N` 次还在变时接着运行 `rest`（`N` 为 0 时直接运行 `rest`）。"不再变化"用 `same` 比较（结果为空时不算不变）。默认 `pipeline` 用它把各轮接起来：`(repeat_then 1 (first_round ...) (repeat_then (less_one restarts) (later ...) (repeat extra ...)))`，后面的轮只在前面的轮次数用完、结果还在变时运行。
 - `(repeat N p)` 是没有后续的 `repeat_then`。
 - `(smaller "NAME" p)` 运行 `p`，第一个元素严格变小才采用，否则返回收到的值；外面的 `tag` 记时间 `NAME/run`，采用时记 `NAME/won`、`NAME/gain`，来源改为 `NAME`。
 - `(repeat_smaller N p)` 重复 `p`，一轮让第一个元素变小就再来一轮，至多 `N` 轮；`N` 为 0 时不运行 `p`。
@@ -155,9 +156,9 @@ low = (newest = all_of |> low |> (best 1 id newest))
 - `main` 是模块 `mba` 里的宏 `(def @inline (main l) l |> (index 0))`，展开后给出 `a?`：`(main R)` 是 `R` 的第一个元素，单独作一步时是上一步输出的第一个元素；`R` 为空时是 none。`main |> (else t0)` 同 `(else t0 main)`；`(same (main R) main)`，在 `filter` 里 `(same (main R))`，两个空列表的 `(same (main R) main)` 是 0。
 - `(on_main D f R)`：模块 `mba` 里的宏 `(def @inline (on_main d f g:[term]) g |> main |> (case some f none d))`，`R` 第一个元素上的 `f`（`(on_main 0 size R)` 是它的大小），`R` 为空时是 `D`；不写 `R` 时读上一步的输出。
 
-默认管线在可能为空的地方都显式处理：`repeat_then` 比较 `((any 1) && (same (index 0 old) (index 0)))`，`smaller`、`repeat_smaller` 比较 `((on_main inf size) < (on_main inf size old))`，`pipeline` 写 `(printed && (any 1) && !(same (main input) main))`。
+默认管线在可能为空的地方都显式处理：`repeat_then` 比较 `((any 1) && (same (index 0 old) (index 0)))`，`smaller`、`repeat_smaller` 比较 `((on_main unlimited size) < (on_main unlimited size old))`，`pipeline` 写 `(printed && (any 1) && !(same (main input) main))`。
 
-变量（《[化简库的变量](variables.md)》）作操作数时读当前绑定的值：`(if rerun_input ...)`、`(repeat (restarts - 1) later)`、`(filter (size <= split_size))`。值参数（`repeat`、`repeat_smaller` 的次数、`best` 的个数）在调用时、函数运行之前求值；`retry` 的条件读 `a` 的结果；最后一个参数是列表的数值函数 `minimal` 在空列表上得 0。
+变量（《[化简库的变量](variables.md)》）作操作数时读当前绑定的值：`(if rerun_input ...)`、`(repeat (printed - 1) later)`、`(filter (size <= split_size))`。值参数（`repeat`、`repeat_smaller` 的次数、`best` 的个数）在调用时、函数运行之前求值；`retry` 的条件读 `a` 的结果；最后一个参数是列表的数值函数 `minimal` 在空列表上得 0。
 
 `t` 的线性区域有 5 个叶子、`max_leaves` 是默认的 6 时，`(print "B" (t |> (max_leaves = 3 |> (wide region_lims main))))` 和 `n = (t |> (max_leaves = 3 |> (wide region_lims main))) |> (print "B" n)` 都写 `B 1`：括号里的管线前面各步的赋值对最后给出数的一步也起作用。
 
@@ -177,7 +178,7 @@ low = (newest = all_of |> low |> (best 1 id newest))
 | `(polish p)` | `(polish p:[term]->[term] g:[term]) [term]`：对每个元素单独运行 `p`（每次是一次单独的运行），结果的第一个元素变小时替换 |
 | `(take_minimal lim)` | 第一个被证明最小的元素（`minimal`，证明的限值是 `minimal_lims`）；没有就原样返回 |
 | `reprint` | 每个元素打印成中缀再读回 |
-| `(new_counter n)` | 有 `n` 次的计数器（`counter`，预算）；`inf` 不限 |
+| `(new_counter n)` | 有 `n` 次的计数器（`counter`，预算）；`unlimited` 不限，写出时是 `counter(unlimited)`，别的写 `counter(n)` |
 | `(counter n from)` | 最多有 `from` 剩下的次数、至多 `n` 次的计数器；从它用掉一次时 `from` 也少一次 |
 | `(left c)` | 计数器 `c` 剩下的次数（数值函数） |
 | `(pre_done trace t0)` | 预处理的结尾：统计保留的元素，来源改为 `pre/来源`；`trace` 不为 0 时打印 `t0`（预处理开始时的项）的大小和保留的元素。第一个元素与开始时的项相同时换回 `t0` 里原来的写法，这一步写在 `mba.tn` 里：`(if (same (main t0) main) ((union (t0 \|> (on_main empty list.one)) id) \|> distinct) id all_of)` |
@@ -278,9 +279,9 @@ pass 的限值（《[化简库的变量](variables.md)》 第 4 节）是普通�
 | `polish_lims` | 2 个 `join_constants_*`、4 个 `join_linear_*`、3 个 `shift_cases_*`，`region_lims` | `polish_join_constants`、`polish_join_linear`、`polish_shift_cases` |
 | `minimal_lims` | 6 个 `minimal_*` | `minimal`、`take_minimal` |
 
-- 每种有一个构造函数 `(new_NAME_lims ...)`，按表里的顺序收字段：数（`inf` 照数读）和所含的值（`(new_tfunc_lims 3 7 24 256 proof_lims)`），声明在 `mba.tn` 末尾，参数名就是变量名。
+- 每种有一个构造函数 `(new_NAME_lims ...)`，按表里的顺序收字段：数（`unlimited` 照数读）和所含的值（`(new_tfunc_lims 3 7 24 256 proof_lims)`），声明在 `mba.tn` 末尾，参数名就是变量名。
 - `mba.tn` 为每种定义一个同名、不带参数的 `@inline` 函数，用变量调用构造函数（`(def @inline (tfunc_lims) (new_tfunc_lims tfunc_max_vars ... proof_lims))`），默认管线在 pass 的调用里写它（`(tfunc tfunc_lims)`）。所以 pass 看到调用时变量的值：程序里的定义（`mba.max_leaves = 5`）和管线里的赋值（`(tfunc_max_size = 2 |> (tfunc tfunc_lims))`）同别的全局变量一样生效。`check_limits` 查变量。
-- 值的相等（`same`）和缓存的键都用它的键：构造时算一次的、全部字段（含所含的值）的哈希。跨调用的缓存按它们读的值的键分开：`rebuild_table` 的结果按 `linear_lims`，`semi_linear` 的分组和成对的式子按 `semi_lims`，`lowbits` 的子项的值按 `lowbits_lims`，`wide_blocks` 的线程级缓存按 `block_lims`。`print` 写出各字段：`tfunc_lims(3, 7, 24, 256, proof_lims(64, 512, 255))`。
+- 值的相等（`same`）和缓存的键都用它的键：构造时算一次的、全部字段（含所含的值）的哈希。跨调用的缓存按它们读的值的键分开：`rebuild_table` 的结果按 `linear_lims`，`semi_linear` 的分组和成对的式子按 `semi_lims`，`lowbits` 的子项的值按 `lowbits_lims`，`wide_blocks` 的线程级缓存按 `block_lims`。`print` 写出各字段：`tfunc_lims(3, 7, 24, 256, proof_lims(64, 512, 255))`，字段是它的类型的最大值时写 `unlimited`。
 
 ## 5. 重建子项的函数
 
@@ -302,16 +303,16 @@ use_poly_mba = use_poly_mba && (on_main 0 mul) > 0
 t = all_of |> (best 1 rewrite (t |> use_clustered = 0 |> rewrite))
 
 # 另一种重建，只在它确实不同且更小时加进列表里
-t = all_of |> (union id (cand pre_halve_input "halve_input" (t |> (halve rewrite) |> (filter (!(same (main t)) && size < (on_main inf size t))) |> (rebuild rewrite))))
+t = all_of |> (union id (cand pre_halve_input "halve_input" (t |> (halve rewrite) |> (filter (!(same (main t)) && size < (on_main unlimited size t))) |> (rebuild rewrite))))
 
 # 条件满足时才改写，存下结果，后面再并进来
 b = (if (on_main 0 mixed) rewrite id all_of) |> (lowbits lowbits_lims) |> (union id b)
 
 # 变量存另一条管线的结果，收到的值原样传下去
-t = ((lowbits lowbits_lims) |> unshift) |> rewrite |> (filter (size < (on_main inf size t)))
+t = ((lowbits lowbits_lims) |> unshift) |> rewrite |> (filter (size < (on_main unlimited size t)))
 
 # 给一段步骤限时，到期后其中 mba 的函数给回最后一个参数的值，接着运行后面的
-(lowbits lowbits_lims) |> time_limit = clock + 500 |> (relate relate_lims memo_key rewrite) |> (tfunc tfunc_lims) |> time_limit = inf |> (finish rewrite)
+(lowbits lowbits_lims) |> time_limit = clock + 500 |> (relate relate_lims memo_key rewrite) |> (tfunc tfunc_lims) |> time_limit = unlimited |> (finish rewrite)
 
 # 只在这一段里改限值（`split_lims` 由 `split_runs` 等变量造出），值按上一步的输出算
 (split_runs = (on_main 0 vars) * 2 |> (split_bits split_lims (rebuild rewrite))) |> rewrite

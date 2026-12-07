@@ -36,8 +36,8 @@ crate `tenon-py`（目录 `tenon-lang/tenon-py/`，`tenon-lang` 的工作区成�
 
 | Tenon | Python |
 |---|---|
-| `num` | `int`；`inf`（2^64 - 1）是 `math.inf`：按值的类型转换，只有 std 的 `num` 的最大值是 `math.inf`，别的字载体的类型的同一个值是 `int`（程序的值的类型由 `Compiled` 给，`Session` 的由 `Reply::ty` 给；`Tagged` 带的值不知道类型，是 `int`） |
-| `f64`（载体 `float` 的值） | `float`，同一个值：`inf`、`-inf`、`NaN`、`-0.0` 也照原样（`1.0 / 0.0` 是 `math.inf`） |
+| `num`（载体 `word` 的值） | `int`，0 到 2^64 - 1（`0 - 1` 是 `18446744073709551615`） |
+| `f64`（载体 `float` 的值） | `float`，同一个值：`inf`、`-inf`、`nan`、`-0.0` 也照原样（`inf` 是 `math.inf`，`math.isnan(tenon.run("nan"))`） |
 | `text` | `str` |
 | `[X]` | `list` |
 | 元组 | `tuple` |

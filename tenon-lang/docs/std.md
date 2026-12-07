@@ -27,11 +27,11 @@ l = (list.concat (list.one 1) (list.one 2))     # [1, 2]
 - 作参数时只分两种（《[函数定义](functions.md#params)》 第 2 节）：**值参数**（不是函数类型的任何类型：`num`、`text`、外部类型、列表、`X?`、元组、类型变量）在调用时、函数运行之前求一次值（`index` 的下标、`assert` 的 `msg`），实参是任何给出这个类型的值的一项；**函数参数**（`p:[a]->[b]`、`c:a->num`、`f:a->b`）不求值，原样传进去，在函数里运行：只有一个参数、结果不是函数的函数类型，写在那里的一步是函数值，里面没写最后一个参数的调用读这个函数被给的值（《[求值](evaluation.md#model)》 第 0、5 节），给出数的（`filter`、`any`、`all`、`if` 的 `c:a->num`）和给出列表的一样按一步读，运算符表达式也是一步。任何位置的参数都可以是任何类型（`same` 的 `r:a?` 不是最后一个）。每个内置函数都一样：值参数由语言在调用时、实现运行之前按写出的顺序求好，实参是全局变量时直接读它的值；实现拿到的是这些值（按参数的位置）和函数参数的实参（闭包：写下的样子和所在的运行），不看值参数写成什么样。`print` 的 `x:a...` 由它按写法读出：先按写出的顺序求出全部实参，再逐个写出，不收函数值（《[函数定义](functions.md#function-values)》 第 8 节）。
 - 调用少写最后一个参数时由上一步的输出填入；也可以写出（《[函数定义](functions.md#calls-closures)》 第 3 节）。一个值怎样交给它由程序或库的接点定义按声明的类型选（《[求值](evaluation.md#choosing)》 第 3.2 节），所以实现只看到它声明的类型的值：那组接点下 `(extern @pure (index i:num l:[a]) a?)` 在 `l |> (index 0)` 里收整个列表，给出 1，`(extern @pure (one x:a) [a])` 在 `3 |> one` 里收 3，给出 `[3]`。返回类型写在最后；不写返回类型的声明（`(extern (print x:a...) where a: show)`、`(extern (assert c:num msg:text))`）没有返回值（同没有函数体的 `def`，《[函数定义](functions.md#def)》 第 1 节：头后面什么也没有，`extern` 在那里写结果类型，`def` 写函数体），作一步时原样传下收到的值；它们的最后一个参数同别的函数，没写时由上一步的输出填入（`1 |> print` 写 `1`；`1 |> assert` 把 `1` 填进 `msg:text`，检查报类型错误）。没有参数的声明（`(extern (empty) [a])`、`(extern (clock) num)`）是一个值，每次求值时调用它的代码；检查时不跑宿主的代码。
 - 声明前紧挨着的一行注释是它的说明。
-- 属性有 `@pure` 和 `@rust PATH`（上面）。`@pure`：同样的参数和变量的值给出同样的值，此外什么也不做（不打印、不读时钟、不改状态）。std 里带它的有：`num` 的 `inf !` 和 `eq`、`ord`、`arith` 的方法、`io` 的 `show` 的方法、`list` 的 `filter any all empty index distinct map flat_map filter_map one concat`、`pipe` 的 `id union same`、`f64` 的全部；`first`、`if`、`clock`、`print`、`assert` 不带。检查由它推出一个参数是不是纯的（《[求值](evaluation.md#model)》 第 0 节）：字面量、变量的读、元组、运算符、`@pure` 内置函数和函数体是纯的 `def` 的调用，参数也都是纯的；赋值、函数值的应用不算，`case` 的分支和每次展开的 `@inline` 函数体绑定的名字除外：它们各有自己的名字，只在这个参数里读（`(else 0 (index 0 l))` 是纯的）。宿主的库给自己的函数照同样的意思写 `@pure`。
+- 属性有 `@pure` 和 `@rust PATH`（上面）。`@pure`：同样的参数和变量的值给出同样的值，此外什么也不做（不打印、不读时钟、不改状态）。std 里带它的有：`num` 的 `inf nan !` 和 `eq`、`ord`、`arith` 的方法、`io` 的 `show` 的方法、`list` 的 `filter any all empty index distinct map flat_map filter_map one concat`、`pipe` 的 `id union same`、`f64` 的全部；`first`、`if`、`clock`、`print`、`assert` 不带。检查由它推出一个参数是不是纯的（《[求值](evaluation.md#model)》 第 0 节）：字面量、变量的读、元组、运算符、`@pure` 内置函数和函数体是纯的 `def` 的调用，参数也都是纯的；赋值、函数值的应用不算，`case` 的分支和每次展开的 `@inline` 函数体绑定的名字除外：它们各有自己的名字，只在这个参数里读（`(else 0 (index 0 l))` 是纯的）。宿主的库给自己的函数照同样的意思写 `@pure`。
 - 参数前可以写属性 `@tail`：内置函数的结果就是调用这个函数参数得到的值，`(extern (if c:a->num @tail p:a->b @tail q:a->b x:a) b)`。实现只给出调用哪一个参数、交给它什么值（给出 `Tail` 的有类型的宿主函数，《[宿主怎样登记](host.md)》 第 3 节），由调用内置函数的代码去调用它，所以调用在尾位置时，选中的参数的实参也在尾位置，在那里调用自己的 `def` 不算层（《[函数定义](functions.md#redefinition-recursion)》 第 6 节）。只能写在结果类型就是内置函数的结果类型的函数参数上：写在值参数上报 `f: @tail n: only a function parameter is @tail, and n is a value`，函数参数的结果类型不同报 `f: @tail p: a @tail parameter gives what the function gives, and p gives another type`，别的参数属性报 `f: unknown attribute @tails of a parameter; known: @tail`，trait 的方法的参数不带属性。std 里带它的只有 `if` 的 `p`、`q`。
-- **运算符**：名字是运算符名的函数只照《[表达式](expressions.md#operators)》 第 1 节写成中缀或前缀（`!` 写在前面，`@prefix`），不能按名字调用（`(+ 1 2)` 报错）；它们和别的函数一样按名字查找。std 的都是模块 `num` 的（第 5 节），级别和结合由 `num` 的声明项给出。名字是运算符名的函数没有最后一个参数（调用写出全部操作数）：中缀的恰好两个，前缀的恰好一个；`extern` 的运算符的每个操作数是值参数、写一次（`+: an operator declared extern takes values, each written once`），并且写 `@rust PATH`。`@inline` 定义的运算符可以有函数参数，它读所在这一步的值（《[求值](evaluation.md#operator-reading)》 第 5 节）：`&&`、`||` 是 `if` 上的定义，后面的操作数是函数参数，只在 `if` 选中的分支里求值——从左到右，结果一旦确定（`&&` 遇到 0、`||` 遇到非 0）就不再求后面的（短路，来自 `if`，核心没有短路的规则）。运行时，运算符的调用是普通的内置函数调用：`!` 调用它的 `extern`，`&&`、`||` 展开成 `if` 的调用，`== < + - * /` 调用检查给方法定下的实现，字典已知、实现是不收字典的 `extern` 时直接调用它，不经字典。它们的代码是有类型的宿主函数（第 1.2 节）；进程里参数和结果都是字的经字快路径直接在字上算，操作数是字面量、变量或嵌套的这种调用时不分配（《[宿主怎样登记](host.md)》 第 3 节）；`!= > <= >=` 的展开在操作数是字面量、变量或纯的调用时把它们放进函数体，也落在这种调用上。
+- **运算符**：名字是运算符名的函数只照《[表达式](expressions.md#operators)》 第 1 节写成中缀或前缀（`!` 和前缀的 `-` 写在前面，`@prefix`），不能按名字调用（`(+ 1 2)` 报错）；它们和别的函数一样按名字查找。std 的都是模块 `num` 的（第 5 节），级别和结合由 `num` 的声明项给出。名字是运算符名的函数没有最后一个参数（调用写出全部操作数）：中缀的恰好两个，前缀的恰好一个；`extern` 的运算符的每个操作数是值参数、写一次（`+: an operator declared extern takes values, each written once`），并且写 `@rust PATH`。`@inline` 定义的运算符可以有函数参数，它读所在这一步的值（《[求值](evaluation.md#operator-reading)》 第 5 节）：`&&`、`||` 是 `if` 上的定义，后面的操作数是函数参数，只在 `if` 选中的分支里求值——从左到右，结果一旦确定（`&&` 遇到 0、`||` 遇到非 0）就不再求后面的（短路，来自 `if`，核心没有短路的规则）。运行时，运算符的调用是普通的内置函数调用：`!` 调用它的 `extern`，`&&`、`||` 展开成 `if` 的调用，`== < <= + - * /` 和前缀的 `-` 调用检查给方法定下的实现，字典已知、实现是不收字典的 `extern` 时直接调用它，不经字典。它们的代码是有类型的宿主函数（第 1.2 节）；进程里参数和结果都是字的经字快路径直接在字上算，操作数是字面量、变量或嵌套的这种调用时不分配（《[宿主怎样登记](host.md)》 第 3 节）；`!= > >=` 的展开在操作数是字面量、变量或纯的调用时把它们放进函数体，也落在这种调用上。
 - `extern` 只能写在语言和宿主登记的源里，写在导入的文件或管线里报错。赋值不是函数，没有声明。
-- 实现按全名对上声明，经同一个登记表：std 的由模块 `std` 的库 `std` 登记（`list.index`、`pipe.if`、`num.(ord num).<`……，也给出条件是不是 0、`num`、`text` 的名字），宿主的由宿主的库登记（《[宿主怎样登记](host.md)》）。核心只经登记表读代码，不叫 `num`、`text` 的名字。`eq`、`show` 的实现默认不是结构化的，是的由源在 `impl` 项上标 `@structural`（std 标了 `(eq num)`、`(eq f64)`、`(eq text)`、`(eq [a])`、`(eq a?)`、`(show text)`；`num` 的 `show` 把最大的数写成 `inf`，不标，《[trait 和实现](traits.md)》 第 2、7 节）；字面量照它的类型的 `show` 的实现写出，核心经 trait 找这个实现，不按名字；元组的位置用拆开绑定读出，不经内置函数（《[元组](tuples.md#reading)》 第 2 节）。
+- 实现按全名对上声明，经同一个登记表：std 的由模块 `std` 的库 `std` 登记（`list.index`、`pipe.if`、`num.(ord num).<`……，也给出条件是不是 0、`num`、`text` 的名字），宿主的由宿主的库登记（《[宿主怎样登记](host.md)》）。核心只经登记表读代码，不叫 `num`、`text` 的名字。`eq`、`show` 的实现默认不是结构化的，是的由源在 `impl` 项上标 `@structural`（std 标了 `(eq num)`、`(eq f64)`、`(eq text)`、`(eq [a])`、`(eq a?)`、`(show num)`、`(show text)`，《[trait 和实现](traits.md)》 第 2、7 节）；字面量照它的类型的 `show` 的实现写出，核心经 trait 找这个实现，不按名字；元组的位置用拆开绑定读出，不经内置函数（《[元组](tuples.md#reading)》 第 2 节）。
 
 解析照签名读参数：值参数是一项，读法同赋值的右边（数、字符串、名字、元组、括号里的调用或管线；运算符表达式也是一项，`l |> (filter inc > 2)` 是 `l |> (filter (inc > 2))`，给出 `[2]`），函数参数 `p:A->B...` 是零个或多个步骤，其他函数参数各是一项（含 `|>` 的管线写在括号里，《[词法和语法](syntax.md#precedence)》 第 5 节）。位置、参数个数和类型的检查都照签名做（《[检查与警告](errors.md)》），报错时附上签名。
 
@@ -58,7 +58,7 @@ l = (list.concat (list.one 1) (list.one 2))     # [1, 2]
 <a id="rt"></a>
 ### 1.2 std 的 Rust 函数
 
-std 的源声明的 Rust 函数和 Rust trait 在公开的模块 `tenon_lang::std` 里，每个 std 模块一个子模块（`tenon_lang::std::num`、`io`、`list`、`pipe`、`time`，`f64` 的是 `tenon_lang::std::float`，`f64` 的运算符和 `show` 的实现也在那里），同一个模块里还有 std 的登记 `tenon_lang::std::library()`。std 的 Rust 同宿主一样只用 crate 公开的名字，用 `tenon_lang::rt`（编译成 Rust 的代码的运行时）也只用它的 `pub` 项（扫描测试 `std_surface`，《[宿主怎样登记](host.md)》 开头）。它们都是有类型的宿主函数（《[宿主怎样登记](host.md)》 第 3 节），声明是多态的就是泛型的，函数参数和约束的字典也是泛型的类型参数：函数参数 `&S`（`S: Step<A, B>`）、`&C`（`C: Cond<A>`）、`&[S]`（`tenon_lang::std::list::map<A, B, S: Step<A, B>>(cx: &Cx, f: &S, l: Vec<A>)`），字典（`tenon_lang::std::list::distinct<A, E: Eq<A>>(cx: &Cx, eq: &E, l: Vec<A>)`，`(impl (eq [a]) ...)` 的 `tenon_lang::std::num::eq_list<A, E: Eq<A>>(cx, eq, x: &[A], y: &[A])`），`print` 收 `&[&dyn Apply<Arc<str>>]`，`assert` 是 `assert(c: bool, msg: &str)`（`msg` 是文本，没写时由上一步的输出填入）。编译成 Rust 的代码按自己的类型和生成的字典类型调用它们，同宿主的函数；进程里它们在 `Value`、`RunDict`、`RunStep`、`RunCond` 上实例化后由 `typed!` 登记（`tenon_lang::std::pipe::id::<Value>`、`tenon_lang::std::list::distinct::<Value, RunDict>`、`tenon_lang::std::list::map::<Value, Value, RunStep<Value, Value>>`）。trait 的 Rust trait 是 `tenon_lang::std::num::Eq`、`Ord`、`Arith`，`tenon_lang::std::io::Show`，std 用 `run_dict!` 为 `RunDict` 实现它们。结构化的实现在源里标 `@structural`（`num.tn`、`io.tn`），std 的 Rust 不另标。运算符的代码也在这里：`num` 的 `== < + - * /` 的实现是 `tenon_lang::std::num::eq_num`、`less_num`、`add`、`sub`、`mul`、`div`（`u64` 上的普通函数），`!` 是 `tenon_lang::std::num::not`；`&&`、`||` 是 `if`（`tenon_lang::std::pipe::if_then`）上的 `@inline` 定义，没有自己的 Rust 函数。
+std 的源声明的 Rust 函数和 Rust trait 在公开的模块 `tenon_lang::std` 里，每个 std 模块一个子模块（`tenon_lang::std::num`、`io`、`list`、`pipe`、`time`，`f64` 的是 `tenon_lang::std::float`，`f64` 的运算符和 `show` 的实现也在那里），同一个模块里还有 std 的登记 `tenon_lang::std::library()`。std 的 Rust 同宿主一样只用 crate 公开的名字，用 `tenon_lang::rt`（编译成 Rust 的代码的运行时）也只用它的 `pub` 项（扫描测试 `std_surface`，《[宿主怎样登记](host.md)》 开头）。它们都是有类型的宿主函数（《[宿主怎样登记](host.md)》 第 3 节），声明是多态的就是泛型的，函数参数和约束的字典也是泛型的类型参数：函数参数 `&S`（`S: Step<A, B>`）、`&C`（`C: Cond<A>`）、`&[S]`（`tenon_lang::std::list::map<A, B, S: Step<A, B>>(cx: &Cx, f: &S, l: Vec<A>)`），字典（`tenon_lang::std::list::distinct<A, E: Eq<A>>(cx: &Cx, eq: &E, l: Vec<A>)`，`(impl (eq [a]) ...)` 的 `tenon_lang::std::num::eq_list<A, E: Eq<A>>(cx, eq, x: &[A], y: &[A])`），`print` 收 `&[&dyn Apply<Arc<str>>]`，`assert` 是 `assert(c: bool, msg: &str)`（`msg` 是文本，没写时由上一步的输出填入）。编译成 Rust 的代码按自己的类型和生成的字典类型调用它们，同宿主的函数；进程里它们在 `Value`、`RunDict`、`RunStep`、`RunCond` 上实例化后由 `typed!` 登记（`tenon_lang::std::pipe::id::<Value>`、`tenon_lang::std::list::distinct::<Value, RunDict>`、`tenon_lang::std::list::map::<Value, Value, RunStep<Value, Value>>`）。trait 的 Rust trait 是 `tenon_lang::std::num::Eq`、`Ord`、`Arith`，`tenon_lang::std::io::Show`，std 用 `run_dict!` 为 `RunDict` 实现它们。结构化的实现在源里标 `@structural`（`num.tn`、`io.tn`），std 的 Rust 不另标。运算符的代码也在这里：`num` 的 `== < <= + - * /` 和前缀 `-` 的实现是 `tenon_lang::std::num::eq_num`、`less_num`、`le_num`、`add`、`sub`、`mul`、`div`、`neg`（`u64` 上的普通函数，算术回绕），`!` 是 `tenon_lang::std::num::not`；`&&`、`||` 是 `if`（`tenon_lang::std::pipe::if_then`）上的 `@inline` 定义，没有自己的 Rust 函数。
 
 <a id="opt"></a>
 ## 2. 模块 opt
@@ -103,7 +103,7 @@ l |> (index 1) |> (else 0)       # 2
 | `(filter C)` | 对每个元素单独求 `C`，只保留成立的 | 保持原来的顺序；空列表给出空列表 |
 | `(any C)`、`(all C)` | 有一个元素单独满足 `C`；列表不空，且每个元素都单独满足（《[表达式](expressions.md#numeric-functions)》 第 3 节） | 空列表上都得 0；`(any 1)` 就是“列表不空” |
 | `empty` | 空列表，一个值；类型 `[a]` 由用它的地方定 | — |
-| `(index I R)` | `R` 的第 `I` 个（从 0 起）元素，给出 `a?`（《[表达式](expressions.md#numeric-functions)》 第 3 节） | `I` 为 `inf` 或超出时是 none |
+| `(index I R)` | `R` 的第 `I` 个（从 0 起）元素，给出 `a?`（《[表达式](expressions.md#numeric-functions)》 第 3 节） | `I` 超出时是 none |
 | `distinct` | 去掉重复的元素，每个留第一次出现的（相等照元素的类型的 `eq`，《[值、类型和管线](pipeline.md#equality-printing)》 第 5 节）。语言的其他函数都不去重 | 保持第一次出现的先后 |
 | `(map f)` | 对每个元素调用 `f`，结果按原来的顺序；`f` 给出列表时它是结果的一个元素，不接起来。普通函数：`f` 由 `map` 自己对每个元素调用，不经接点 | 空列表给出空列表 |
 | `(flat_map f)` | 对每个元素调用 `f`，给出的列表按原来的顺序接起来 | 空列表给出空列表 |
@@ -166,49 +166,53 @@ l |> (if (any (id > 1)) (map inc) id)            # [2, 3]
 (infix none 4 == != < <= > >=)
 (infix left 5 + -)
 (infix left 6 * /)
+(prefix 7 -)
+(extern @pure (num.inf) f64)
+(extern @pure (num.nan) f64)
 (extern @prefix @pure (num.! a:num) num)
 (trait @equality (eq a) @pure (== x:a y:a) num)
-(trait @order (ord a) @pure (< x:a y:a) num)
-(trait (arith a) @pure (+ x:a y:a) a @pure (- x:a y:a) a @pure (* x:a y:a) a @pure (/ x:a y:a) a)
+(trait @order (ord a) @pure (< x:a y:a) num @pure (<= x:a y:a) num)
+(trait (arith a) @pure (+ x:a y:a) a @pure (- x:a y:a) a @pure (* x:a y:a) a @pure (/ x:a y:a) a @prefix @pure (- x:a) a)
 (impl @structural (eq num) (extern @pure (== x:num y:num) num))
 (impl @structural (eq f64) (extern @pure (== x:f64 y:f64) num))
 (impl @structural (eq text) (extern @pure (== x:text y:text) num))
 (impl @structural (eq [a]) (extern @pure (== x:[a] y:[a]) num where a: eq))
 (impl @structural (eq a?) (extern @pure (== x:a? y:a?) num where a: eq))
-(impl (ord num) (extern @pure (< x:num y:num) num))
-(impl (ord f64) (extern @pure (< x:f64 y:f64) num))
-(impl (ord text) (extern @pure (< x:text y:text) num))
+(impl (ord num) (extern @pure (< x:num y:num) num) (extern @pure (<= x:num y:num) num))
+(impl (ord f64) (extern @pure (< x:f64 y:f64) num) (extern @pure (<= x:f64 y:f64) num))
+(impl (ord text) (extern @pure (< x:text y:text) num) (extern @pure (<= x:text y:text) num))
 (impl (arith num)
   (extern @pure (+ x:num y:num) num)
   (extern @pure (- x:num y:num) num)
   (extern @pure (* x:num y:num) num)
-  (extern @pure (/ x:num y:num) num))
+  (extern @pure (/ x:num y:num) num)
+  (extern @prefix @pure (- x:num) num))
 (impl (arith f64)
   (extern @pure (+ x:f64 y:f64) f64)
   (extern @pure (- x:f64 y:f64) f64)
   (extern @pure (* x:f64 y:f64) f64)
-  (extern @pure (/ x:f64 y:f64) f64))
-@inline (num.inf)
+  (extern @pure (/ x:f64 y:f64) f64)
+  (extern @prefix @pure (- x:f64) f64))
 @inline (num.!= x y)
 @inline (num.&& a b)
 @inline (num.|| a b)
 @inline (num.> x y)
-@inline (num.<= x y)
 @inline (num.>= x y)
 ```
 
-- `num`：非负整数和比它们都大的 `inf`；`(literal integer num)` 让它是不带后缀的整数字面量的类型（《[词法和语法](syntax.md#literals)》 第 8 节），值是核心读出的 `u64`，直接用。
-- `f64`：IEEE 754 的双精度浮点数，载体 `float`；`(literal float f64)` 让它是不带后缀的浮点字面量（`1.5`、`2.0e-3`）的类型，值是核心读出的 `f64`，直接用。运算照 IEEE 754：`+ - * /` 按 IEEE 舍入，除以 0 给出 `inf`、`-inf`，`0.0 / 0.0` 给出 `NaN`，都不是错误；`==` 照 IEEE 比较：`NaN` 和谁（连它自己）都不相等，`0.0 == -0.0` 是 1；`(eq f64)` 标 `@structural`，所以 `Value::same`、`distinct`、`same`、`first` 和备忘的比较用的是同一个相等，没有按位的相等（`distinct` 留下每个 `NaN`，把 `0.0`、`-0.0` 当作一个）。`<` 在有 `NaN` 时给出 0。`!= > <= >=` 照上面的 `@inline` 定义写成 `==`、`<`，所以和 `NaN` 比较时 `==`、`<`、`>` 给出 0，`!=` 给出 1，`<=`、`>=`（`!(y < x)`、`!(x < y)`）给出 1，和 IEEE 的 `<=`、`>=` 不同。`num` 和 `f64` 不混算：`1 + 1.5` 是检查错误 `1 + 1.5 has operands of two types: num and f64`，`1.5 == 1` 报 `1.5 == 1 compares f64 and num`；两者之间只经模块 `f64` 的函数显式转换（第 8 节）。没有取负的运算符，负数写 `0.0 - x`。代码是 `tenon_lang::std::float` 的有类型宿主函数。
-- 运算符的声明：`||` 1、`&&` 2、`!` 3（前缀）、比较 4（不结合，`a < b < c` 是错误）、`+ -` 5、`* /` 6，都左结合；`!a < b` 是 `!(a < b)`，`!a && b` 是 `(!a) && b`（《[词法和语法](syntax.md#fixity)》 第 7 节）。打开 `num` 的源（每个程序）从开头起看得见它们，另一个看得见的声明给同一个符号是错误。`inf` 是没有参数的 `@inline` 定义 `(def @inline (inf) 0xffffffffffffffff)`，即最大的 `u64`，算术把它当作 +∞，作次数、上限时是不限（《[变量与作用域](variables.md#global-values)》 第 2 节）。宿主要这个值时用 std 的 Rust 常数 `tenon_lang::std::num::INF`。
+- `num`：0 到 2^64 - 1 的整数，算术模 2^64 回绕，没有无穷（不限由库定义，《[变量与作用域](variables.md#global-values)》 第 2 节）；`(literal integer num)` 让它是不带后缀的整数字面量的类型（《[词法和语法](syntax.md#literals)》 第 8 节），值是核心读出的 `u64`，直接用。
+- `f64`：IEEE 754 的双精度浮点数，载体 `float`；`(literal float f64)` 让它是不带后缀的浮点字面量（`1.5`、`2.0e-3`）的类型，值是核心读出的 `f64`，直接用。运算照 IEEE 754：`+ - * /` 按 IEEE 舍入，除以 0 给出 `inf`、`-inf`，`0.0 / 0.0` 给出 `nan`，都不是错误；前缀的 `-` 翻转符号（`-0.0` 是负零）；`==` 照 IEEE 比较：`nan` 和谁（连它自己）都不相等，`0.0 == -0.0` 是 1；`(eq f64)` 标 `@structural`，所以 `Value::same`、`distinct`、`same`、`first` 和备忘的比较用的是同一个相等，没有按位的相等（`distinct` 留下每个 `nan`，把 `0.0`、`-0.0` 当作一个）。`<`、`<=` 在有 `nan` 时给出 0，所以和 `nan` 比较时 `== < <= > >=` 都给出 0，`!=` 给出 1，同 IEEE。`num` 和 `f64` 不混算：`1 + 1.5` 是检查错误 `1 + 1.5 has operands of two types: num and f64`，`1.5 == 1` 报 `1.5 == 1 compares f64 and num`；两者之间只经模块 `f64` 的函数显式转换（第 8 节）。代码是 `tenon_lang::std::float` 的有类型宿主函数。
+- 运算符的声明：`||` 1、`&&` 2、`!` 3（前缀）、比较 4（不结合，`a < b < c` 是错误）、`+ -` 5、`* /` 6，都左结合，`-` 7（前缀）；`!a < b` 是 `!(a < b)`，`!a && b` 是 `(!a) && b`，`-a * b` 是 `(-a) * b`（《[词法和语法](syntax.md#fixity)》 第 7 节）。打开 `num` 的源（每个程序）从开头起看得见它们，另一个看得见的声明给同一个符号（同为中缀或同为前缀）是错误。
+- `inf`、`nan`：`f64` 的 +∞（比别的 `f64` 都大，`-inf` 是 −∞）和 NaN（和谁都不相等，连它自己；也是 `0.0 / 0.0`），没有参数的 `extern`（`tenon_lang::std::float::inf`、`nan`）。
 - `! && ||`：条件，得 1 或 0；`&&`、`||` 从左到右短路（第 1 节）。`!` 和 `eq`、`ord`、`arith` 的 `num`、`text` 实现的代码是 `tenon_lang::std::num` 的有类型宿主函数（第 1.2 节，`f64` 的在 `tenon_lang::std::float`），同别的内置函数一样调用。
 - `&&`、`||` 是 `if` 上的 `@inline` 定义：`(def @inline (&& a b) (if (a == 0) 0 (if b 1 0 a) a))`、`(def @inline (|| a b) (if (a == 0) (if b 1 0 a) 1 a))`；`b` 读所在这一步的值，不读 `if` 交给它的 `a`（《[求值](evaluation.md#operator-reading)》 第 5 节）。
-- trait `eq`、`ord`、`arith` 和它们的实现，元组的 `eq`、`ord` 由语言的规则给出：《[trait 和实现](traits.md#builtin-traits)》 第 7 节。`@equality`、`@order` 标出核心用的那两个 trait（`==`、`distinct`、`same`、`first` 用 `eq`，`<` 用 `ord`）。
-- `!= > <= >=` 是 `@inline` 定义：`(def @inline (!= x y) !(x == y))`、`(def @inline (> x y) y < x)`、`(def @inline (<= x y) !(y < x))`、`(def @inline (>= x y) !(x < y))`。
-- 各运算给出什么（饱和、除以 0、`inf`）见《[表达式](expressions.md#arithmetic)》 第 2 节；运算符表达式怎样读见同一文件第 1 节。
+- trait `eq`、`ord`、`arith` 和它们的实现，元组的 `eq`、`ord` 由语言的规则给出：《[trait 和实现](traits.md#builtin-traits)》 第 7 节。`@equality`、`@order` 标出核心用的那两个 trait（`==`、`distinct`、`same`、`first` 用 `eq`，`<`、`<=` 用 `ord`）。
+- `!= > >=` 是 `@inline` 定义：`(def @inline (!= x y) !(x == y))`、`(def @inline (> x y) y < x)`、`(def @inline (>= x y) y <= x)`。
+- 各运算给出什么（回绕、除以 0）见《[表达式](expressions.md#arithmetic)》 第 2 节；运算符表达式怎样读见同一文件第 1 节。
 
 ```
-(print (5 - 7) (7 / 0) (inf + 1) (1 < 2 && 2 < 3))   # 0 inf inf 1
-l |> (id != 1)                                         # [0, 1]
+(print (5 - 7) (7 / 0) (-1) (1 < 2 && 2 < 3))   # 18446744073709551614 18446744073709551615 18446744073709551615 1
+l |> (id != 1)                                   # [0, 1]
 ```
 
 <a id="io"></a>
@@ -223,7 +227,7 @@ l |> (id != 1)                                         # [0, 1]
 (extern (io.print x:a...) where a: show)
 (extern (io.assert c:num msg:text))
 (trait @display (show a) @pure (show x:a) text)
-(impl (show num) (extern @pure (show x:num) text))
+(impl @structural (show num) (extern @pure (show x:num) text))
 (impl (show f64) (extern @pure (show x:f64) text))
 (impl @structural (show text) (extern @pure (show x:text) text))
 (impl (show [a]) (extern @pure (show x:[a]) text where a: show))
@@ -234,16 +238,16 @@ l |> (id != 1)                                         # [0, 1]
 |---|---|
 | `text` | 文本；`(literal string text io.of_literal)` 让它是字符串字面量的类型 |
 | `of_literal` | 字符串字面量的转换：程序开始时把每个字符串字面量去掉转义后的内容变成文本（`tenon_lang::std::io::of_literal`，收 `&str`）；参数标 `@literal`，程序不能调用（《[词法和语法](syntax.md#literals)》 第 8 节） |
-| `(print X ...)` | 没有返回值：先按写出的顺序求出各个值，再逐个照它的类型的 `show` 写出（《[trait 和实现](traits.md#builtin-traits)》 第 7 节），用空格隔开、换行结尾写到运行的输出口（`Cx::output`，《[宿主怎样登记](host.md)》 第 4、6 节；宿主没给时是 stderr），收到的值原样传下。每个值：表达式照 `num` 参数求值，写成数（`inf` 写 `inf`）；文本原样；变量和步骤（调用、括号里的管线）按它的值写（《[值、类型和管线](pipeline.md#equality-printing)》 第 5 节）：列表写成 `[a, b, ...]`，一个元素只写那个元素，none 写 `none`，别名的值照它的 `show`；单独写的函数名照《[求值](evaluation.md#bare-names)》 第 4 节的规则：只少最后一个参数、又有上一步的输出时求值，写出结果（在列表上 `l \|> (print inc)` 照接点的规则 map，写 `[2, 3]`）；否则（程序顶层开头没有上一步的输出、还少别的参数）是函数值，函数类型没有 `show`，检查报错（`print writes inc: num->num has no show: function values have no impls`；函数变量、给出函数值或含函数值的值的写法也一样）；别的名字照表达式读，不是变量、函数的名字是未知的名字（`unknown name zzz`） |
+| `(print X ...)` | 没有返回值：先按写出的顺序求出各个值，再逐个照它的类型的 `show` 写出（《[trait 和实现](traits.md#builtin-traits)》 第 7 节），用空格隔开、换行结尾写到运行的输出口（`Cx::output`，《[宿主怎样登记](host.md)》 第 4、6 节；宿主没给时是 stderr），收到的值原样传下。每个值：表达式照 `num` 参数求值，写成十进制的数；文本原样；变量和步骤（调用、括号里的管线）按它的值写（《[值、类型和管线](pipeline.md#equality-printing)》 第 5 节）：列表写成 `[a, b, ...]`，一个元素只写那个元素，none 写 `none`，别名的值照它的 `show`；单独写的函数名照《[求值](evaluation.md#bare-names)》 第 4 节的规则：只少最后一个参数、又有上一步的输出时求值，写出结果（在列表上 `l \|> (print inc)` 照接点的规则 map，写 `[2, 3]`）；否则（程序顶层开头没有上一步的输出、还少别的参数）是函数值，函数类型没有 `show`，检查报错（`print writes inc: num->num has no show: function values have no impls`；函数变量、给出函数值或含函数值的值的写法也一样）；别的名字照表达式读，不是变量、函数的名字是未知的名字（`unknown name zzz`） |
 | `(assert C "MSG")` | 没有返回值：求一次 `C`，不是 0 时收到的值原样传下；是 0 时这次运行以错误 `MSG` 结束（运行时错误，和其他错误一样返回，不 panic，《[检查与警告](errors.md#runtime)》） |
-| `show` | trait `show` 的方法：值的写法，`print` 和程序的值用它（《[trait 和实现](traits.md#builtin-traits)》 第 7 节）。`num` 的实现把 `inf` 写成 `inf`；`f64` 的见下；元组的由语言的规则给出，写成 `(a, b, ...)` |
+| `show` | trait `show` 的方法：值的写法，`print` 和程序的值用它（《[trait 和实现](traits.md#builtin-traits)》 第 7 节）。`num` 的实现写十进制（最大的数写 `18446744073709551615`）；`f64` 的见下；元组的由语言的规则给出，写成 `(a, b, ...)` |
 
 ```
 l |> (print "l" l (show 3)) |> (assert (any 1) "empty")    # 写 l [1, 2] 3，给出 [1, 2]
 (print "x") |> (assert 0 "stop")                          # 写 x，运行以错误 stop 结束
 ```
 
-- `f64` 的 `show` 写出读回来是同一个值的最短的文本，总带小数点，所以读回来还是浮点字面量：取 Rust 的 `{:?}`（最短的能读回的十进制数字；绝对值小于 `1.0e-4` 或不小于 `1.0e16` 时写指数），它在指数前没有小数点时（`1e20`、`1e-7`）补上 `.0`：`1.0`、`0.1`、`1000000000000000.0`、`1.0e16`、`1.0e20`、`1.0e-5`、`1.5e300`、`5.0e-324`；`-0.0` 写 `-0.0`。无穷和 NaN 写 `inf`、`-inf`、`NaN`，负数带 `-`；这几种读回来不是浮点字面量（`inf` 是 `num` 的，没有负的字面量）。不标 `@structural`。
+- `f64` 的 `show` 写出读回来是同一个值的最短的文本，总带小数点，所以读回来还是浮点字面量：取 Rust 的 `{:?}`（最短的能读回的十进制数字；绝对值小于 `1.0e-4` 或不小于 `1.0e16` 时写指数），它在指数前没有小数点时（`1e20`、`1e-7`）补上 `.0`：`1.0`、`0.1`、`1000000000000000.0`、`1.0e16`、`1.0e20`、`1.0e-5`、`1.5e300`、`5.0e-324`；`-0.0` 写 `-0.0`。无穷和 NaN 写 `inf`、`-inf`、`nan`，负数带 `-`；这几种读回来也是同一个值：`-1.5` 是前缀的 `-` 作用在 `1.5` 上，`-inf` 作用在 `inf` 上，`nan` 是 `num` 的 `nan`（第 5 节）。不标 `@structural`。
 
 <a id="time"></a>
 ## 7. 模块 time
@@ -257,11 +261,9 @@ l |> (print "l" l (show 3)) |> (assert (any 1) "empty")    # 写 l [1, 2] 3，�
 <a id="f64"></a>
 ## 8. 模块 f64
 
-浮点数的无穷、NaN 和它与 `num` 之间的转换。类型 `f64`、它的字面量和运算符在 `num`、`io` 里（第 5、6 节），每个程序都看得见；这个模块没有库打开（它的 `round` 等短名会和程序自己的定义冲突，《[名字和模块](modules.md#lookup)》 第 4 节），程序写 `(import "f64")` 后用短名，或 `(import @qualified "f64")` 后写全名 `f64.round`；都不写时写 `infinity` 报 `unknown name infinity; infinity is f64.infinity, which this program does not import: (import "f64")`。Rust 代码在 `tenon_lang::std::float`（源写 `(rust tenon_lang::std::float)`：Rust 的模块名 `f64` 会遮住原生类型 `f64`）。
+浮点数和 `num` 之间的转换。类型 `f64`、它的字面量、运算符和 `inf`、`nan` 在 `num`、`io` 里（第 5、6 节），每个程序都看得见；这个模块没有库打开（它的 `round` 等短名会和程序自己的定义冲突，《[名字和模块](modules.md#lookup)》 第 4 节），程序写 `(import "f64")` 后用短名，或 `(import @qualified "f64")` 后写全名 `f64.round`；都不写时写 `round` 报 `unknown name round; round is f64.round, which this program does not import: (import "f64")`。Rust 代码在 `tenon_lang::std::float`（源写 `(rust tenon_lang::std::float)`：Rust 的模块名 `f64` 会遮住原生类型 `f64`）。
 
 ```
-(extern @pure (f64.infinity) f64)
-(extern @pure (f64.nan) f64)
 (extern @pure (f64.float n:num) f64)
 (extern @pure (f64.trunc x:f64) num)
 (extern @pure (f64.round x:f64) num)
@@ -271,14 +273,12 @@ l |> (print "l" l (show 3)) |> (assert (any 1) "empty")    # 写 l [1, 2] 3，�
 
 | 函数 | 含义 |
 |---|---|
-| `infinity` | +∞（`show` 写 `inf`）；`0.0 - infinity` 是 −∞。`inf` 是 `num` 的，不是它 |
-| `nan` | NaN（`show` 写 `NaN`），也是 `0.0 / 0.0` |
-| `(float N)` | 离 `N` 最近的 `f64`（`9007199254740993` 给出 `9007199254740992.0`）；`inf` 是 +∞，所以给出 `infinity` |
-| `(trunc X)` | 向 0 取整成 `num`，饱和：负数和 NaN 给出 0，+∞ 和不小于 2^64 的值给出 `inf`（`trunc 1.844674407370955e19` 是 `18446744073709549568`）。不报错 |
-| `(round X)` | 取最近的整数，正好一半时离 0 远的那个（`2.5` 给 3，`3.5` 给 4），再同 `trunc` 饱和：负数（包括 `-0.5`）和 NaN 给出 0，太大给出 `inf` |
-| `(floor X)`、`(ceil X)` | 不大于、不小于 `X` 的最大、最小的整数值，仍是 `f64`（`floor (0.0 - 1.5)` 是 `-2.0`）；无穷和 NaN 原样 |
+| `(float N)` | 离 `N` 最近的 `f64`（`9007199254740993` 给出 `9007199254740992.0`，`18446744073709551615` 给出 `1.8446744073709552e19`） |
+| `(trunc X)` | 向 0 取整成 `num`，饱和：负数和 NaN 给出 0，+∞ 和不小于 2^64 的值给出最大的数 `18446744073709551615`（`trunc 1.844674407370955e19` 是 `18446744073709549568`）。不报错 |
+| `(round X)` | 取最近的整数，正好一半时离 0 远的那个（`2.5` 给 3，`3.5` 给 4），再同 `trunc` 饱和：负数（包括 `-0.5`）和 NaN 给出 0，太大给出最大的数 |
+| `(floor X)`、`(ceil X)` | 不大于、不小于 `X` 的最大、最小的整数值，仍是 `f64`（`floor (-1.5)` 是 `-2.0`）；无穷和 NaN 原样 |
 
 ```
 (import "f64")
-(print (float 3) (trunc 2.7) (round 2.5) (trunc (0.0 - 1.0)) (trunc nan) (round infinity))   # 3.0 2 3 0 0 inf
+(print (float 3) (trunc 2.7) (round 2.5) (trunc (-1.0)) (trunc nan) (round inf))   # 3.0 2 3 0 0 18446744073709551615
 ```

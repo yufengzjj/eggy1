@@ -17,7 +17,7 @@
 | 运行 | `Program`、`Compiled`、`run`、`execute`、`execute_then`、`Options`、`Outcome`、`Ran`；交互式会话 `Session`、`Reply` |
 | 视图 | `Expr`、`Module` |
 | 签名 | `Sig`、`Param`、`Ty` |
-| 文本 | `quoted`；`inf` 的值是 std 的 Rust 常数 `tenon_lang::std::num::INF`，时钟是 std 的 `tenon_lang::std::time::clock_ns` |
+| 文本 | `quoted`；时钟是 std 的 `tenon_lang::std::time::clock_ns` |
 | 命令行和测试 | `shell::main`；`testing::{lang_files, LangFiles, golden, Golden}`（feature `testing`） |
 
 宏 `rust_path!`、`typed!`、`run_dict!` 由 `#[macro_export]` 放在 crate 的根上（宿主写 `tenon_lang::typed!`）。
@@ -111,7 +111,7 @@ l.typed("toy.alt", typed!(alt::<Value>)); // (extern (alt k:num @tail p:a->b @ta
                                        // fn alt<A>(k: u64, p: TailParam<A>, q: TailParam<A>, x: A) -> Tail<A>
 ```
 
-**字快路径**（只在进程里）：参数和结果的形状都是字（载体 `word` 的 `u64`、`usize`、`u32`、`bool`）、不取 `cx` 的有类型宿主函数（std 的运算符的实现、`num.inf`），`NativeFn::of` 另外做出它在字上的代码：执行器在调用的每个实参都是值时（方法的调用要字典已知、实现是不收字典的 `extern`），把实参的字代码和宿主函数合成一个闭包，宿主函数内联在里面，不做 `Value`、`Call` 和 `Cx`；字典运行这样的方法时也在字上调用它。执行器不认被调的是哪个函数；编译成 Rust 的代码按声明的路径调用同一个函数，由 rustc 内联（第 10.6 节）。
+**字快路径**（只在进程里）：参数和结果的形状都是字（载体 `word` 的 `u64`、`usize`、`u32`、`bool`）、不取 `cx` 的有类型宿主函数（std 的 `num` 的运算符的实现），`NativeFn::of` 另外做出它在字上的代码：执行器在调用的每个实参都是值时（方法的调用要字典已知、实现是不收字典的 `extern`），把实参的字代码和宿主函数合成一个闭包，宿主函数内联在里面，不做 `Value`、`Call` 和 `Cx`；字典运行这样的方法时也在字上调用它。执行器不认被调的是哪个函数；编译成 Rust 的代码按声明的路径调用同一个函数，由 rustc 内联（第 10.6 节）。
 
 <a id="dictionaries"></a>
 **字典**：`where` 约束了的 `extern`（`(extern @pure (distinct l:[a]) [a] where a: eq)`）的宿主函数把每个约束要的实现作为**泛型的类型参数**收下，不是运行时的句柄：
@@ -125,7 +125,7 @@ l.typed("toy.alt", typed!(alt::<Value>)); // (extern (alt k:num @tail p:a->b @ta
   pub trait Show<A> { fn show(&self, cx: &Cx, x: &A) -> Result<Arc<str>, Error>; }
   ```
 
-  还有 `tenon_lang::std::num::Ord<A>`（`lt`）、`tenon_lang::std::num::Arith<A>`（`add sub mul div`，结果是 `A`）。只有约束了某个 `extern` 的 trait 才非要写 `@rust`：`install` 对每个 `extern`（`impl` 的方法也是）的每个约束查它的 trait 有没有（`(extern @pure (t1.f l:[a]) [a] where a: weighed): trait t1.weighed declares no Rust trait: write (trait @rust PATH (weighed a) ...) in its source`）。程序的 trait 不写，程序也写不了 `extern`。
+  还有 `tenon_lang::std::num::Ord<A>`（`lt le`）、`tenon_lang::std::num::Arith<A>`（`add sub mul div`，和只取一个值的 `neg`，结果是 `A`）。只有约束了某个 `extern` 的 trait 才非要写 `@rust`：`install` 对每个 `extern`（`impl` 的方法也是）的每个约束查它的 trait 有没有（`(extern @pure (t1.f l:[a]) [a] where a: weighed): trait t1.weighed declares no Rust trait: write (trait @rust PATH (weighed a) ...) in its source`）。程序的 trait 不写，程序也写不了 `extern`。
 - **宿主函数的形状**：`&Cx`（取它时）之后，签名的每个约束一个 `&E` 参数，按签名写约束的次序（变量按签名里第一次出现的先后，同一变量的按 trait 的全名，《[trait 和实现](traits.md#constraints)》 第 3 节），`E` 由 Rust 的 trait 约束：
 
   ```rust
@@ -251,7 +251,7 @@ fn run_fast<S: Step<Vec<Sym>, Vec<Sym>>>(cx: &Cx, p: &S, g: Vec<Sym>) -> Result<
 | 给出要写出的值（检查错误；会话写出一项的值时同样） | `the program writes its value one: no installed source declares a trait @display`、`the session writes its value: ...` |
 | 程序的类型写 `@postfix` | `NAME: @postfix is declared by a registered source` |
 
-`@equality`、`@order` 的 trait 只经它们的方法用到：`==`、`<` 是库用 `(infix ...)` 项声明的运算符，没有库声明时写它们报 `== is no infix operator here: ...`，`where` 写的 trait 没有时报 `unknown trait`。测试 `tenon-lang/tests/bare.rs` 装一个不含 std 的库（一个字载体的类型 `w`、`+`、几个 `extern`，和不打开的模块 `lits`，它写 `(literal integer w)`），跑一个程序，并查上表的每一条；`install` 每个进程一次，所以它是一个单独的测试程序。
+`@equality`、`@order` 的 trait 只经它们的方法用到：`==`、`<`、`<=` 是库用 `(infix ...)` 项声明的运算符，没有库声明时写它们报 `== is no infix operator here: ...`，`where` 写的 trait 没有时报 `unknown trait`。测试 `tenon-lang/tests/bare.rs` 装一个不含 std 的库（一个字载体的类型 `w`、`+`、几个 `extern`，和不打开的模块 `lits`，它写 `(literal integer w)`），跑一个程序，并查上表的每一条；`install` 每个进程一次，所以它是一个单独的测试程序。
 
 ## 6. 运行
 
@@ -287,7 +287,7 @@ fn run_fast<S: Step<Vec<Sym>, Vec<Sym>>>(cx: &Cx, p: &S, g: Vec<Sym>) -> Result<
 
 参数和结果的 Rust 类型（`NativeFn::of`）：
 
-- `Arg`（值参数）：`u64`、`usize`、`u32`（`inf` 和更大的数是 `u32::MAX`）、`bool`（1 和 0）取 `word`；`f64` 取 `float`；`Arc<str>`、`String` 取 `str`；`Vec<T: Rep>`、`Vec<Value>` 取 `seq`；`Value`（任何值，泛型的函数在它上面实例化）；`&T`（`T: RepRef`，借用，不复制：`&Sym`、`&str`、`&[Value]`、`&Value`）；`Option<A>`（`X?`）；`(A, B)`……（元组，至多 12 个位置）。`HostArg` 是有类型的宿主函数的参数：每个 `Arg`，加上 `&RunStep`、`&RunCond`、`&[RunStep]`、`TailParam`、`&Cx` 和字典 `&RunDict`（第 3 节）；`EachArg` 是最后一个参数 `&[&dyn Apply<R>]`。`word`、`float`、`str`、`obj` 的参数不分配。
+- `Arg`（值参数）：`u64`、`usize`、`u32`（比 `u32::MAX` 大的数是 `u32::MAX`）、`bool`（1 和 0）取 `word`；`f64` 取 `float`；`Arc<str>`、`String` 取 `str`；`Vec<T: Rep>`、`Vec<Value>` 取 `seq`；`Value`（任何值，泛型的函数在它上面实例化）；`&T`（`T: RepRef`，借用，不复制：`&Sym`、`&str`、`&[Value]`、`&Value`）；`Option<A>`（`X?`）；`(A, B)`……（元组，至多 12 个位置）。`HostArg` 是有类型的宿主函数的参数：每个 `Arg`，加上 `&RunStep`、`&RunCond`、`&[RunStep]`、`TailParam`、`&Cx` 和字典 `&RunDict`（第 3 节）；`EachArg` 是最后一个参数 `&[&dyn Apply<R>]`。`word`、`float`、`str`、`obj` 的参数不分配。
 - `Ret`（结果）：任何 `Rep` 的类型、`Value`、`Vec<Value>`、`Option<T>`（`None` 是 none，`Some(x)` 是 `x` 的 `some`）、`(A, B)`……（至多 12 个位置）、`()`（没有结果的声明，`print`、`assert`）、`Result<T, Error>`（代码自己的失败）。`HostRet` 是有类型的宿主函数的结果：每个 `Ret`，加上 `Tail<A>`、`Result<Tail<A>, Error>`（第 3 节）。
 - `Rep` 有实现的类型：`u64`、`usize`、`u32`、`bool`（`word`），`f64`（`float`），`Arc<str>`、`String`（`str`），`Vec<T: Rep>`（`seq`），`Foreign + Clone`（`obj`）。`from_value` 不会失败：检查已经保证实参是参数的类型。
 
@@ -312,12 +312,12 @@ fn start(s: &Start) {
 }
 fn past() -> bool {
     let Some(g) = TIME_LIMIT.with(Cell::get) else { return false };
-    let Some(at) = g.word().filter(|at| *at != INF) else { return false };   // tenon_lang::std::num::INF
+    let Some(at) = g.word().filter(|at| *at != UNLIMITED) else { return false };   // toy.tn 的 unlimited，u64::MAX
     clock_ns() >= at.saturating_mul(1_000_000)
 }
 ```
 
-`clock_ns()`（std 的 Rust，`tenon_lang::std::time::clock_ns`）是进程第一次读时钟以来的纳秒数，语言的 `clock` 给出的是它的毫秒。时间限制是库自己的事：核心没有截止时间，库从它的全局变量读限制、用 std 的时钟比。
+`clock_ns()`（std 的 Rust，`tenon_lang::std::time::clock_ns`）是进程第一次读时钟以来的纳秒数，语言的 `clock` 给出的是它的毫秒。时间限制是库自己的事：核心没有截止时间，库从它的全局变量读限制、用 std 的时钟比；“不限”也是库自己定的值（玩具宿主的 `unlimited`，最大的数）。
 
 ## 9. 视图
 
@@ -394,7 +394,7 @@ toy.and_then(|toy| {
 | 别的和类型 | 每种形状一个生成的 `enum`：变体按标签的顺序，带的值放在 `Rc` 里，`#[derive(Clone)]`，生成的 `rt::Same`；同一个类型的各种写法（递归的和类型展开或不展开、互相递归的几个）是同一个 `enum` |
 | 函数类型 | `rt::FnVal<A, B>`（`Rc<dyn Fn(&Cx, A) -> Result<B, Error>>`，加上名字和号；几个参数时 `A` 是元组） |
 
-方法调用的字典已知、实现是不收字典的 `extern` 时，生成的代码按那个 `extern` 的路径调用它，同别的内置函数（第 10.6 节；`num` 的 `+` 是 `tenon_lang::std::num::add(..)`）。别的 `show`、`==` 和 `<` 由生成的代码按类型写成字典函数（`eq_K`、`lt_K`、`show_K`）：`num`、`text` 按结构，列表、`X?` 调用它们的 `extern`（`tenon_lang::std::num::eq_list` 这样，内层的字典是生成的字典类型，第 10.6 节），元组按位置，`@derive` 的和类型照《[trait 和实现](traits.md#builtin-traits)》 第 7 节，`def` 写的方法调用它的实例，外部类型调它的 `extern` 方法；实现是结构化的 `==`（IR 的 `Same`）是 `rt::Same`（`f64` 的按 IEEE 754 的 `==`）。
+方法调用的字典已知、实现是不收字典的 `extern` 时，生成的代码按那个 `extern` 的路径调用它，同别的内置函数（第 10.6 节；`num` 的 `+` 是 `tenon_lang::std::num::add(..)`）。别的 `show`、`==`、`<` 和 `<=` 由生成的代码按类型写成字典函数（每个方法一个：`eq_K`、`lt_K`、`le_K`、`show_K`）：`num`、`text` 按结构，列表、`X?` 调用它们的 `extern`（`tenon_lang::std::num::eq_list` 这样，内层的字典是生成的字典类型，第 10.6 节），元组按位置，`@derive` 的和类型照《[trait 和实现](traits.md#builtin-traits)》 第 7 节，`def` 写的方法调用它的实例，外部类型调它的 `extern` 方法；实现是结构化的 `==`（IR 的 `Same`）是 `rt::Same`（`f64` 的按 IEEE 754 的 `==`）。
 
 ### 10.4 函数、函数值和号
 

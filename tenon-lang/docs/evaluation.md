@@ -204,7 +204,7 @@ r = (list.concat (list.one 1) (list.concat (list.one 2) (list.one 3)))
 
 值放进类型已知的位置时，类型合不上就可以经**至多一个** `@convert`：接点填进去的值、写出的参数（最后一个参数也是）、运算符的操作数、全局变量的赋值、函数类型的位置上一步给出的值（元组的位置也是；单独写的函数名原样给，不算，第 4 节）、`def` 函数体的结果。只在类型合不上时才找转换，这是"要不要转换"的条件，不是先后。从 `G` 到 `P` 的转换按同样的单向匹配找，取最具体的；几个一样具体报 `@convert A, B all make G P: keep one`。转换不串：`num` 到 `[num?]` 不经两个。流过来的值本身不转换：管线开头要别的类型时写出转换（`(start 0 empty) |> ...`）。
 
-`X?` 给要 `X` 的地方没有转换，是检查错误；类型别名带 `@default F`（《[和类型、case 和类型别名](sums.md#aliases)》 第 2 节）时，作参数（写出的最后一个参数也是）、操作数、全局变量的右边时提示写出 `F`：`o gives num?, where a num is needed: write (else D o)`（`X?` 的别名写 `(type @postfix @default else (opt a) <none | some: a>)`）。要的是一个 `num` 时由 `(else D X)`（模块 `opt`，照 `(else d:a x:a?) a` 用，《[表达式](expressions.md#numeric-functions)》 第 3 节）给出：`((else inf o) < 3)`。
+`X?` 给要 `X` 的地方没有转换，是检查错误；类型别名带 `@default F`（《[和类型、case 和类型别名](sums.md#aliases)》 第 2 节）时，作参数（写出的最后一个参数也是）、操作数、全局变量的右边时提示写出 `F`：`o gives num?, where a num is needed: write (else D o)`（`X?` 的别名写 `(type @postfix @default else (opt a) <none | some: a>)`）。要的是一个 `num` 时由 `(else D X)`（模块 `opt`，照 `(else d:a x:a?) a` 用，《[表达式](expressions.md#numeric-functions)》 第 3 节）给出：`((else 0 o) < 3)`。
 
 <a id="reading-expressions"></a>
 ### 3.4 读值的表达式

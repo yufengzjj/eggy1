@@ -16,7 +16,7 @@ eggy1 是 Tenon 的一个宿主：它登记化简库（模块 `mba`、`term`）�
 
 `tenon FILE.tn` 运行一个程序文件，`tenon -e SOURCE` 运行一段源文本，`tenon -` 从标准输入读（《[宿主怎样登记](../../tenon-lang/docs/host.md)》 第 6 节的 `shell::main`）。`tenon-lang` 的 bin `tenon` 只有 std；能 `(import "mba")` 的是 eggy1 的 feature `tenon` 编出的 `tenon-mba`（`cargo run --features tenon --bin tenon-mba -- FILE`），用法相同。程序的值写到 stdout，`print`、警告（`warning: ...`）和错误写到 stderr；`bench` 的父进程同样打印警告，`bench --one` 子进程不打印。`tenon FILE` 读的文件是文件名去掉 `.tn` 的模块（`tenon prog.tn` 是 `prog`，不是名字时报 `the module name of ... is ..., not a name: rename the file`）；别的程序（`tenon -e`、`tenon -`、命令行写出的程序、`tenon_lang::run` 给的文本）是模块 `program`。
 
-警告（《[检查与警告](../../tenon-lang/docs/errors.md#warnings)》 第 3 节）在这里的用处：定义了却没人读的全局变量的警告发现 `--program` 的文件里 `kep = 3` 这样写错的名字（Rust 代码读的变量算读过）；导入的文件不做"定义了却没用到"的两条。默认管线没有警告：`mba.tn` 的 `def` 除了给程序调用的 `simplify` 都用到了，`mba.tn` 定义的变量除了给程序写进 `parse` 的 `num_type` 都有管线读，执行完 `mba.tn` 后为数 `inf` 的变量正好是 `time_limit`，没有命令行时还有 `restarts`、`iter_limit`（都有测试检查）。库函数自己的失败（《[检查与警告](../../tenon-lang/docs/errors.md#runtime)》 第 2 节）如 `(parse num_type "x +")` 读不了的文本。
+警告（《[检查与警告](../../tenon-lang/docs/errors.md#warnings)》 第 3 节）在这里的用处：定义了却没人读的全局变量的警告发现 `--program` 的文件里 `kep = 3` 这样写错的名字（Rust 代码读的变量算读过）；导入的文件不做"定义了却没用到"的两条。默认管线没有警告：`mba.tn` 的 `def` 除了给程序调用的 `simplify` 都用到了，`mba.tn` 定义的变量除了给程序写进 `parse` 的 `num_type` 都有管线读，执行完 `mba.tn` 后为 `unlimited` 的变量正好是 `time_limit`，没有命令行时还有 `restarts`、`iter_limit`（都有测试检查）。库函数自己的失败（《[检查与警告](../../tenon-lang/docs/errors.md#runtime)》 第 2 节）如 `(parse num_type "x +")` 读不了的文本。
 
 <a id="command-line"></a>
 ## 3. 命令行写出的程序和 --show-builtins
