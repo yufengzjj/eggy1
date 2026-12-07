@@ -1900,6 +1900,10 @@ impl<'f> Cc<'f> {
                 let n = *n;
                 return Ok(Ex::W(Box::new(move |_| Ok(n))));
             }
+            Atom::Float(x, _) => {
+                let x = *x;
+                return Ok(Ex::V(Box::new(move |_| Ok(Value::Float(x)))));
+            }
             Atom::Lit(i) => {
                 let i = *i as usize;
                 return Ok(Ex::V(Box::new(move |cx| cx.env.cx.shared.literal(i))));

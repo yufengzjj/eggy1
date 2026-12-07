@@ -81,7 +81,7 @@
 # ---
 (literal decimal num)
 
-# expect error: expected (literal integer TYPE), (literal integer SUFFIX MODULE.FN) or (literal string TYPE MODULE.FN), found (literal decimal num)
+# expect error: expected (literal integer TYPE), (literal integer SUFFIX MODULE.FN), (literal float TYPE), (literal float SUFFIX MODULE.FN) or (literal string TYPE MODULE.FN), found (literal decimal num)
 
 # ---
 # The function that converts literals is written in full and is @pure with one @literal

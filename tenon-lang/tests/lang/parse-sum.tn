@@ -53,7 +53,7 @@ y:<a | b>= 3
 # A type of no name.
 (type t <x: bogus>)
 
-# expect error: unknown type bogus in (type t <x: bogus>); known: num text sym tally, [X], X?, (A, B) and A->B
+# expect error: unknown type bogus in (type t <x: bogus>); known: num f64 text sym tally, [X], X?, (A, B) and A->B
 
 # ---
 # Alias parameters by count.

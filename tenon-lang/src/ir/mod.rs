@@ -225,6 +225,8 @@ pub enum StmtKind {
 pub enum Atom {
     /// An integer literal without a suffix, its value a word, of that type.
     Word(u64, Ty),
+    /// A float literal without a suffix, its value carried as `float`, of that type.
+    Float(f64, Ty),
     /// The literal of that number, which the program converts when it starts (`Program::literals`).
     Lit(LitId),
     Local(LocalId),

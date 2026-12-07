@@ -57,7 +57,9 @@ pub enum Pipe {
 pub enum Lit {
     /// An integer without a suffix, of the type `(literal integer TYPE)` binds, carried as a word.
     Word(u64, Ty, Arc<str>),
-    /// An integer with a suffix, or a string: the number of the literal the program converts
+    /// A float without a suffix, of the type `(literal float TYPE)` binds, carried as `float`.
+    Float(f64, Ty, Arc<str>),
+    /// A number with a suffix, or a string: the number of the literal the program converts
     /// when it starts (`Literal`).
     Conv(usize, Ty, Arc<str>),
 }
@@ -65,13 +67,13 @@ pub enum Lit {
 impl Lit {
     pub fn ty(&self) -> &Ty {
         match self {
-            Lit::Word(_, t, _) | Lit::Conv(_, t, _) => t,
+            Lit::Word(_, t, _) | Lit::Float(_, t, _) | Lit::Conv(_, t, _) => t,
         }
     }
 
     pub fn written(&self) -> &str {
         match self {
-            Lit::Word(_, _, w) | Lit::Conv(_, _, w) => w,
+            Lit::Word(_, _, w) | Lit::Float(_, _, w) | Lit::Conv(_, _, w) => w,
         }
     }
 }

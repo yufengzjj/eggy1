@@ -19,6 +19,23 @@ def test_values():
     assert tenon.run("x = 3") is None
 
 
+def test_floats():
+    v = tenon.run("1.5 + 2.25")
+    assert type(v) is float and v == 3.75
+    assert tenon.run("3.0") == 3.0 and type(tenon.run("3.0")) is float
+    assert tenon.run("(1.0 / 0.0, 0.0 - 1.0 / 0.0)") == (math.inf, -math.inf)
+    assert math.isnan(tenon.run("0.0 / 0.0"))
+    assert math.copysign(1.0, tenon.run("0.0 * (0.0 - 1.0)")) == -1.0
+    assert tenon.run("(concat (one 0.5) (one 2.0e-3))") == [0.5, 0.002]
+    assert tenon.run("(index 0 (one 1.5))") == 1.5
+    p = tenon.Program('(import "f64")\n((round 2.5), (float inf), (float 3), (trunc infinity))')
+    assert p.value_type == "(num, f64, f64, num)"
+    assert p.run() == (3, math.inf, 3.0, math.inf)
+    s = tenon.Session()
+    assert s.feed("1.0e20") == 1e20 and s.shown == "1.0e20"
+    assert s.feed("0.1 + 0.2") == 0.1 + 0.2 and s.shown == "0.30000000000000004"
+
+
 def test_sums():
     p = tenon.Program("(type @derive eq @derive show color <red | green: num>)\nc = red\n(c, (green 3))")
     assert p.value_type == "(color, color)"

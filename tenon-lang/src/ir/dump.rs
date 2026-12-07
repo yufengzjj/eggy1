@@ -272,6 +272,7 @@ fn shape(s: &Shape) -> String {
     match s {
         Shape::Any => "any".into(),
         Shape::Word => "word".into(),
+        Shape::Float => "float".into(),
         Shape::Str => "str".into(),
         Shape::Seq(s) => format!("[{}]", shape(s)),
         Shape::Obj(_, n) => n.to_string(),
@@ -332,6 +333,7 @@ fn local(f: &FnDef, l: LocalId) -> String {
 fn atom(f: &FnDef, a: &Atom) -> String {
     match a {
         Atom::Word(n, _) => n.to_string(),
+        Atom::Float(x, _) => format!("{x:?}"),
         Atom::Lit(i) => format!("lit{i}"),
         Atom::Local(l) => local(f, *l),
         Atom::Nothing => "nothing".into(),

@@ -2481,6 +2481,7 @@ fn local_of(a: &Atom) -> LocalId {
 fn lit(l: &ast::Lit) -> Atom {
     match l {
         ast::Lit::Word(n, t, _) => Atom::Word(*n, t.clone()),
+        ast::Lit::Float(x, t, _) => Atom::Float(*x, t.clone()),
         ast::Lit::Conv(i, ..) => Atom::Lit(*i as LitId),
     }
 }
@@ -2489,7 +2490,7 @@ fn lit(l: &ast::Lit) -> Atom {
 /// are `literals`.
 fn atom_ty(a: &Atom, locals: &[Local], literals: &[ast::Literal]) -> Ty {
     match a {
-        Atom::Word(_, t) => t.clone(),
+        Atom::Word(_, t) | Atom::Float(_, t) => t.clone(),
         Atom::Lit(i) => literals.get(*i as usize).map_or(Ty::Nothing, |l| l.ty.clone()),
         Atom::Local(l) => locals.get(*l as usize).map_or(Ty::Nothing, |x| x.ty.clone()),
         Atom::Nothing => Ty::Nothing,

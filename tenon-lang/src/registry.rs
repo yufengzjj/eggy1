@@ -744,7 +744,7 @@ fn has_opt(s: &Shape) -> bool {
         Shape::Seq(a) | Shape::Cond(a) | Shape::Many(a) | Shape::TailParam(a) | Shape::Tail(a) | Shape::Apply(a) => has_opt(a),
         Shape::Step(a, b) => has_opt(a) || has_opt(b),
         Shape::Tuple(ss) => ss.iter().any(has_opt),
-        Shape::Any | Shape::Word | Shape::Str | Shape::Obj(..) | Shape::Cx | Shape::Dict | Shape::Nothing => false,
+        Shape::Any | Shape::Word | Shape::Float | Shape::Str | Shape::Obj(..) | Shape::Cx | Shape::Dict | Shape::Nothing => false,
     }
 }
 
@@ -762,6 +762,7 @@ fn fits(s: &Shape, t: &Ty) -> bool {
             carried(Carrier::Seq) && args.first().is_some_and(|a| fits(s, a))
         }
         (Shape::Word, _) => carried(Carrier::Word),
+        (Shape::Float, _) => carried(Carrier::Float),
         (Shape::Str, _) => carried(Carrier::Str),
         (Shape::Obj(id, _), Ty::Foreign(e, _)) => {
             let rust = installed().rust_type(e.name());

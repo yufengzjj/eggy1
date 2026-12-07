@@ -4,6 +4,7 @@
 //! the Rust traits of `eq`, `ord`, `show` and `arith` are implemented for), and the Rust types of
 //! their foreign types.
 
+pub mod float;
 pub mod io;
 pub mod list;
 pub mod num;
@@ -20,14 +21,15 @@ use std::sync::Arc;
 /// The sources of the language's modules, which every program opens, in the order they are
 /// read: `opt` first, since `X?` is written in the others; a source settles the constraints of
 /// its `def`s once read, so `num` and `io`, whose traits have the implementations the others use,
-/// come next.
-pub(crate) const SOURCES: [(&str, &str); 6] = [
+/// come next; `f64`, which no library opens, last.
+pub(crate) const SOURCES: [(&str, &str); 7] = [
     ("opt", include_str!("opt.tn")),
     ("num", include_str!("num.tn")),
     ("io", include_str!("io.tn")),
     ("list", include_str!("list.tn")),
     ("pipe", include_str!("pipe.tn")),
     ("time", include_str!("time.tn")),
+    ("f64", include_str!("f64.tn")),
 ];
 
 /// The function `$f` of std's Rust with its path, for `Library::typed`.
@@ -68,6 +70,7 @@ pub fn library() -> Library {
         l.opens(module);
     }
     l.carried::<u64>("num", "u64", Carrier::Word);
+    l.carried::<f64>("f64", "f64", Carrier::Float);
     l.carried::<Arc<str>>("text", "std::sync::Arc<str>", Carrier::Str);
     l.carried::<Vec<Value>>("array", "std::vec::Vec<a>", Carrier::Seq);
     l.typed("num.(eq num).==", named!(num::eq_num));
@@ -77,6 +80,20 @@ pub fn library() -> Library {
     l.typed("num.(arith num).*", named!(num::mul));
     l.typed("num.(arith num)./", named!(num::div));
     l.typed("@prefix num.!", named!(num::not));
+    l.typed("num.(eq f64).==", named!(float::eq));
+    l.typed("num.(ord f64).<", named!(float::less));
+    l.typed("num.(arith f64).+", named!(float::add));
+    l.typed("num.(arith f64).-", named!(float::sub));
+    l.typed("num.(arith f64).*", named!(float::mul));
+    l.typed("num.(arith f64)./", named!(float::div));
+    l.typed("io.(show f64).show", named!(float::show));
+    l.typed("f64.infinity", named!(float::infinity));
+    l.typed("f64.nan", named!(float::nan));
+    l.typed("f64.float", named!(float::float));
+    l.typed("f64.trunc", named!(float::trunc));
+    l.typed("f64.round", named!(float::round));
+    l.typed("f64.floor", named!(float::floor));
+    l.typed("f64.ceil", named!(float::ceil));
     l.typed("pipe.if", named!(pipe::if_then::<Value, RunCond<Value>>));
     l.typed("num.(eq text).==", named!(num::eq_text));
     l.typed("num.(eq [a]).==", named!(num::eq_list::<Value, RunDict>));

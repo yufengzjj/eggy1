@@ -20,6 +20,9 @@
 # A number in decimal, inf as inf.
 (impl (show num) (extern @rust tenon_lang::std::io::show_num @pure (show x:num) text))
 
+# The shortest text that reads back as x, with a point (1.0, 1.0e20); inf, -inf, NaN.
+(impl (show f64) (extern @rust tenon_lang::std::float::show @pure (show x:f64) text))
+
 # A text as it is.
 (impl @structural (show text) (extern @rust tenon_lang::std::io::show_text @pure (show x:text) text))
 

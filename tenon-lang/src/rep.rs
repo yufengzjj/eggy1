@@ -14,18 +14,20 @@ use super::value::{Foreign, Obj};
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// How the core holds a value: a machine word (`Value::Word`), a text (`Value::Str`), a sequence of
-/// values (`Value::Seq`) or an opaque object of the host (`Value::Obj`).
+/// How the core holds a value: a machine word (`Value::Word`), an IEEE 754 double
+/// (`Value::Float`), a text (`Value::Str`), a sequence of values (`Value::Seq`) or an opaque
+/// object of the host (`Value::Obj`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Carrier {
     Word,
+    Float,
     Str,
     Seq,
     Obj,
 }
 
 impl Carrier {
-    const NAMES: [(Carrier, &'static str); 4] = [(Carrier::Word, "word"), (Carrier::Str, "str"), (Carrier::Seq, "seq"), (Carrier::Obj, "obj")];
+    const NAMES: [(Carrier, &'static str); 5] = [(Carrier::Word, "word"), (Carrier::Float, "float"), (Carrier::Str, "str"), (Carrier::Seq, "seq"), (Carrier::Obj, "obj")];
 
     pub fn name(self) -> &'static str {
         Carrier::NAMES.iter().find(|(c, _)| *c == self).unwrap().1
@@ -37,7 +39,7 @@ impl Carrier {
 }
 
 /// The values a Rust type stands for, which `install` checks against declared types: those of
-/// any type, of a type carried as a word, a text or a sequence of the values of its parameter,
+/// any type, of a type carried as a word, a float, a text or a sequence of the values of its parameter,
 /// of the foreign type the Rust type of this id holds, of `X?`, of a tuple; a function from
 /// the first to the second (`Step`), a condition on the first (`Cond`), the functions of a
 /// parameter written `...` (`Many`), the run's context (`Cx`), a `@tail` parameter called on
@@ -48,6 +50,7 @@ impl Carrier {
 pub enum Shape {
     Any,
     Word,
+    Float,
     Str,
     Seq(Box<Shape>),
     Obj(std::any::TypeId, &'static str),
@@ -69,6 +72,7 @@ impl std::fmt::Display for Shape {
         match self {
             Shape::Any => f.write_str("any value"),
             Shape::Word => f.write_str("a word"),
+            Shape::Float => f.write_str("a float"),
             Shape::Str => f.write_str("a text"),
             Shape::Seq(s) => write!(f, "a sequence of {s}"),
             Shape::Obj(_, n) => write!(f, "a {n}"),
@@ -214,6 +218,24 @@ impl Rep for bool {
     #[inline]
     fn into_value(self) -> Value {
         Value::Word(self as u64)
+    }
+}
+
+impl Rep for f64 {
+    const CARRIER: Carrier = Carrier::Float;
+    fn shape() -> Shape {
+        Shape::Float
+    }
+    #[inline]
+    fn from_value(v: &Value) -> f64 {
+        match v {
+            Value::Float(x) => *x,
+            _ => unreachable!("a float, which the check gives"),
+        }
+    }
+    #[inline]
+    fn into_value(self) -> Value {
+        Value::Float(self)
     }
 }
 
@@ -400,7 +422,7 @@ macro_rules! owned_args {
     };
 }
 
-owned_args!(u64, usize, u32, bool, Arc<str>, String);
+owned_args!(u64, usize, u32, bool, f64, Arc<str>, String);
 
 impl<T: Rep> Arg for Vec<T> {
     type Of<'a> = Vec<T>;

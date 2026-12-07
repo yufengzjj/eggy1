@@ -51,7 +51,10 @@ eggy1 --show-builtins
 # --- module num (the language, which every program opens)
 # Non-negative integers and inf, greater than all of them.
 (foreign num word)
+# IEEE 754 doubles.
+(foreign f64 float)
 (literal integer num)
+(literal float f64)
 (infix left 1 ||)
 (infix left 2 &&)
 (prefix 3 !)
@@ -64,16 +67,23 @@ eggy1 --show-builtins
 (trait @order (ord a) @pure (< x:a y:a) num)
 (trait (arith a) @pure (+ x:a y:a) a @pure (- x:a y:a) a @pure (* x:a y:a) a @pure (/ x:a y:a) a)
 (impl @structural (eq num) (extern @pure (== x:num y:num) num))
+(impl @structural (eq f64) (extern @pure (== x:f64 y:f64) num))
 (impl @structural (eq text) (extern @pure (== x:text y:text) num))
 (impl @structural (eq [a]) (extern @pure (== x:[a] y:[a]) num where a: eq))
 (impl @structural (eq a?) (extern @pure (== x:a? y:a?) num where a: eq))
 (impl (ord num) (extern @pure (< x:num y:num) num))
+(impl (ord f64) (extern @pure (< x:f64 y:f64) num))
 (impl (ord text) (extern @pure (< x:text y:text) num))
 (impl (arith num)
   (extern @pure (+ x:num y:num) num)
   (extern @pure (- x:num y:num) num)
   (extern @pure (* x:num y:num) num)
   (extern @pure (/ x:num y:num) num))
+(impl (arith f64)
+  (extern @pure (+ x:f64 y:f64) f64)
+  (extern @pure (- x:f64 y:f64) f64)
+  (extern @pure (* x:f64 y:f64) f64)
+  (extern @pure (/ x:f64 y:f64) f64))
 # a rule: a tuple has eq and ord where the type of each position has them, compared position by position, ordered by the first position that differs
 # defined by def:
 @inline (num.inf)
@@ -96,6 +106,7 @@ eggy1 --show-builtins
 (extern (io.assert c:num msg:text))
 (trait @display (show a) @pure (show x:a) text)
 (impl (show num) (extern @pure (show x:num) text))
+(impl (show f64) (extern @pure (show x:f64) text))
 (impl @structural (show text) (extern @pure (show x:text) text))
 (impl (show [a]) (extern @pure (show x:[a]) text where a: show))
 (impl (show a?) (extern @pure (show x:a?) text where a: show))
@@ -128,6 +139,22 @@ eggy1 --show-builtins
 (extern @pure (term.parse ty:text s:text) term)
 (impl @structural (eq term) (extern @pure (== x:term y:term) num))
 (impl @structural (show term) (extern @pure (show t:term) text))
+
+# --- module f64 (the language, which (import "f64") reads)
+# +infinity, greater than every other f64; show writes it inf, and 0.0 - infinity -inf.
+(extern @pure (f64.infinity) f64)
+# Not a number, equal to nothing, itself included; show writes it NaN.
+(extern @pure (f64.nan) f64)
+# n as the nearest f64; inf, which num's arithmetic takes as +infinity, as infinity.
+(extern @pure (f64.float n:num) f64)
+# x rounded toward 0; 0 for a negative x or NaN, inf for +infinity and from 2^64 on.
+(extern @pure (f64.trunc x:f64) num)
+# x to the nearest number, halves away from 0; 0 for a negative x or NaN, inf from 2^64 on.
+(extern @pure (f64.round x:f64) num)
+# The largest integral f64 not past x; infinities and NaN as they are.
+(extern @pure (f64.floor x:f64) f64)
+# The least integral f64 not below x; infinities and NaN as they are.
+(extern @pure (f64.ceil x:f64) f64)
 
 # --- module mba (the library of the simplification, which (import "mba") reads)
 # A counter, a budget of the passes, which new_counter and counter make and the passes given one take from.

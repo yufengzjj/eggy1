@@ -29,12 +29,32 @@ pub(crate) enum Tok {
     Ellipsis,
 }
 
-/// A number as written: decimal digits, or hex ones after `0x`, then maybe a suffix, a name
-/// that `_` may set apart; its value where it has no suffix.
+/// A number as written: decimal digits, or hex ones after `0x`, an integer, or decimal digits,
+/// `.`, decimal digits and maybe an exponent `e`/`E`, a sign and decimal digits, a float; then
+/// maybe a suffix, a name that `_` may set apart; its value where it is an integer without a
+/// suffix.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Number {
     pub(crate) written: Box<str>,
     pub(crate) value: Option<u64>,
+    pub(crate) form: NumForm,
+}
+
+/// Whether a number is written as an integer or as a float.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum NumForm {
+    Integer,
+    Float,
+}
+
+impl NumForm {
+    /// The word a `(literal ...)` item writes for it.
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            NumForm::Integer => "integer",
+            NumForm::Float => "float",
+        }
+    }
 }
 
 impl Number {
@@ -48,32 +68,63 @@ impl Number {
         let rest = &self.written[digits_len(&self.written)..];
         (!rest.is_empty()).then(|| rest.strip_prefix('_').unwrap_or(rest))
     }
+
+    /// The value of a float without a suffix, Rust's correctly rounded reading of its digits.
+    pub(crate) fn float(&self) -> Option<f64> {
+        match (self.form, self.suffix()) {
+            (NumForm::Float, None) => self.written.parse().ok(),
+            _ => None,
+        }
+    }
+}
+
+/// The length of the digits `s` starts with, `0x` included, and whether they are a float's.
+fn digits_form(s: &str) -> (usize, NumForm) {
+    if let Some(h) = s.strip_prefix("0x") {
+        return (2 + h.bytes().take_while(u8::is_ascii_hexdigit).count(), NumForm::Integer);
+    }
+    let cs = s.as_bytes();
+    let run = |at: usize| cs[at..].iter().take_while(|c| c.is_ascii_digit()).count();
+    let int = run(0);
+    if cs.get(int) != Some(&b'.') || !cs.get(int + 1).is_some_and(u8::is_ascii_digit) {
+        return (int, NumForm::Integer);
+    }
+    let point = int + 1 + run(int + 1);
+    let sign = usize::from(matches!(cs.get(point + 1), Some(b'+' | b'-')));
+    match matches!(cs.get(point), Some(b'e' | b'E')) && cs.get(point + 1 + sign).is_some_and(u8::is_ascii_digit) {
+        true => (point + 1 + sign + run(point + 1 + sign), NumForm::Float),
+        false => (point, NumForm::Float),
+    }
 }
 
 /// The length of the digits `s` starts with, `0x` included.
 fn digits_len(s: &str) -> usize {
-    match s.strip_prefix("0x") {
-        Some(h) => 2 + h.bytes().take_while(u8::is_ascii_hexdigit).count(),
-        None => s.bytes().take_while(u8::is_ascii_digit).count(),
-    }
+    digits_form(s).0
 }
 
 /// The number at the start of `s` and the bytes it takes.
 fn number_at(s: &str) -> Result<(Number, usize), String> {
-    let digits = digits_len(s);
+    let (digits, form) = digits_form(s);
     let len = digits + s[digits..].bytes().take_while(|c| name_char(*c as char)).count();
     let written = &s[..len];
     if digits == 2 && s.starts_with("0x") {
         return Err(format!("{written}: 0x is followed by hex digits"));
     }
     let rest = &s[digits..len];
+    if rest.is_empty() && form == NumForm::Float {
+        let n = Number { written: written.into(), value: None, form };
+        return match n.float().is_some_and(f64::is_finite) {
+            true => Ok((n, len)),
+            false => Err(format!("number too large: {written}; a float without a suffix is at most 1.7976931348623157e308")),
+        };
+    }
     if rest.is_empty() {
         let value = match written.strip_prefix("0x") {
             Some(h) => u64::from_str_radix(h, 16),
             None => written.parse(),
         };
         let value = value.map_err(|_| format!("number too large: {written}; a number past 18446744073709551615 has the suffix of a wider type"))?;
-        return Ok((Number { written: written.into(), value: Some(value) }, len));
+        return Ok((Number { written: written.into(), value: Some(value), form }, len));
     }
     let suffix = rest.strip_prefix('_').unwrap_or(rest);
     if !rest.starts_with('_') && rest.starts_with(|c: char| c.is_ascii_hexdigit()) {
@@ -82,7 +133,7 @@ fn number_at(s: &str) -> Result<(Number, usize), String> {
     if !super::names::is_part(suffix) {
         return Err(format!("{written}: a suffix is a name after the digits, and _ does not group digits"));
     }
-    Ok((Number { written: written.into(), value: None }, len))
+    Ok((Number { written: written.into(), value: None, form }, len))
 }
 
 /// Whether white space (or the start or end of the text) stands right before and right after a

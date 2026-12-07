@@ -1,10 +1,12 @@
-# The module num: the type num, inf, the traits eq, ord and arith, whose methods are the
+# The module num: the types num and f64, inf, the traits eq, ord and arith, whose methods are the
 # operators == < + - * /, the operators != > <= >= written by them, the condition !, and the
 # conditions && and || written by if. An operator is a function written infix as in a + b (!
 # before its operand), never by name.
 # Arithmetic on num takes inf as +infinity: + and * give inf on overflow or an inf operand, -
 # stops at 0 (n - inf is 0), / gives inf for a 0 divisor and 0 for an inf one. A comparison or
-# !, &&, || gives 1 or 0. Every program opens it.
+# !, &&, || gives 1 or 0. f64 is IEEE 754: a comparison with NaN is 0 (so != is 1, and <= and
+# >=, written by <, are 1), 0.0 == -0.0, and a 0 divisor gives an infinity or NaN. Every program
+# opens it; the module f64 has the conversions.
 
 (rust tenon_lang::std::num)
 
@@ -13,6 +15,12 @@
 
 # The type of the integer literals without a suffix: 3, 0x1f.
 (literal integer num)
+
+# IEEE 754 doubles.
+(foreign @rust f64 f64 float)
+
+# The type of the float literals without a suffix: 1.5, 2.0e-3.
+(literal float f64)
 
 # How the operators group: a higher level binds tighter, so a + b * c is a + (b * c), and
 # !a < b is !(a < b); + - * / group from the left, a comparison takes no row.
@@ -37,6 +45,9 @@
 
 # Numbers are equal when they are the same number.
 (impl @structural (eq num) (extern @rust tenon_lang::std::num::eq_num @pure (== x:num y:num) num))
+
+# Floats are equal as IEEE 754 compares them: NaN equals nothing, 0.0 equals -0.0.
+(impl @structural (eq f64) (extern @rust tenon_lang::std::float::eq @pure (== x:f64 y:f64) num))
 
 # Texts are equal when they are the same text.
 (impl @structural (eq text) (extern @rust tenon_lang::std::num::eq_text @pure (== x:text y:text) num))
@@ -65,6 +76,9 @@
 
 # Numbers from the least, inf last.
 (impl (ord num) (extern @rust tenon_lang::std::num::less_num @pure (< x:num y:num) num))
+
+# Floats from -infinity to +infinity; NaN comes neither before nor after any.
+(impl (ord f64) (extern @rust tenon_lang::std::float::less @pure (< x:f64 y:f64) num))
 
 # Texts byte by byte, a text before the longer ones that start with it.
 (impl (ord text) (extern @rust tenon_lang::std::num::less_text @pure (< x:text y:text) num))
@@ -95,3 +109,10 @@
   (extern @rust tenon_lang::std::num::sub @pure (- x:num y:num) num)
   (extern @rust tenon_lang::std::num::mul @pure (* x:num y:num) num)
   (extern @rust tenon_lang::std::num::div @pure (/ x:num y:num) num))
+
+# Floats as IEEE 754 rounds.
+(impl (arith f64)
+  (extern @rust tenon_lang::std::float::add @pure (+ x:f64 y:f64) f64)
+  (extern @rust tenon_lang::std::float::sub @pure (- x:f64 y:f64) f64)
+  (extern @rust tenon_lang::std::float::mul @pure (* x:f64 y:f64) f64)
+  (extern @rust tenon_lang::std::float::div @pure (/ x:f64 y:f64) f64))

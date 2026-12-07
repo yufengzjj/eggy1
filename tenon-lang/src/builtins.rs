@@ -594,11 +594,12 @@ pub fn resolve(name: &str) -> Option<Pipe> {
 }
 
 /// The value `v` as the implementations of `show` that are structural write it: a word in
-/// decimal, a text as it is, a foreign value as its type shows it, a tuple as `(a, b, ...)`, a
+/// decimal, a float as Rust's `{:?}` writes it, a text as it is, a foreign value as its type shows it, a tuple as `(a, b, ...)`, a
 /// value of a sum as its tag or `(TAG VALUE)`.
 pub(crate) fn shown(v: &Value) -> String {
     match v {
         Value::Word(n) => n.to_string(),
+        Value::Float(x) => format!("{x:?}"),
         Value::Seq(_) => unreachable!("a list is written by its show"),
         Value::Obj(o) => o.show(),
         Value::Nothing => unreachable!("no value is shown"),

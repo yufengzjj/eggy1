@@ -3,7 +3,7 @@
 //! assigns, and expressions bind tighter than the side by side items (`(any mul > 1)`).
 
 use super::defs::{DefKind, Role};
-use super::lexer::{self, Spacing, Tok, prefix_key, show_tok, sym_tok};
+use super::lexer::{self, NumForm, Spacing, Tok, prefix_key, show_tok, sym_tok};
 use super::syntax::{DefItem, Head, Lhs, Node, OpPart, Pipeline, Stage, Syn};
 use super::types::Ty;
 
@@ -278,10 +278,10 @@ pub(crate) fn fixity_item(toks: &[Tok]) -> Result<(super::names::Fixity, Vec<Str
 /// for a suffix or a string the function that converts them, written `MODULE.FN`.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum LiteralItem {
-    /// `(literal integer TYPE)`.
-    Integers(String),
-    /// `(literal integer SUFFIX MODULE.FN)`.
-    Suffix(String, String),
+    /// `(literal integer TYPE)`, `(literal float TYPE)`.
+    Numbers(NumForm, String),
+    /// `(literal integer SUFFIX MODULE.FN)`, `(literal float SUFFIX MODULE.FN)`.
+    Suffix(NumForm, String, String),
     /// `(literal string TYPE MODULE.FN)`.
     Strings(String, String),
 }
@@ -290,8 +290,8 @@ impl LiteralItem {
     /// The item as written.
     pub(crate) fn written(&self) -> String {
         match self {
-            LiteralItem::Integers(t) => format!("(literal integer {t})"),
-            LiteralItem::Suffix(s, f) => format!("(literal integer {s} {f})"),
+            LiteralItem::Numbers(n, t) => format!("(literal {} {t})", n.word()),
+            LiteralItem::Suffix(n, s, f) => format!("(literal {} {s} {f})", n.word()),
             LiteralItem::Strings(t, f) => format!("(literal string {t} {f})"),
         }
     }
@@ -299,7 +299,7 @@ impl LiteralItem {
 
 /// The `(literal ...)` item `toks` hold.
 pub(crate) fn literal_item(toks: &[Tok]) -> Result<LiteralItem, String> {
-    let shape = "(literal integer TYPE), (literal integer SUFFIX MODULE.FN) or (literal string TYPE MODULE.FN)";
+    let shape = "(literal integer TYPE), (literal integer SUFFIX MODULE.FN), (literal float TYPE), (literal float SUFFIX MODULE.FN) or (literal string TYPE MODULE.FN)";
     let names: Option<Vec<&str>> = match toks {
         [Tok::Open, inner @ .., Tok::Close] => inner
             .iter()
@@ -314,13 +314,17 @@ pub(crate) fn literal_item(toks: &[Tok]) -> Result<LiteralItem, String> {
         Some(_) => Ok(f.to_string()),
         None => Err(format!("{f}: the function that converts literals is written MODULE.FN")),
     };
+    let form = |n: &str| match n {
+        "float" => NumForm::Float,
+        _ => NumForm::Integer,
+    };
     let plain = |w: &str, what: &str| match super::names::is_part(w) {
         true => Ok(w.to_string()),
         false => Err(format!("{w}: {what} is a name without a module")),
     };
     match names.as_deref() {
-        Some(["literal", "integer", t]) => Ok(LiteralItem::Integers(t.to_string())),
-        Some(["literal", "integer", s, f]) => Ok(LiteralItem::Suffix(plain(s, "a suffix")?, full(f)?)),
+        Some(["literal", n @ ("integer" | "float"), t]) => Ok(LiteralItem::Numbers(form(n), t.to_string())),
+        Some(["literal", n @ ("integer" | "float"), s, f]) => Ok(LiteralItem::Suffix(form(n), plain(s, "a suffix")?, full(f)?)),
         Some(["literal", "string", t, f]) => Ok(LiteralItem::Strings(t.to_string(), full(f)?)),
         _ => Err(format!("expected {shape}, found {}", toks.iter().map(|t| show_tok(Some(t))).collect::<Vec<_>>().join(" ").replace("( ", "(").replace(" )", ")"))),
     }

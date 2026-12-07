@@ -139,7 +139,7 @@ impl Mono<'_> {
     /// on the arguments of `m`, whose locals are `locals`; none for a method of another kind.
     fn atom_ty(&self, a: &Atom, locals: &[Local]) -> Ty {
         match a {
-            Atom::Word(_, t) => t.clone(),
+            Atom::Word(_, t) | Atom::Float(_, t) => t.clone(),
             Atom::Lit(i) => self.p.literals[*i as usize].ty.clone(),
             Atom::Local(l) => locals[*l as usize].ty.clone(),
             Atom::Nothing => Ty::Nothing,

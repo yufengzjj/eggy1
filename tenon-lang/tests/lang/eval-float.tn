@@ -1,0 +1,135 @@
+# f64 has the operators of eq, ord and arith, rounded as IEEE 754; != > <= >= are written by
+# == and <, and a comparison gives the number 1 or 0.
+(print (1.5 + 2.25) (1.0 - 3.0) (0.1 * 3.0) (1.0 / 3.0) (0.1 + 0.2) (0.1 + 0.2 == 0.3) (2.0 * 3.0 - 1.0 / 4.0))
+(print (1.5 < 2.5) (2.5 < 1.5) (1.5 == 1.5) (1.5 != 1.5) (2.0 > 1.0) (1.0 <= 1.0) (1.0 >= 2.0) (1.5 == 1.50))
+
+# expect stderr: 3.75 -2.0 0.30000000000000004 0.3333333333333333 0.30000000000000004 0 5.75
+# expect stderr: 1 0 1 0 1 1 0 1
+
+# ---
+# A 0 divisor gives an infinity, or NaN for 0.0 / 0.0; no error.
+(print (1.0 / 0.0) (0.0 - 1.0 / 0.0) (0.0 / 0.0) (1.0 / 0.0 - 1.0 / 0.0) (1.0e308 * 10.0))
+
+# expect stderr: inf -inf NaN NaN inf
+
+# ---
+# NaN equals nothing, itself included, and comes neither before nor after any value: == < >
+# give 0 and != gives 1; <= and >= are !(y < x) and !(x < y), so they give 1.
+n = 0.0 / 0.0
+(print n (n == n) (n != n) (n < 1.0) (1.0 < n) (n > 1.0) (n <= n) (n >= 1.0))
+
+# expect stderr: NaN 0 1 0 0 0 1 1
+
+# ---
+# -0.0 equals 0.0 and is not below it; show writes its sign, and 1.0 divided by it is -inf.
+z = 0.0 * (0.0 - 1.0)
+(print z (z == 0.0) (z < 0.0) (0.0 < z) (1.0 / z) (z + 0.0))
+
+# expect stderr: -0.0 1 0 0 -inf 0.0
+
+# ---
+# show writes the shortest text that reads back as the same value, with a point: an integral
+# value keeps .0, and an exponent comes where Rust's {:?} writes one (below 1.0e-4, from 1.0e16).
+(print 1.0 100.0 1.0e15 1.0e16 1.0e20 1.5e300 0.0001 0.00001 1.0e-7 1.2345e-5 123456789.125 4.9e-324 1.7976931348623157e308)
+(print (1.0e16 == 10000000000000000.0) (1.0e-7 == 0.0000001) (4.9e-324 > 0.0) (9007199254740993.0 == 9007199254740992.0))
+
+# expect stderr: 1.0 100.0 1000000000000000.0 1.0e16 1.0e20 1.5e300 0.0001 1.0e-5 1.0e-7 1.2345e-5 123456789.125 5.0e-324 1.7976931348623157e308
+# expect stderr: 1 1 1 1
+
+# ---
+# The module f64 has the infinities, NaN and the conversions; a program reads it.
+(import "f64")
+(print infinity (0.0 - infinity) (infinity == 1.0 / 0.0) (infinity - infinity) nan (nan == nan) (infinity > 1.0e308))
+
+# expect stderr: inf -inf 1 NaN NaN 0 1
+
+# ---
+(import @qualified "f64")
+(print f64.infinity (f64.round 2.5) (f64.float 3))
+
+# expect stderr: inf 3 3.0
+
+# ---
+infinity
+
+# expect error: unknown name infinity; infinity is f64.infinity, which this program does not import: (import "f64")
+
+# ---
+# float: the nearest f64, inf as infinity.
+(import "f64")
+(print (float 0) (float 3) (float inf) (float 18446744073709551614) (float 9007199254740993) (float 9007199254740992))
+
+# expect stderr: 0.0 3.0 inf 1.8446744073709552e19 9007199254740992.0 9007199254740992.0
+
+# ---
+# trunc and round: toward 0, and to the nearest with halves away from 0; a negative value and
+# NaN are 0, +infinity and values from 2^64 on are inf.
+(import "f64")
+(print (trunc 2.7) (trunc 0.0) (trunc (0.0 - 2.7)) (trunc nan) (trunc infinity) (trunc (0.0 - infinity)))
+(print (trunc 1.8446744073709552e19) (trunc 1.844674407370955e19) (trunc 1.0e300))
+(print (round 2.5) (round 3.5) (round 2.4999) (round 0.49999999999999994) (round (0.0 - 0.5)) (round (0.0 - 2.5)) (round nan) (round infinity) (round 1.0e300))
+
+# expect stderr: 2 0 0 0 inf 0
+# expect stderr: inf 18446744073709549568 inf
+# expect stderr: 3 4 2 0 0 0 0 inf inf
+
+# ---
+# floor and ceil stay f64; infinities and NaN are as they are.
+(import "f64")
+(print (floor 1.5) (floor (0.0 - 1.5)) (ceil 1.2) (ceil (0.0 - 1.5)) (floor 2.0) (floor nan) (ceil infinity) (floor (0.0 - 0.5)))
+
+# expect stderr: 1.0 -2.0 2.0 -1.0 2.0 NaN inf -1.0
+
+# ---
+# Lists of floats: distinct compares as == does, so NaNs stay and 0.0 and -0.0 are one; map and
+# filter read each element.
+(import "f64")
+(def @junction (apply step x) (step x))
+xs = (list.concat (list.one 1.0) (list.concat (list.one nan) (list.concat (list.one 1.0) (list.concat (list.one nan) (list.concat (list.one 0.0) (list.one (0.0 * (0.0 - 1.0))))))))
+(print xs (distinct xs) (xs |> (list.map (id * 2.0))) (xs |> (list.filter (id > 0.5))) (xs |> (list.map trunc)) (xs == xs))
+(print (xs |> (list.any (id != id))) (xs |> (list.all (id < 2.0))) (list.index 1 xs) (list.index 9 xs))
+
+# expect stderr: [1.0, NaN, 1.0, NaN, 0.0, -0.0] [1.0, NaN, NaN, 0.0] [2.0, NaN, 2.0, NaN, 0.0, -0.0] [1.0, 1.0] [1, 0, 1, 0, 0, 0] 0
+# expect stderr: 1 0 NaN none
+
+# ---
+# Tuples and sums hold floats; their == compares the floats as == does, and @derive ord orders
+# by <.
+(type @derive eq @derive ord @derive show reading <missing | at: f64 | span: (f64, f64)>)
+(import "f64")
+(print (at 1.5) missing (span (0.5, 2.0)) ((at 1.5) == (at 1.5)) ((at nan) == (at nan)) ((at 1.5) < (at 2.5)) (missing < (at 0.0)))
+(print (1.5, 2) ((1.5, 2) == (1.5, 2)) ((nan, 2) == (nan, 2)) ((0.5, 1.0) < (0.5, 2.0)) (list.index 0 (list.one 1.5)) ((some 1.5) == (some 1.5)))
+
+# expect stderr: (at 1.5) missing (span (0.5, 2.0)) 1 0 1 0
+# expect stderr: (1.5, 2) 1 0 1 1.5 1
+
+# ---
+# A global variable holds a float; a function reads the binding of its caller, and a binding
+# in a def's sequence ends with it.
+rate = 0.5
+(def (scaled x:f64) x * rate)
+(def (at_rate r:f64) rate = r |> (print "bound in the def:" (scaled 4.0) rate))
+(print "before:" (scaled 4.0) rate)
+(at_rate 2.0)
+(print "after it:" (scaled 4.0) rate)
+rates = (list.concat (list.one rate) (list.one 0.25))
+(print rates)
+
+# expect stderr: before: 2.0 0.5
+# expect stderr: bound in the def: 8.0 2.0
+# expect stderr: after it: 2.0 0.5
+# expect stderr: [0.5, 0.25]
+
+# ---
+# A def loops on floats: a self tail call in if's branch.
+(def (halve x:f64 n:num) (if (n < 1) x (halve (x / 2.0) (n - 1)) 0))
+(def (sum_to x:f64 acc:f64) (if (x < 0.5) acc (sum_to (x - 1.0) (acc + x)) 0))
+(print (halve 1.0 10) (halve 3.0 1100) (sum_to 10.0 0.0))
+
+# expect stderr: 0.0009765625 0.0 55.0
+
+# ---
+# A float is the program's value, written by its show.
+0.1 + 0.2
+
+# expect value: 0.30000000000000004

@@ -1656,16 +1656,18 @@ impl<'a> Elab<'a> {
     }
 }
 
-/// The literal the number `n` is, as the `(literal integer ...)` items seen here bind it.
+/// The literal the number `n` is, as the `(literal integer ...)` and `(literal float ...)` items
+/// seen here bind it.
 fn number(n: &super::lexer::Number) -> Result<Lit, String> {
     use super::names::{Binds, LitKind};
-    let kind = n.suffix().map_or(LitKind::Integer, LitKind::Suffix);
+    let kind = n.suffix().map_or(LitKind::Number(n.form), |x| LitKind::Suffix(n.form, x));
     let bound = super::names::with(|s| s.literal_binding(kind, &n.written).map(|b| b.map(|b| b.binds.clone())))?;
-    match (bound, n.value) {
-        (Some(Binds::Integers(ty)), Some(v)) => Ok(Lit::Word(v, ty, n.written.as_ref().into())),
-        (Some(Binds::Suffix(_, f, ty)), _) => Ok(converted(n.digits(), f, ty, &n.written)),
-        (_, Some(_)) => Err(format!("no (literal integer ...) is visible: {} has no type", n.written)),
-        (_, None) => Err(format!("unknown literal suffix {} in {}", n.suffix().unwrap_or_default(), n.written)),
+    match (bound, n.value, n.float()) {
+        (Some(Binds::Numbers(_, ty)), Some(v), _) => Ok(Lit::Word(v, ty, n.written.as_ref().into())),
+        (Some(Binds::Numbers(_, ty)), _, Some(x)) => Ok(Lit::Float(x, ty, n.written.as_ref().into())),
+        (Some(Binds::Suffix(_, _, f, ty)), ..) => Ok(converted(n.digits(), f, ty, &n.written)),
+        (_, None, None) => Err(format!("unknown literal suffix {} in {}", n.suffix().unwrap_or_default(), n.written)),
+        _ => Err(format!("no (literal {} ...) is visible: {} has no type", n.form.word(), n.written)),
     }
 }
 

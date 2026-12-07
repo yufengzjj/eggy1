@@ -224,6 +224,7 @@ impl Shared {
 /// those or a value of a sum, which a value of `X?` is (`Value::none`, `Value::some`).
 pub enum Value {
     Word(u64),
+    Float(f64),
     Str(Rc<std::sync::Arc<str>>),
     Seq(Rc<Vec<Value>>),
     Obj(Obj),
@@ -253,6 +254,7 @@ impl Value {
     fn clone_held(&self) -> Value {
         match self {
             Value::Word(n) => Value::Word(*n),
+            Value::Float(x) => Value::Float(*x),
             Value::Str(s) => Value::Str(s.clone()),
             Value::Seq(g) => Value::Seq(g.clone()),
             Value::Obj(o) => Value::Obj(o.clone()),
@@ -327,11 +329,13 @@ impl Value {
         }
     }
 
-    /// Equal values: numbers and texts by value, lists and tuples position by position, values
+    /// Equal values: numbers and texts by value, floats as IEEE 754 compares them (`NaN` equal
+    /// to nothing, `0.0` to `-0.0`), lists and tuples position by position, values
     /// of sums by tag and value, foreign values by `Obj::same`; function values are never equal.
     pub fn same(&self, o: &Value) -> bool {
         match (self, o) {
             (Value::Word(a), Value::Word(b)) => a == b,
+            (Value::Float(a), Value::Float(b)) => a == b,
             (Value::Str(a), Value::Str(b)) => a == b,
             (Value::Obj(a), Value::Obj(b)) => a.same(b),
             (Value::Seq(a), Value::Seq(b)) => a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.same(y)),
@@ -402,6 +406,7 @@ pub(crate) fn flows_not(p: &Pipe) -> bool {
 pub(crate) fn kind_of(v: &Value) -> String {
     match v {
         Value::Word(_) => "a word".into(),
+        Value::Float(_) => "a float".into(),
         Value::Str(_) => "a str".into(),
         Value::Seq(_) => "a seq".into(),
         Value::Obj(o) => format!("a {}", o.type_name()),

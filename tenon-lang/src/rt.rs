@@ -315,6 +315,14 @@ impl Same for u64 {
     }
 }
 
+/// As IEEE 754 compares: `NaN` equal to nothing, `0.0` to `-0.0`.
+impl Same for f64 {
+    #[inline]
+    fn same(&self, o: &f64) -> bool {
+        self == o
+    }
+}
+
 impl Same for Arc<str> {
     #[inline]
     fn same(&self, o: &Arc<str>) -> bool {
@@ -586,6 +594,15 @@ impl Conv for u64 {
     }
     fn of(v: &super::eval::Value) -> u64 {
         super::rep::word(v)
+    }
+}
+
+impl Conv for f64 {
+    fn value(&self) -> super::eval::Value {
+        super::eval::Value::Float(*self)
+    }
+    fn of(v: &super::eval::Value) -> f64 {
+        <f64 as super::rep::Rep>::from_value(v)
     }
 }
 

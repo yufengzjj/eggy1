@@ -51,6 +51,7 @@ fn to_py(py: Python<'_>, v: &Value, t: Option<&Ty>) -> PyResult<Py<PyAny>> {
     Ok(match v {
         Value::Word(INF) if t.and_then(Ty::foreign_name) == Some("num") => PyFloat::new(py, f64::INFINITY).into_any().unbind(),
         Value::Word(n) => n.into_pyobject(py)?.into_any().unbind(),
+        Value::Float(x) => PyFloat::new(py, *x).into_any().unbind(),
         Value::Str(s) => PyString::new(py, s).into_any().unbind(),
         Value::Seq(vs) => PyList::new(py, vs.iter().map(|x| to_py(py, x, t.and_then(Ty::elem))).collect::<PyResult<Vec<_>>>()?)?.into_any().unbind(),
         Value::Tuple(vs) => {

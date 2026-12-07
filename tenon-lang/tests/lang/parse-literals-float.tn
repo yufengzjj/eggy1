@@ -1,0 +1,141 @@
+# A float is decimal digits, a point and decimal digits, maybe then an exponent: e or E, a sign
+# and decimal digits. Without a suffix it has the type (literal float f64) binds, its value the
+# correctly rounded reading of its digits; a value past the smallest rounds to 0.
+(print 1.5 0.5 3.0 1.5e3 2.0e-3 1.0E+5 1.25e+2 007.250 0.1 1.0e-400)
+
+# expect stderr: 1.5 0.5 3.0 1500.0 0.002 100000.0 125.0 7.25 0.1 0.0
+
+# ---
+# A point needs digits on both sides: 1. is the number 1, then a dot.
+1.
+
+# expect error: unexpected . after the pipeline
+
+# ---
+.5
+
+# expect error: expected a name or (, found .
+
+# ---
+# Without a point, e starts a suffix: 1e3 is 1 with the suffix e3, which starts with a-f.
+1e3
+
+# expect error: write 1_e3: a suffix that starts with a-f is separated by _
+
+# ---
+# An e with no digits after it starts a suffix too.
+1.5e
+
+# expect error: write 1.5_e: a suffix that starts with a-f is separated by _
+
+# ---
+1.5e+3x
+
+# expect error: unknown literal suffix x in 1.5e+3x
+
+# ---
+1.5e+
+
+# expect error: write 1.5_e: a suffix that starts with a-f is separated by _
+
+# ---
+# A float without a suffix past the largest f64 is a read error, as a number past u64 is.
+1.0e309
+
+# expect error: number too large: 1.0e309; a float without a suffix is at most 1.7976931348623157e308
+
+# ---
+# A float is decimal: after 0x a point ends the number.
+0x1.5
+
+# expect error: unexpected . after the pipeline
+
+# ---
+# A suffix follows the rule of integers: one that starts with a-f is set apart by _.
+1.5f32
+
+# expect error: write 1.5_f32: a suffix that starts with a-f is separated by _
+
+# ---
+1.5_f32
+
+# expect error: unknown literal suffix f32 in 1.5_f32
+
+# ---
+2.0e3_f32
+
+# expect error: unknown literal suffix f32 in 2.0e3_f32
+
+# ---
+# (literal float SUFFIX MODULE.FN) binds a suffix of floats: the function reads the digits as
+# written, exponent included. The suffixes of integers and of floats are bound apart.
+(literal float t io.of_literal)
+(print 1.5_t 2.0e-3_t 1.0E+5_t)
+
+# expect stderr: 1.5 2.0e-3 1.0E+5
+
+# ---
+(literal float t io.of_literal)
+3_t
+
+# expect error: unknown literal suffix t in 3_t
+
+# ---
+(literal integer t io.of_literal)
+1.5_t
+
+# expect error: unknown literal suffix t in 1.5_t
+
+# ---
+# (literal float TYPE) takes a type carried by float, and (literal integer TYPE) one carried
+# by word.
+(literal float num)
+
+# expect error: (literal float num): num is not carried by float, as float literals without a suffix are
+
+# ---
+(literal integer f64)
+
+# expect error: (literal integer f64): f64 is not carried by word, as integer literals without a suffix are
+
+# ---
+# A second (literal float TYPE) seen makes the floats without a suffix ambiguous where one is
+# written; integers keep theirs.
+(import "imports/floats2.tn")
+1.5
+
+# expect error: 1.5: float literals are bound twice here: num (literal float f64) and floats2 (literal float f64)
+
+# ---
+(import "imports/floats2.tn")
+3
+
+# expect value: 3
+
+# ---
+(import @qualified "imports/floats2.tn")
+1.5
+
+# expect value: 1.5
+
+# ---
+(literal real f64)
+
+# expect error: expected (literal integer TYPE), (literal integer SUFFIX MODULE.FN), (literal float TYPE), (literal float SUFFIX MODULE.FN) or (literal string TYPE MODULE.FN), found (literal real f64)
+
+# ---
+# A float and a number do not mix: the conversions are written (module f64).
+1 + 1.5
+
+# expect error: 1 + 1.5 has operands of two types: num and f64
+
+# ---
+(1.5 == 1)
+
+# expect error: 1.5 == 1 compares f64 and num
+
+# ---
+# A float literal is written back as it is written.
+"a" + 1.50
+
+# expect error: "a" + 1.50 has operands of two types: text and f64

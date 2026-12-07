@@ -1105,9 +1105,11 @@ impl Lets {
 }
 
 /// What the `(literal ...)` item `item` binds: its type, which an integer without a suffix has
-/// carried by `word`, and the function that converts the others, a `@pure` `extern` with one
-/// `@literal` parameter, which gives a value of the string type.
+/// carried by `word` and a float without one by `float`, and the function that converts the
+/// others, a `@pure` `extern` with one `@literal` parameter, which gives a value of the string
+/// type.
 fn literal_binds(item: &super::reader::LiteralItem) -> Result<super::names::Binds, String> {
+    use super::lexer::NumForm;
     use super::names::Binds;
     use super::reader::LiteralItem;
     let w = item.written();
@@ -1124,14 +1126,18 @@ fn literal_binds(item: &super::reader::LiteralItem) -> Result<super::names::Bind
         }
     };
     Ok(match item {
-        LiteralItem::Integers(t) => {
+        LiteralItem::Numbers(n, t) => {
             let t = ty(t)?;
-            if t.carrier() != Some(super::rep::Carrier::Word) {
-                return Err(format!("{w}: {t} is not carried by word, as integer literals without a suffix are"));
+            let c = match n {
+                NumForm::Integer => super::rep::Carrier::Word,
+                NumForm::Float => super::rep::Carrier::Float,
+            };
+            if t.carrier() != Some(c) {
+                return Err(format!("{w}: {t} is not carried by {}, as {} literals without a suffix are", c.name(), n.word()));
             }
-            Binds::Integers(t)
+            Binds::Numbers(*n, t)
         }
-        LiteralItem::Suffix(s, f) => Binds::Suffix(s.clone(), f.clone(), conv(f)?),
+        LiteralItem::Suffix(n, s, f) => Binds::Suffix(*n, s.clone(), f.clone(), conv(f)?),
         LiteralItem::Strings(t, f) => {
             let (t, r) = (ty(t)?, conv(f)?);
             if r != t {

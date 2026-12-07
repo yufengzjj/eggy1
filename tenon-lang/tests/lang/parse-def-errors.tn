@@ -70,7 +70,7 @@
 (import "toy")
 (def (f x:int->num) x)
 
-# expect error: unknown type int->num of parameter x; known: num text sym tally, [X], X?, (A, B) and A->B
+# expect error: unknown type int->num of parameter x; known: num f64 text sym tally, [X], X?, (A, B) and A->B
 
 # ---
 (import "toy")

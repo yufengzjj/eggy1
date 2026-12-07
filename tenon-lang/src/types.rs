@@ -112,7 +112,7 @@ pub(crate) fn foreign_type(item: &str, module: &'static str, doc: Option<String>
     let carrier = match Carrier::named(&carrier) {
         Some(Carrier::Seq) if params.len() != 1 => return Err(format!("{name}: seq carries the values of the one parameter of a type, as in (array a)")),
         Some(c) => c,
-        None => return Err(format!("{name}: unknown carrier {carrier}; carriers: word str seq obj")),
+        None => return Err(format!("{name}: unknown carrier {carrier}; carriers: word float str seq obj")),
     };
     let mut spelling = None;
     for a in &attrs {
@@ -1185,7 +1185,7 @@ mod tests {
         assert_eq!(returned.params_of(), (vec![&num], &Ty::parse("num->num").unwrap()));
         assert_eq!(Ty::function(&[num], Ty::parse("num->num").unwrap()), returned);
         assert!(Ty::parse("pipe").is_err());
-        for (bad, msg) in [("int", "unknown type int"), ("group", "unknown type group"), ("a", "unknown type a; known: num text (table k v), "), ("any", "unknown type any"), ("text->", "unknown type text->"), ("->num", "unknown type ->num"), ("(num, [text]", "unknown type (num, [text]"), ("(num, int)", "unknown type int")] {
+        for (bad, msg) in [("int", "unknown type int"), ("group", "unknown type group"), ("a", "unknown type a; known: num f64 text (table k v), "), ("any", "unknown type any"), ("text->", "unknown type text->"), ("->num", "unknown type ->num"), ("(num, [text]", "unknown type (num, [text]"), ("(num, int)", "unknown type int")] {
             let e = Ty::parse(bad).unwrap_err();
             assert!(e.contains(msg), "{bad}: {e}");
         }

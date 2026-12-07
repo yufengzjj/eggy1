@@ -262,7 +262,7 @@ fn foreign_declarations_and_literals() {
         ("(foreign @integers int word)", "int: unknown attribute @integers; known: @brackets"),
         ("(foreign @floats f word)", "f: unknown attribute @floats; known: @brackets"),
         ("(foreign w seq)", "w: seq carries the values of the one parameter of a type, as in (array a)"),
-        ("(foreign w words)", "w: unknown carrier words; carriers: word str seq obj"),
+        ("(foreign w words)", "w: unknown carrier words; carriers: word float str seq obj"),
     ] {
         assert_eq!(read(item, &[]).unwrap_err(), msg);
     }
@@ -277,7 +277,8 @@ fn foreign_declarations_and_literals() {
 
 /// A def that calls `s` on its parameters `a0`, `a1`, ..., each of its declared type with `num`
 /// for every type variable, one argument for a `TYPE...` parameter, the last parameter of `s` the
-/// value the body starts from; infix or prefix where an operator names `s`.
+/// value the body starts from; infix or prefix where an operator names `s`; after an import of
+/// its module where no library opens it.
 fn sample(s: &crate::types::Sig) -> String {
     let nums = vec![Ty::parse("num").unwrap(); s.vars() as usize];
     let ty = |p: &crate::types::Param| crate::sums::subst(&p.ty, &nums);
@@ -297,7 +298,11 @@ fn sample(s: &crate::types::Sig) -> String {
         }
         None => call,
     };
-    format!("(def (probe {}) {body})", params.join(" "))
+    let import = match crate::registry::installed().opened().contains(&s.module.as_str()) {
+        true => String::new(),
+        false => format!("(import @qualified \"{}\")\n", s.module),
+    };
+    format!("{import}(def (probe {}) {body})", params.join(" "))
 }
 
 #[test]

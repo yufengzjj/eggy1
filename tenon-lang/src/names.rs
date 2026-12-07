@@ -5,6 +5,7 @@
 //! `vars::PARSED` beside its variables, so that a snapshot of the parse holds both.
 
 use super::hash::FastMap;
+use super::lexer::NumForm;
 use super::vars::{PARSED, Parsed};
 
 /// The module of a program the caller gives as a text, not read from a file.
@@ -111,24 +112,26 @@ pub(crate) struct LitBinding {
 /// name of the function that converts them.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Binds {
-    Integers(super::types::Ty),
-    Suffix(String, String, super::types::Ty),
+    Numbers(NumForm, super::types::Ty),
+    Suffix(NumForm, String, String, super::types::Ty),
     Strings(super::types::Ty, String),
 }
 
-/// The kind of literal written: an integer without a suffix, one with this suffix, a string.
+/// The kind of literal written: an integer or a float without a suffix, one with this suffix,
+/// a string.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum LitKind<'a> {
-    Integer,
-    Suffix(&'a str),
+    Number(NumForm),
+    Suffix(NumForm, &'a str),
     Str,
 }
 
 impl Binds {
     fn binds(&self, k: LitKind) -> bool {
         match (self, k) {
-            (Binds::Integers(_), LitKind::Integer) | (Binds::Strings(..), LitKind::Str) => true,
-            (Binds::Suffix(s, ..), LitKind::Suffix(x)) => s == x,
+            (Binds::Numbers(f, _), LitKind::Number(g)) => *f == g,
+            (Binds::Strings(..), LitKind::Str) => true,
+            (Binds::Suffix(f, s, ..), LitKind::Suffix(g, x)) => *f == g && s == x,
             _ => false,
         }
     }
@@ -183,8 +186,8 @@ impl Space {
             (b, None) => Ok(b),
             (Some(a), Some(b)) => {
                 let what = match k {
-                    LitKind::Integer => "integer literals are".to_string(),
-                    LitKind::Suffix(x) => format!("the literal suffix {x} is"),
+                    LitKind::Number(f) => format!("{} literals are", f.word()),
+                    LitKind::Suffix(_, x) => format!("the literal suffix {x} is"),
                     LitKind::Str => "string literals are".to_string(),
                 };
                 Err(format!("{written}: {what} bound twice here: {} {} and {} {}", a.module, a.written, b.module, b.written))

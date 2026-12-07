@@ -191,13 +191,14 @@ impl<'p> Gen<'p> {
         Ok(self.settle(out))
     }
 
-    /// `Settings`: a value of its own for each global variable of a type carried by `word` or
-    /// `str`, which its definition binds in place of its right side's.
+    /// `Settings`: a value of its own for each global variable of a type carried by `word`,
+    /// `float` or `str`, which its definition binds in place of its right side's.
     fn settings(&mut self) -> R<String> {
-        let (mut fields, mut words, mut strs) = (String::new(), String::new(), String::new());
+        let (mut fields, mut words, mut floats, mut strs) = (String::new(), String::new(), String::new(), String::new());
         for (i, g) in self.p.globals.iter().enumerate() {
             let arms = match g.ty.carrier() {
                 Some(Carrier::Word) => &mut words,
+                Some(Carrier::Float) => &mut floats,
                 Some(Carrier::Str) => &mut strs,
                 _ => continue,
             };
@@ -209,8 +210,9 @@ impl<'p> Gen<'p> {
             format!("    /// Gives the variable of full name `name`, of a type carried by {kind}, the value `v`; false where the program has none.\n    pub fn set_{kind}(&mut self, name: &str, v: {t}) -> bool {{\n        match name {{\n{arms}            _ => return false,\n        }}\n        true\n    }}\n")
         };
         Ok(format!(
-            "/// Values that the definitions of global variables bind in place of their right sides.\n#[derive(Clone, Default)]\npub struct Settings {{\n{fields}}}\n\nimpl Settings {{\n{}{}}}\n\n",
+            "/// Values that the definitions of global variables bind in place of their right sides.\n#[derive(Clone, Default)]\npub struct Settings {{\n{fields}}}\n\nimpl Settings {{\n{}{}{}}}\n\n",
             set("word", "u64", &words),
+            set("float", "f64", &floats),
             set("str", "&str", &strs)
         ))
     }
@@ -680,7 +682,7 @@ impl<'f> Fc<'f> {
     fn atom_ty(&self, a: &Atom) -> Ty {
         match a {
             Atom::Local(l) => self.f.local(*l).ty.clone(),
-            Atom::Word(_, t) => t.clone(),
+            Atom::Word(_, t) | Atom::Float(_, t) => t.clone(),
             Atom::Lit(i) => self.lit_tys[*i as usize].clone(),
             Atom::Nothing => Ty::Nothing,
         }
@@ -853,6 +855,10 @@ impl<'f> Fc<'f> {
                 "u64" => format!("{n}u64"),
                 r => format!("<{r} as rt::Word>::from_word({n}u64)"),
             },
+            Atom::Float(x, t) => match _g.rty(t)?.as_str() {
+                "f64" => format!("{x:?}f64"),
+                r => return Err(format!("a float literal of the Rust type {r}, which is no f64")),
+            },
             Atom::Lit(i) => format!("lit{i}()"),
             Atom::Nothing => "()".into(),
             Atom::Local(l) => {
@@ -1024,7 +1030,7 @@ impl<'f> Fc<'f> {
             StmtKind::Do(Rhs::Define(gl, b)) => {
                 let v = self.block_expr(g, b)?;
                 let t = &g.p.globals[*gl as usize].ty;
-                match matches!(t.carrier(), Some(Carrier::Word | Carrier::Str)) {
+                match matches!(t.carrier(), Some(Carrier::Word | Carrier::Float | Carrier::Str)) {
                     true => writeln!(out, "set_g{gl}(match &settings.g{gl} {{\nSome(v) => v.clone(),\nNone => {v}\n}});").unwrap(),
                     false => writeln!(out, "set_g{gl}({v});").unwrap(),
                 }
