@@ -1412,6 +1412,15 @@ impl<'a, 'c> Fb<'a, 'c> {
         {
             return Ok(Atom::Local(self.access(l)));
         }
+        if let Pipe::Var(Slot::Param(k, _, cell)) = q
+            && !tail
+            && args.cell.wrap(i).is_none()
+            && cell.joint().is_none_or(|j| j.plain)
+            && let Some(PFrame::Def(ls)) = self.params.get(self.active)
+            && let Some(l) = ls.get(*k).copied()
+        {
+            return Ok(Atom::Local(self.access(l)));
+        }
         let id = self.id_rule(q, args.cell.serial(), i);
         let out = args.cell.wrap_arc(i);
         self.by_ref(q, t, id, out.as_deref(), tail, None)
@@ -1439,7 +1448,7 @@ impl<'a, 'c> Fb<'a, 'c> {
             if let Some(on) = &on {
                 return fb.expr(q, on.clone(), false);
             }
-            if ins.len() == 1 && !crate::eval::flows_not(q) && !matches!(q, Pipe::Apply(a) if !a.takes_previous) {
+            if ins.len() == 1 && !crate::eval::flows_not(q) && !matches!(q, Pipe::Apply(a) if !a.takes_previous && matches!(a.gives(), Ty::Fn(..))) {
                 let r = t.params_of().1.clone();
                 let cell = match q {
                     Pipe::App(_, args) => Some(&args.cell),

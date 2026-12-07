@@ -231,3 +231,20 @@
 (w2 1)
 
 # expect error: recursion deeper than 2000 calls in id + 0 |> go, the run's limit
+
+# ---
+# A function parameter written alone where a function goes is that function: passed down 1997
+# calls it adds no level of its own, and its application at the bottom counts as written, f, and
+# as the function value, written id + 1.
+(def @junction (apply step x) (step x))
+(def (down f:num->num n:num) (if (n == 0) (f 0) ((down f (n - 1)) + 0) 0))
+(down (id + 1) 1997)
+
+# expect value: 1
+
+# ---
+(def @junction (apply step x) (step x))
+(def (down f:num->num n:num) (if (n == 0) (f 0) ((down f (n - 1)) + 0) 0))
+(down (id + 1) 1998)
+
+# expect error: recursion deeper than 2000 calls in id + 1, the run's limit

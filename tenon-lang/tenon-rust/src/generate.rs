@@ -1336,7 +1336,7 @@ impl<'f> Fc<'f> {
                         let ty = self.f.local(l).ty.clone();
                         self.inline_body(g, c, "x", &ty)?
                     }
-                    a => self.call_fn(&a, "x")?,
+                    a => format!("{}?", self.call_fn(&a, "x")?),
                 };
                 writeln!(arms, "{k} => {body},").unwrap();
             }

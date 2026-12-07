@@ -21,6 +21,17 @@
 # expect value: 12
 
 # ---
+# So does one applied in a branch of if, a step in a function-typed position.
+(def @junction (apply step x) (step x))
+(def (twice q:num->num) (if 1 (q 0) id 0) + (if 1 (q 0) id 0))
+(def (t n:num) c = n |> (print (twice (c = c + 1 |> c))) |> (print c) |> c)
+(t 10)
+
+# expect stderr: 23
+# expect stderr: 12
+# expect value: 12
+
+# ---
 # Each call of a function value mapped over a list starts from the copies; the parameter mapped
 # itself assigns the caller's variable each time.
 (def @junction (apply step x) (step x))
