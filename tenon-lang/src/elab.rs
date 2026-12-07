@@ -186,7 +186,7 @@ pub(crate) fn seq_of(mut stages: Vec<Pipe>) -> Pipe {
     if stages.len() == 1 { stages.pop().unwrap() } else { Pipe::Seq(stages) }
 }
 pub(crate) struct Elab<'a> {
-    pub(crate) toks: &'a [Tok],
+    pub(crate) toks: &'a [Tok<'a>],
     pub(crate) defs: &'a Defs,
     /// The names of `defs` expanded.
     pub(crate) used: Vec<String>,
@@ -261,7 +261,7 @@ impl TopNames {
 }
 
 impl<'a> Elab<'a> {
-    pub(crate) fn new(toks: &'a [Tok], defs: &'a Defs) -> Elab<'a> {
+    pub(crate) fn new(toks: &'a [Tok<'a>], defs: &'a Defs) -> Elab<'a> {
         Elab {
             toks,
             defs,
@@ -1826,7 +1826,7 @@ pub(crate) fn parse_assign_on(name: &str, val: &str, defs: &Defs, top: &TopNames
 /// The top-level statement `s` of a program: its steps, each with what it gives; `top` the
 /// local variables the statements before bound, to which it adds its own.
 /// `toks`: `s` lexed, or `None` to lex it here.
-pub(crate) fn parse_statement(s: &str, toks: Option<&[Tok]>, defs: &Defs, top: &mut TopNames, used: &mut Vec<String>) -> Result<Vec<Top>, String> {
+pub(crate) fn parse_statement(s: &str, toks: Option<&[Tok<'_>]>, defs: &Defs, top: &mut TopNames, used: &mut Vec<String>) -> Result<Vec<Top>, String> {
     let lexed;
     let toks = match toks {
         Some(t) => t,

@@ -10,19 +10,19 @@ use super::types::Ty;
 pub(crate) const NO_ASSIGN: &str = "an assignment is a step; compare with ==";
 
 struct Reader<'t> {
-    toks: &'t [Tok],
+    toks: &'t [Tok<'t>],
     at: usize,
     /// Reading a pattern of a `case`, where `NAME:TYPE` binds a function variable.
     pattern: bool,
     /// What is left of the symbol run at `at` where a type took the start of it (`:<` in
     /// `g:<none | some: a>`).
-    rest: Option<Tok>,
+    rest: Option<Tok<'t>>,
     /// Whether the item read follows an operand in its step.
     loose: bool,
 }
 
 /// The pipeline `toks` hold, a top-level statement or the text of a pipeline.
-pub(crate) fn statement(toks: &[Tok]) -> Result<Pipeline<'_>, String> {
+pub(crate) fn statement<'t>(toks: &'t [Tok<'t>]) -> Result<Pipeline<'t>, String> {
     let mut r = Reader { toks, at: 0, pattern: false, rest: None, loose: false };
     let p = r.pipeline()?;
     r.end()?;
@@ -30,7 +30,7 @@ pub(crate) fn statement(toks: &[Tok]) -> Result<Pipeline<'_>, String> {
 }
 
 /// The right side of an assignment `toks` hold.
-pub(crate) fn value(toks: &[Tok]) -> Result<Syn<'_>, String> {
+pub(crate) fn value<'t>(toks: &'t [Tok<'t>]) -> Result<Syn<'t>, String> {
     let mut r = Reader { toks, at: 0, pattern: false, rest: None, loose: false };
     let e = r.rhs()?;
     r.end()?;
@@ -38,7 +38,7 @@ pub(crate) fn value(toks: &[Tok]) -> Result<Syn<'_>, String> {
 }
 
 /// The definition item `toks` hold, `s` its text.
-pub(crate) fn definition<'t>(toks: &'t [Tok], s: &str) -> Result<DefItem<'t>, String> {
+pub(crate) fn definition<'t>(toks: &'t [Tok<'t>], s: &str) -> Result<DefItem<'t>, String> {
     let mut r = Reader { toks, at: 0, pattern: false, rest: None, loose: false };
     let head = r.head(s, true)?;
     let body = match r.toks.get(r.at) {
@@ -111,14 +111,14 @@ pub(crate) struct TraitDecl {
 }
 
 /// The `trait` item `toks` hold, `(trait [@ATTR] (NAME a) METHOD ...)`.
-pub(crate) fn trait_item(toks: &[Tok]) -> Result<TraitDecl, String> {
+pub(crate) fn trait_item(toks: &[Tok<'_>]) -> Result<TraitDecl, String> {
     let mut r = Reader { toks, at: 0, pattern: false, rest: None, loose: false };
     let bad = |r: &Reader| format!("expected (trait [@ATTR] (NAME a) (METHOD PARAM:TYPE ...) RESULT ...), found {}", r.found());
-    if r.next() != Some(Tok::Open) || !matches!(r.next(), Some(Tok::Name(n)) if n == "trait") {
+    if r.next().as_deref() != Some(&Tok::Open) || !matches!(r.next().as_deref(), Some(Tok::Name(n)) if *n == "trait") {
         return Err(bad(&r));
     }
     let (attrs, rust) = r.attrs()?;
-    if r.next() != Some(Tok::Open) {
+    if r.next().as_deref() != Some(&Tok::Open) {
         return Err(bad(&r));
     }
     let name = r.name("a trait name after (trait (")?;
@@ -154,10 +154,10 @@ pub(crate) fn trait_item(toks: &[Tok]) -> Result<TraitDecl, String> {
 
 /// The head of the `impl` item `toks` hold, `(impl @ATTR ... (TRAIT TYPE) ...)`: its attributes,
 /// the trait's name and the type as written.
-pub(crate) fn impl_head(toks: &[Tok]) -> Result<(Vec<String>, String, String), String> {
+pub(crate) fn impl_head(toks: &[Tok<'_>]) -> Result<(Vec<String>, String, String), String> {
     let mut r = Reader { toks, at: 0, pattern: false, rest: None, loose: false };
     let bad = |r: &Reader| format!("expected (impl (TRAIT TYPE) (def ...) ...), found {}", r.found());
-    if r.next() != Some(Tok::Open) || !matches!(r.next(), Some(Tok::Name(n)) if n == "impl") {
+    if r.next().as_deref() != Some(&Tok::Open) || !matches!(r.next().as_deref(), Some(Tok::Name(n)) if *n == "impl") {
         return Err(bad(&r));
     }
     let mut attrs = Vec::new();
@@ -165,7 +165,7 @@ pub(crate) fn impl_head(toks: &[Tok]) -> Result<(Vec<String>, String, String), S
         r.bump();
         attrs.push(r.name("an attribute after @")?);
     }
-    if r.next() != Some(Tok::Open) {
+    if r.next().as_deref() != Some(&Tok::Open) {
         return Err(bad(&r));
     }
     let name = r.name("a trait name after (impl (")?;
@@ -178,7 +178,7 @@ pub(crate) fn impl_head(toks: &[Tok]) -> Result<(Vec<String>, String, String), S
 }
 
 /// The `extern` declaration `toks` hold.
-pub(crate) fn extern_item(toks: &[Tok]) -> Result<Extern, String> {
+pub(crate) fn extern_item(toks: &[Tok<'_>]) -> Result<Extern, String> {
     Reader { toks, at: 0, pattern: false, rest: None, loose: false }.extern_item()
 }
 
@@ -194,10 +194,10 @@ pub(crate) struct ForeignItem {
 
 /// The `foreign` item `toks` hold, `(foreign [@ATTR ...] NAME CARRIER)` or
 /// `(foreign [@ATTR ...] (NAME PARAM ...) CARRIER)`.
-pub(crate) fn foreign_item(toks: &[Tok]) -> Result<ForeignItem, String> {
+pub(crate) fn foreign_item(toks: &[Tok<'_>]) -> Result<ForeignItem, String> {
     let mut r = Reader { toks, at: 0, pattern: false, rest: None, loose: false };
     let bad = |r: &Reader| format!("expected (foreign [@ATTR ...] NAME CARRIER) or (foreign [@ATTR ...] (NAME PARAM ...) CARRIER), found {}", r.found());
-    if r.next() != Some(Tok::Open) || !matches!(r.next(), Some(Tok::Name(n)) if n == "foreign") {
+    if r.next().as_deref() != Some(&Tok::Open) || !matches!(r.next().as_deref(), Some(Tok::Name(n)) if *n == "foreign") {
         return Err(bad(&r));
     }
     let (attrs, path) = r.attrs()?;
@@ -226,30 +226,30 @@ pub(crate) fn foreign_item(toks: &[Tok]) -> Result<ForeignItem, String> {
 
 /// The declaration item `toks` hold, `(infix left|right|none N SYM ...)` or
 /// `(prefix N SYM ...)`: how its operators group and bind, and their symbols.
-pub(crate) fn fixity_item(toks: &[Tok]) -> Result<(super::names::Fixity, Vec<String>), String> {
+pub(crate) fn fixity_item(toks: &[Tok<'_>]) -> Result<(super::names::Fixity, Vec<String>), String> {
     use super::names::{Assoc, Fixity};
     let mut r = Reader { toks, at: 0, pattern: false, rest: None, loose: false };
     let shape = "(infix left|right|none N SYM ...) or (prefix N SYM ...), N a digit 0-9";
     let bad = |r: &Reader| format!("expected {shape}, found {}", r.found());
-    let prefix = match (r.next(), r.next()) {
-        (Some(Tok::Open), Some(Tok::Name(n))) if n == "infix" => false,
-        (Some(Tok::Open), Some(Tok::Name(n))) if n == "prefix" => true,
+    let prefix = match (r.next().as_deref(), r.next().as_deref()) {
+        (Some(Tok::Open), Some(Tok::Name(n))) if *n == "infix" => false,
+        (Some(Tok::Open), Some(Tok::Name(n))) if *n == "prefix" => true,
         _ => return Err(bad(&r)),
     };
     let assoc = match prefix {
         true => Assoc::Prefix,
-        false => match r.next() {
-            Some(Tok::Name(a)) if a == "left" => Assoc::Left,
-            Some(Tok::Name(a)) if a == "right" => Assoc::Right,
-            Some(Tok::Name(a)) if a == "none" => Assoc::None,
+        false => match r.next().as_deref() {
+            Some(Tok::Name(a)) if *a == "left" => Assoc::Left,
+            Some(Tok::Name(a)) if *a == "right" => Assoc::Right,
+            Some(Tok::Name(a)) if *a == "none" => Assoc::None,
             _ => {
                 r.at -= 1;
                 return Err(bad(&r));
             }
         },
     };
-    let level = match r.next() {
-        Some(Tok::Num(super::lexer::Number { value: Some(n), .. })) if n <= 9 => n as u8,
+    let level = match r.next().as_deref() {
+        Some(Tok::Num(n)) if n.value.is_some_and(|v| v <= 9) => n.value.unwrap_or(0) as u8,
         _ => {
             r.at -= 1;
             return Err(bad(&r));
@@ -260,10 +260,10 @@ pub(crate) fn fixity_item(toks: &[Tok]) -> Result<(super::names::Fixity, Vec<Str
         if super::names::qualified(s).is_some() {
             return Err(format!("{s}: a declaration names the operators of its own module, without one"));
         }
-        if syms.contains(s) {
+        if syms.iter().any(|x| x == s) {
             return Err(format!("{s} is written twice in one declaration"));
         }
-        syms.push(s.clone());
+        syms.push(s.to_string());
         r.bump();
     }
     if syms.is_empty() || r.peek() != Some(&Tok::Close) {
@@ -298,13 +298,13 @@ impl LiteralItem {
 }
 
 /// The `(literal ...)` item `toks` hold.
-pub(crate) fn literal_item(toks: &[Tok]) -> Result<LiteralItem, String> {
+pub(crate) fn literal_item(toks: &[Tok<'_>]) -> Result<LiteralItem, String> {
     let shape = "(literal integer TYPE), (literal integer SUFFIX MODULE.FN), (literal float TYPE), (literal float SUFFIX MODULE.FN) or (literal string TYPE MODULE.FN)";
     let names: Option<Vec<&str>> = match toks {
         [Tok::Open, inner @ .., Tok::Close] => inner
             .iter()
             .map(|t| match t {
-                Tok::Name(n) => Some(n.as_str()),
+                Tok::Name(n) => Some(*n),
                 _ => None,
             })
             .collect(),
@@ -332,23 +332,23 @@ pub(crate) fn literal_item(toks: &[Tok]) -> Result<LiteralItem, String> {
 
 /// The position of the token after the attributes `@ATTR ...` of an item from `at`, a
 /// `@rust PATH` with its path.
-pub(crate) fn after_attrs(toks: &[Tok], at: usize) -> usize {
+pub(crate) fn after_attrs(toks: &[Tok<'_>], at: usize) -> usize {
     let mut r = Reader { toks, at, pattern: false, rest: None, loose: false };
     while r.peek() == Some(&Tok::At) {
         r.bump();
-        if let Some(Tok::Name(n)) = r.next()
-            && n == "rust"
+        if let Some(Tok::Name(n)) = r.next().as_deref()
+            && *n == "rust"
         {
-            let _ = r.rust_path();
+            let _ = r.rust_path_into(None);
         }
     }
     r.at
 }
 
 /// The Rust path of the item `(rust PATH)` `toks` hold.
-pub(crate) fn rust_item(toks: &[Tok]) -> Result<String, String> {
+pub(crate) fn rust_item(toks: &[Tok<'_>]) -> Result<String, String> {
     let mut r = Reader { toks, at: 0, pattern: false, rest: None, loose: false };
-    if r.next() != Some(Tok::Open) || !matches!(r.next(), Some(Tok::Name(n)) if n == "rust") {
+    if r.next().as_deref() != Some(&Tok::Open) || !matches!(r.next().as_deref(), Some(Tok::Name(n)) if *n == "rust") {
         return Err(format!("expected (rust PATH), found {}", r.found()));
     }
     let path = r.rust_path()?;
@@ -358,7 +358,7 @@ pub(crate) fn rust_item(toks: &[Tok]) -> Result<String, String> {
 }
 
 /// The head of the definition item `item` lexed as `toks`, and the position of the token after it.
-pub(crate) fn head_at(toks: &[Tok], item: &str) -> Option<(Head, usize)> {
+pub(crate) fn head_at(toks: &[Tok<'_>], item: &str) -> Option<(Head, usize)> {
     let mut r = Reader { toks, at: 0, pattern: false, rest: None, loose: false };
     let h = r.head(item, false).ok()?;
     Some((h, r.at))
@@ -366,10 +366,10 @@ pub(crate) fn head_at(toks: &[Tok], item: &str) -> Option<(Head, usize)> {
 
 /// The `type` item `toks` hold, `(type NAME STRUCT)` or `(type (NAME PARAM ...) STRUCT)`: the
 /// alias's name, its parameters and the type it names, as written.
-pub(crate) fn type_item(toks: &[Tok]) -> Result<TypeItem, String> {
+pub(crate) fn type_item(toks: &[Tok<'_>]) -> Result<TypeItem, String> {
     let mut r = Reader { toks, at: 0, pattern: false, rest: None, loose: false };
     let bad = |r: &Reader| format!("expected (type NAME <...>) or (type (NAME PARAM ...) <...>), found {}", r.found());
-    if r.next() != Some(Tok::Open) || !matches!(r.next(), Some(Tok::Name(n)) if n == "type") {
+    if r.next().as_deref() != Some(&Tok::Open) || !matches!(r.next().as_deref(), Some(Tok::Name(n)) if *n == "type") {
         return Err(bad(&r));
     }
     let (mut derives, mut postfix, mut default) = (Vec::new(), false, None);
@@ -418,12 +418,12 @@ pub(crate) struct TypeItem {
     pub default: Option<String>,
 }
 
-fn starts_item(t: Option<&Tok>) -> bool {
+fn starts_item(t: Option<&Tok<'_>>) -> bool {
     matches!(t, Some(Tok::Num(_) | Tok::Str(_) | Tok::Name(_) | Tok::Sym(..) | Tok::Open))
 }
 
 /// The symbols of a reserved token.
-fn reserved(t: &Tok) -> Option<&'static str> {
+fn reserved(t: &Tok<'_>) -> Option<&'static str> {
     Some(match t {
         Tok::Colon => ":",
         Tok::Comma => ",",
@@ -438,7 +438,7 @@ fn reserved(t: &Tok) -> Option<&'static str> {
 }
 
 /// The operand token `t` as an error writes it after an operator: `(...)` for parentheses.
-fn written_next(t: Option<&Tok>) -> String {
+fn written_next(t: Option<&Tok<'_>>) -> String {
     match t {
         Some(Tok::Open) => "(...)".into(),
         t => show_tok(t),
@@ -457,7 +457,7 @@ fn call_first(mut p: Pipeline<'_>, at: usize) -> Pipeline<'_> {
 }
 
 impl<'t> Reader<'t> {
-    fn peek(&self) -> Option<&Tok> {
+    fn peek(&self) -> Option<&Tok<'t>> {
         self.rest.as_ref().or_else(|| self.toks.get(self.at))
     }
 
@@ -471,7 +471,7 @@ impl<'t> Reader<'t> {
     fn type_sym(&mut self, s: &str) -> bool {
         let rest = match self.peek() {
             Some(Tok::Sym(r, sp)) if r.len() > s.len() && r.starts_with(s) => sym_tok(&r[s.len()..], Spacing { before: false, after: sp.after }),
-            Some(Tok::Sym(r, _)) if r == s => {
+            Some(Tok::Sym(r, _)) if *r == s => {
                 self.bump();
                 return true;
             }
@@ -498,33 +498,36 @@ impl<'t> Reader<'t> {
         show_tok(self.peek())
     }
 
-    fn next(&mut self) -> Option<Tok> {
-        let t = self.rest.take().or_else(|| self.toks.get(self.at).cloned());
+    fn next(&mut self) -> Option<std::borrow::Cow<'t, Tok<'t>>> {
+        let t = match self.rest.take() {
+            Some(t) => Some(std::borrow::Cow::Owned(t)),
+            None => self.toks.get(self.at).map(std::borrow::Cow::Borrowed),
+        };
         self.at += 1;
         t
     }
 
-    fn expect(&mut self, t: Tok, what: impl Expected) -> Result<(), String> {
-        match self.next() {
-            Some(x) if x == t => Ok(()),
-            x => Err(format!("expected {}, found {}", what.text(), show_tok(x.as_ref()))),
+    fn expect(&mut self, t: Tok<'static>, what: impl Expected) -> Result<(), String> {
+        match self.next().as_deref() {
+            Some(x) if *x == t => Ok(()),
+            x => Err(format!("expected {}, found {}", what.text(), show_tok(x))),
         }
     }
 
     fn name(&mut self, what: impl Expected) -> Result<String, String> {
-        match self.next() {
-            Some(Tok::Name(n)) => Ok(n),
-            x => Err(format!("expected {}, found {}", what.text(), show_tok(x.as_ref()))),
+        match self.next().as_deref() {
+            Some(Tok::Name(n)) => Ok(n.to_string()),
+            x => Err(format!("expected {}, found {}", what.text(), show_tok(x))),
         }
     }
 
     /// The name a definition or declaration defines: a name, or an operator's symbol, which
     /// white space parts from what follows.
     fn defined_name(&mut self, what: impl Expected) -> Result<String, String> {
-        let (name, glued) = match self.next() {
-            Some(Tok::Name(n)) => (n, false),
-            Some(Tok::Sym(n, sp)) => (n, !sp.after),
-            t => return Err(format!("expected {}, found {}", what.text(), show_tok(t.as_ref()))),
+        let (name, glued) = match self.next().as_deref() {
+            Some(Tok::Name(n)) => (n.to_string(), false),
+            Some(Tok::Sym(n, sp)) => (n.to_string(), !sp.after),
+            t => return Err(format!("expected {}, found {}", what.text(), show_tok(t))),
         };
         match self.peek() {
             Some(Tok::Sym(s, sp)) if !sp.before => Err(format!("a name is letters, digits and _, an operator name only symbols: {name}{s}")),
@@ -654,7 +657,7 @@ impl<'t> Reader<'t> {
                 }
                 false => None,
             };
-            names.push((n.as_str(), t));
+            names.push((*n, t));
             match self.peek() {
                 Some(Tok::Comma) => self.bump(),
                 Some(Tok::Close) => break,
@@ -731,7 +734,7 @@ impl<'t> Reader<'t> {
         let node = match self.toks.get(self.at) {
             Some(Tok::Num(n)) => Node::Num(n),
             Some(Tok::Str(s)) => Node::Str(s),
-            Some(Tok::Name(n)) if n == "where" => return Err("a program writes no constraints: the check gives them".into()),
+            Some(Tok::Name(n)) if *n == "where" => return Err("a program writes no constraints: the check gives them".into()),
             Some(Tok::Name(n)) => Node::Name(n),
             Some(Tok::Open) => return self.paren(),
             _ => return Err(format!("expected an expression, found {}", self.found())),
@@ -743,7 +746,7 @@ impl<'t> Reader<'t> {
     fn paren(&mut self) -> Result<Syn<'t>, String> {
         let at = self.at;
         self.bump();
-        if matches!(self.peek(), Some(Tok::Name(n)) if n == "extern") {
+        if matches!(self.peek(), Some(Tok::Name(n)) if *n == "extern") {
             return Err(super::lexer::NO_EXTERN.into());
         }
         let first = self.pipeline()?;
@@ -838,7 +841,7 @@ impl<'t> Reader<'t> {
     /// symbol where it is one.
     fn extern_item(&mut self) -> Result<Extern, String> {
         let bad = |r: &Self| format!("expected (extern [@ATTR ...] (NAME PARAM:TYPE ... LAST:TYPE) RESULT), found {}", r.found());
-        if self.next() != Some(Tok::Open) || !matches!(self.next(), Some(Tok::Name(n)) if n == "extern") {
+        if self.next().as_deref() != Some(&Tok::Open) || !matches!(self.next().as_deref(), Some(Tok::Name(n)) if *n == "extern") {
             self.at = self.at.saturating_sub(1);
             return Err(bad(self));
         }
@@ -862,11 +865,11 @@ impl<'t> Reader<'t> {
         }
         let result = match self.peek() {
             Some(Tok::Close) => None,
-            Some(Tok::Name(w)) if w == "where" => None,
+            Some(Tok::Name(w)) if *w == "where" => None,
             _ => Some(self.type_text()?),
         };
         let mut wheres: Vec<(String, Vec<String>)> = Vec::new();
-        if matches!(self.peek(), Some(Tok::Name(w)) if w == "where") {
+        if matches!(self.peek(), Some(Tok::Name(w)) if *w == "where") {
             self.bump();
             loop {
                 let v = self.name("a letter after where")?;
@@ -906,22 +909,22 @@ impl<'t> Reader<'t> {
     /// A Rust path, `NAME::NAME...` with type arguments in `<...>`, as written without spaces.
     fn rust_path(&mut self) -> Result<String, String> {
         let mut out = String::new();
-        self.rust_path_into(&mut out)?;
+        self.rust_path_into(Some(&mut out))?;
         Ok(out)
     }
 
-    fn rust_path_into(&mut self, out: &mut String) -> Result<(), String> {
-        match self.next() {
+    fn rust_path_into(&mut self, mut out: Option<&mut String>) -> Result<(), String> {
+        match self.next().as_deref() {
             Some(Tok::Name(n)) if n.contains('.') => return Err(format!("a Rust path is written with ::, not .: {n}")),
-            Some(Tok::Name(n) | Tok::Path(n)) => out.push_str(&n),
-            x => return Err(format!("expected a Rust path, found {}", show_tok(x.as_ref()))),
+            Some(Tok::Name(n) | Tok::Path(n)) => out.iter_mut().for_each(|o| o.push_str(n)),
+            x => return Err(format!("expected a Rust path, found {}", show_tok(x))),
         }
         if self.type_sym("<") {
-            out.push('<');
+            out.iter_mut().for_each(|o| o.push('<'));
             loop {
-                self.rust_path_into(out)?;
+                self.rust_path_into(out.as_mut().map(|o| &mut **o))?;
                 if self.type_sym(",") {
-                    out.push(',');
+                    out.iter_mut().for_each(|o| o.push(','));
                     continue;
                 }
                 if self.type_sym(">") {
@@ -929,7 +932,7 @@ impl<'t> Reader<'t> {
                 }
                 return Err(format!("expected , or > in the type arguments of a Rust path, found {}", self.found()));
             }
-            out.push('>');
+            out.iter_mut().for_each(|o| o.push('>'));
         }
         Ok(())
     }

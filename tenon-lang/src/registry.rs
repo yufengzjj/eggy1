@@ -182,6 +182,10 @@ pub(crate) struct Items {
     pub(crate) rust: Vec<Item>,
     /// The `extern` items read (`read_externs`), in order.
     pub(crate) read: Vec<super::reader::Extern>,
+    /// For each of `impls`, its tokens and its `extern` methods read, in order, where it lexes.
+    pub(crate) impl_read: Vec<Option<(Vec<super::lexer::Tok<'static>>, Vec<super::reader::Extern>)>>,
+    /// The line each of `impls` ends on and its text's place in the source.
+    pub(crate) impl_spans: Vec<(usize, std::ops::Range<usize>)>,
 }
 
 type Bucket = fn(&mut Items) -> &mut Vec<Item>;
@@ -193,8 +197,11 @@ impl Items {
         let mut doc: Option<&str> = None;
         let (mut decl, mut decl_doc) = (String::new(), None);
         let (mut open, mut depth, mut kept): (Option<usize>, i32, Option<Bucket>) = (None, 0, None);
+        let at = |l: &str| l.as_ptr() as usize - text.as_ptr() as usize;
+        let mut from = 0;
         for (n, line) in text.lines().enumerate() {
-            let code = super::lexer::code_part(line).trim();
+            let (code, d) = super::lexer::code_depth(line);
+            let code = code.trim();
             if open.is_some() {
                 if kept.is_some() {
                     decl += " ";
@@ -205,13 +212,14 @@ impl Items {
                 continue;
             } else {
                 open = Some(n);
+                from = at(line);
                 kept = Items::bucket(code);
                 decl_doc = doc.take();
                 if kept.is_some() {
                     decl = code.to_string();
                 }
             }
-            depth += super::lexer::depth_of(code);
+            depth += d;
             if depth > 0 {
                 continue;
             }
@@ -220,6 +228,9 @@ impl Items {
             if let Some(bucket) = kept.take() {
                 let doc = decl_doc.take().filter(|d| !d.is_empty()).map(str::to_string);
                 bucket(&mut items).push((start + 1, doc, std::mem::take(&mut decl)));
+                if items.impls.len() > items.impl_spans.len() {
+                    items.impl_spans.push((n + 1, from..at(line) + line.len()));
+                }
             }
         }
         if let Some(start) = open {
@@ -338,6 +349,21 @@ pub fn installed() -> &'static Registry {
     }
 }
 
+/// The tokens `install` lexed of the `impl` item at line `line` of the installed source of
+/// `module`, where that item is `text`, which then spans the same lines.
+pub(crate) fn impl_tokens(module: &str, line: usize, text: &str) -> Option<&'static [super::lexer::Tok<'static>]> {
+    let items = &INSTALLED.get()?.source(module)?.items;
+    let i = items.impls.binary_search_by_key(&line, |(n, ..)| *n).ok()?;
+    let (toks, _) = items.impl_read[i].as_ref()?;
+    (line + text.bytes().filter(|&c| c == b'\n').count() == items.impl_spans[i].0).then_some(&toks[..])
+}
+
+/// The `extern` methods `install` read of the `impl` item it lexed as `toks`, in order.
+pub(crate) fn impl_externs(toks: &[super::lexer::Tok<'_>]) -> Option<&'static [super::reader::Extern]> {
+    let mut read = INSTALLED.get()?.sources.iter().flat_map(|s| s.items.impl_read.iter().flatten());
+    read.find(|(t, _)| std::ptr::eq(&t[..], toks)).map(|(_, e)| &e[..])
+}
+
 #[cold]
 fn not_installed() -> ! {
     panic!("no libraries are installed: call tenon_lang::install first")
@@ -452,7 +478,7 @@ fn check_names(libs: &[Library]) -> Result<(Vec<Items>, Paths), String> {
             modules.push(module);
             let at = |e: String| format!("library {name}: the source of {module}: {e}");
             let mut items = Items::of(text).map_err(at)?;
-            read_names(module, &mut items, &mut declared, &mut foreign, &mut paths).map_err(at)?;
+            read_names(module, text, &mut items, &mut declared, &mut foreign, &mut paths).map_err(at)?;
             out.push(items);
         }
         if let Some(m) = lib.opens.iter().find(|m| !lib.sources.iter().any(|(s, ..)| s == *m)) {
@@ -533,13 +559,18 @@ fn same_path(declared: &str, registered: &str) -> bool {
         },
         None => (declared, registered),
     };
+    let r = registered.as_bytes();
+    let mut i = 0;
     for d in declared.bytes() {
-        registered = registered.trim_start_matches(' ');
-        match registered.as_bytes().first() {
-            Some(r) if *r == d => registered = &registered[1..],
+        while r.get(i) == Some(&b' ') {
+            i += 1;
+        }
+        match r.get(i) {
+            Some(c) if *c == d => i += 1,
             _ => return false,
         }
     }
+    registered = &registered[i..];
     let rest = registered.trim();
     rest.is_empty() || rest.strip_prefix("::").is_some_and(|r| r.trim_start().starts_with('<') && r.ends_with('>'))
 }
@@ -631,6 +662,7 @@ fn is_ident(name: &str) -> bool {
 /// it writes, and to `foreign` its foreign types with their Rust paths.
 fn read_names(
     module: &str,
+    text: &'static str,
     items: &mut Items,
     declared: &mut Vec<String>,
     foreign: &mut Vec<(String, Carrier, Option<String>)>,
@@ -658,21 +690,36 @@ fn read_names(
             own.written.insert(e.name.clone(), p);
         }
     }
-    for (n, _, item) in &items.impls {
-        let (_, tr, head) = impl_head(&lex(super::traits::impl_head_part(item)).map_err(at(*n))?).map_err(at(*n))?;
+    for ((n, _, item), (_, span)) in items.impls.iter().zip(&items.impl_spans) {
+        let head_part = super::traits::impl_head_part(item);
+        let whole = lex(&text[span.clone()]).ok().filter(|_| !head_part.contains('"'));
+        let (_, tr, head) = match &whole {
+            Some(t) => impl_head(t),
+            None => impl_head(&lex(head_part).map_err(at(*n))?),
+        }
+        .map_err(at(*n))?;
         let tr = super::names::split(&tr).1;
         let subs = super::traits::inner_items(item, 1);
-        for sub in subs.iter().filter(|s| s.starts_with("(extern")) {
-            let e = extern_item(&lex(sub).map_err(at(*n))?).map_err(at(*n))?;
+        let parts = whole.as_deref().map(|t| super::traits::inner_tokens(t, 1)).filter(|p| p.len() == subs.len());
+        let mut read = Vec::new();
+        for (j, sub) in subs.iter().enumerate().filter(|(_, s)| s.starts_with("(extern")) {
+            let mut e = match &parts {
+                Some(p) => extern_item(p[j]),
+                None => extern_item(&lex(sub).map_err(at(*n))?),
+            }
+            .map_err(at(*n))?;
             if e.path.is_none() && super::lexer::is_operator_name(&e.name) {
                 return Err(at(*n)(symbol(&e.name)));
             }
             let name = format!("({tr} {head}).{}", e.name);
             declared.push(super::names::full(module, &name));
-            if let Some(p) = e.path {
+            if let Some(p) = e.path.take() {
                 own.written.insert(name, p);
             }
+            read.push(e);
         }
+        let keep = parts.is_some();
+        items.impl_read.push(whole.filter(|_| keep).map(|t| (t, read)));
     }
     for (n, _, item) in &items.foreign {
         let f = foreign_item(&lex(item).map_err(at(*n))?).map_err(at(*n))?;

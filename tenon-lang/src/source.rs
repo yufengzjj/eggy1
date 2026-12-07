@@ -6,7 +6,7 @@ use super::ast::{Pipe, Slot};
 use super::defs::{Def, DefKind, Definition, Defs, Named, sig_of};
 use super::hash::FastMap;
 use super::program::Compiled;
-use super::lexer::{NO_EXTERN, NO_FOREIGN, NO_RUST, Tok, code_part, depth_of, lex};
+use super::lexer::{NO_EXTERN, NO_FOREIGN, NO_RUST, Tok, code_depth, lex};
 use super::elab::{TopNames, parse_assign_on, parse_statement};
 use super::error::Error;
 use super::types::Ty;
@@ -131,7 +131,7 @@ impl Program {
 
 impl Compiled {
     /// A form of a program: `(def ...)`.
-    pub(crate) fn form(&mut self, item: &str, toks: Option<&[Tok]>, defs: &mut Defs, lets: &mut Lets) -> Result<(), String> {
+    pub(crate) fn form(&mut self, item: &str, toks: Option<&[Tok<'_>]>, defs: &mut Defs, lets: &mut Lets) -> Result<(), String> {
         if item.starts_with("(extern") {
             return Err(NO_EXTERN.into());
         }
@@ -200,7 +200,7 @@ impl Compiled {
     /// (`flow::check_defs`), which picks how what depends on the types left open is read; then
     /// the bodies call the functions as defined (`defs::Settled`). An error gives the item it
     /// is for.
-    fn forms(&mut self, group: &[usize], items: &[(usize, String)], lexed: &[Lexed], text_at: usize, defs: &mut Defs, lets: &mut Lets) -> Result<(), (usize, String)> {
+    fn forms(&mut self, group: &[usize], items: &[(usize, String)], lexed: &[Lexed<'_>], text_at: usize, defs: &mut Defs, lets: &mut Lets) -> Result<(), (usize, String)> {
         let toks = |k: usize| lexed[k].as_deref().map_err(|e| (k, e.clone()));
         let (mut read, mut inline) = (Vec::with_capacity(group.len()), Vec::new());
         for &k in group {
@@ -296,7 +296,15 @@ impl Compiled {
     fn apply_items(&mut self, text: &str, defs: &mut Defs, lets: &mut Lets, lines: bool) -> Result<(), String> {
         let items = items_of(text)?;
         let registered = lets.registered();
-        let lexed: Vec<Lexed> = items.iter().map(|(_, s)| if registered && declared_only(s) { Ok(Vec::new()) } else { lex(s) }).collect();
+        let own = super::names::own();
+        let lexed: Vec<Lexed<'_>> = items
+            .iter()
+            .map(|(line, s)| match registered {
+                true if declared_only(s) => Ok(std::borrow::Cow::Borrowed(&[][..])),
+                true if let Some(t) = head(s).filter(|h| *h == "impl").and_then(|_| super::registry::impl_tokens(&own, *line, s)) => Ok(std::borrow::Cow::Borrowed(t)),
+                _ => lex(s).map(std::borrow::Cow::Owned),
+            })
+            .collect();
         let at = |k: usize, e: String| if lines { format!("line {}: {e}", items[k].0) } else { e };
         let (text_at, outer_at) = super::names::parsed_mut(|p| {
             p.space.next_text += 1;
@@ -307,7 +315,7 @@ impl Compiled {
         r
     }
 
-    fn apply_ordered(&mut self, items: &[(usize, String)], lexed: &[Lexed], text_at: usize, defs: &mut Defs, lets: &mut Lets) -> Result<(), (usize, String)> {
+    fn apply_ordered(&mut self, items: &[(usize, String)], lexed: &[Lexed<'_>], text_at: usize, defs: &mut Defs, lets: &mut Lets) -> Result<(), (usize, String)> {
         let (groups, new, deps) = order(items, lexed, defs)?;
         // After the imports the text starts with, which may be libraries (`import`).
         let mut new = Some(new);
@@ -346,11 +354,11 @@ impl Compiled {
     }
 
     /// One top-level item; an error a lookup of a name met ends it (`names::checked`).
-    fn item(&mut self, item: &str, toks: Option<&[Tok]>, defs: &mut Defs, lets: &mut Lets) -> Result<(), String> {
+    fn item(&mut self, item: &str, toks: Option<&[Tok<'_>]>, defs: &mut Defs, lets: &mut Lets) -> Result<(), String> {
         super::names::checked(|| self.item_read(item, toks, defs, lets))
     }
 
-    fn item_read(&mut self, item: &str, toks: Option<&[Tok]>, defs: &mut Defs, lets: &mut Lets) -> Result<(), String> {
+    fn item_read(&mut self, item: &str, toks: Option<&[Tok<'_>]>, defs: &mut Defs, lets: &mut Lets) -> Result<(), String> {
         match head(item) {
             Some("import") => return self.import_item(item, defs, lets),
             _ if lets.registered() && declared_only(item) => return Ok(()),
@@ -389,7 +397,7 @@ impl Compiled {
                 super::names::with_mut(|s| s.bind_literals(binds, item.written()));
                 return Ok(());
             }
-            Some("impl") => return self.impl_item(item, defs, lets),
+            Some("impl") => return self.impl_item(item, toks, defs, lets),
             _ => {}
         }
         let default = lets.in_library();
@@ -421,8 +429,8 @@ impl Compiled {
     }
 
     /// `(impl ...)`: the implementation, its methods' definitions held in the program.
-    fn impl_item(&mut self, item: &str, defs: &Defs, lets: &mut Lets) -> Result<(), String> {
-        let r = super::traits::impl_item(item, defs, self.defs.len(), lets.registered(), &mut lets.used)?;
+    fn impl_item(&mut self, item: &str, toks: Option<&[Tok<'_>]>, defs: &Defs, lets: &mut Lets) -> Result<(), String> {
+        let r = super::traits::impl_item(item, toks, defs, self.defs.len(), lets.registered(), &mut lets.used)?;
         for (d, o) in r.defs {
             self.push_def(d);
             lets.owe(o);
@@ -432,7 +440,7 @@ impl Compiled {
     }
 
     /// A statement: its steps join the program's.
-    fn statement(&mut self, item: &str, toks: Option<&[Tok]>, defs: &Defs, lets: &mut Lets) -> Result<(), String> {
+    fn statement(&mut self, item: &str, toks: Option<&[Tok<'_>]>, defs: &Defs, lets: &mut Lets) -> Result<(), String> {
         let tops = parse_statement(item, toks, defs, &mut lets.top, &mut lets.used)?;
         self.program.extend(tops.into_iter().enumerate().map(|(k, t)| Top { joins: k > 0, ..t }));
         Ok(())
@@ -443,7 +451,7 @@ impl Compiled {
         let toks = lex(item)?;
         match toks.as_slice() {
             [Tok::Open, Tok::Name(_), Tok::Str(path), Tok::Close] => self.import(path, false, defs, lets),
-            [Tok::Open, Tok::Name(_), Tok::At, Tok::Name(q), Tok::Str(path), Tok::Close] if q == "qualified" => self.import(path, true, defs, lets),
+            [Tok::Open, Tok::Name(_), Tok::At, Tok::Name(q), Tok::Str(path), Tok::Close] if *q == "qualified" => self.import(path, true, defs, lets),
             [Tok::Open, Tok::Name(_), Tok::At, Tok::Name(q), ..] => Err(format!("unknown attribute @{q} of import; known: @qualified")),
             _ => Err(format!("expected (import \"PATH\") or (import @qualified \"PATH\"): {item}")),
         }
@@ -699,10 +707,10 @@ fn module_of(path: &std::path::Path) -> Result<String, String> {
 pub(crate) fn items_of(text: &str) -> Result<Vec<(usize, String)>, String> {
     let (mut form, mut depth, mut start) = (String::new(), 0i32, 0);
     let mut items: Vec<(usize, String)> = Vec::new();
-    let codes: Vec<&str> = text.lines().map(code_part).collect();
+    let codes: Vec<(&str, i32)> = text.lines().map(code_depth).collect();
     // The code of the next line with any, which continues an item when it starts with `|>`.
-    let next_code = |n: usize| codes[n + 1..].iter().map(|c| c.trim()).find(|c| !c.is_empty());
-    for (n, code) in codes.iter().enumerate() {
+    let next_code = |n: usize| codes[n + 1..].iter().map(|c| c.0.trim()).find(|c| !c.is_empty());
+    for (n, &(code, d)) in codes.iter().enumerate() {
         let code = code.trim_end();
         if depth == 0 && code.trim().is_empty() && form.is_empty() {
             continue;
@@ -710,7 +718,7 @@ pub(crate) fn items_of(text: &str) -> Result<Vec<(usize, String)>, String> {
         if depth == 0 && form.is_empty() {
             start = n + 1;
         }
-        depth += depth_of(code);
+        depth += d;
         if form.is_empty() {
             form.push_str(code.trim());
         } else {
@@ -760,7 +768,7 @@ fn declared_only(item: &str) -> bool {
 }
 
 /// An item lexed.
-type Lexed = Result<Vec<Tok>, String>;
+type Lexed<'a> = Result<std::borrow::Cow<'a, [Tok<'a>]>, String>;
 
 /// What an item of a source text defines, for the order of its items (`order`).
 #[derive(Clone, PartialEq)]
@@ -791,14 +799,14 @@ enum Defines {
 /// after it, an item that uses one before a later definition of it read first. Where items
 /// other than functions use each other, an error for one of them.
 #[allow(clippy::type_complexity)]
-fn order(items: &[(usize, String)], lexed: &[Lexed], defs: &Defs) -> Result<(Vec<(Vec<usize>, bool)>, Vec<String>, Vec<Vec<usize>>), (usize, String)> {
+fn order(items: &[(usize, String)], lexed: &[Lexed<'_>], defs: &Defs) -> Result<(Vec<(Vec<usize>, bool)>, Vec<String>, Vec<Vec<usize>>), (usize, String)> {
     let n = items.len();
     let own = super::names::own();
     let mut kinds = Vec::with_capacity(n);
     // Where each item's body starts: after the head of a `def`, whose parameters it names.
     let mut starts = Vec::with_capacity(n);
     let mut params: Vec<Vec<String>> = Vec::with_capacity(n);
-    let mut assigned: Vec<String> = Vec::new();
+    let mut assigned: FastMap<String, ()> = FastMap::default();
     let mut roles = Vec::with_capacity(n);
     for (k, (_, item)) in items.iter().enumerate() {
         let toks = lexed[k].as_deref().unwrap_or(&[]);
@@ -822,10 +830,10 @@ fn order(items: &[(usize, String)], lexed: &[Lexed], defs: &Defs) -> Result<(Vec
                 None => (Defines::Other, 0),
             }
         } else if let Some(f) = top_assignment(item).and_then(|(name, _)| super::names::defined(name).ok().map(|f| (name, f))).filter(|(name, f)| {
-            let known = assigned.contains(f) || parsed_defines(f) || super::names::qualified(name).is_some() || super::names::with(|s| s.sees(name));
+            let known = assigned.contains_key(f) || parsed_defines(f) || super::names::qualified(name).is_some() || super::names::with(|s| s.sees(name));
             known || !super::reader::statement(toks).is_ok_and(|p| p.stages.len() > 1)
         }) {
-            assigned.push(f.1.clone());
+            assigned.insert(f.1.clone(), ());
             (Defines::Global(f.1), 0)
         } else {
             (Defines::Other, 0)
@@ -852,10 +860,19 @@ fn order(items: &[(usize, String)], lexed: &[Lexed], defs: &Defs) -> Result<(Vec
     }
     // Only the names the items define matter here.
     let names: FastMap<&str, ()> = functions.keys().chain(globals.keys()).chain(inline.keys()).map(|k| (*k, ())).collect();
+    let (mut firsts, mut own_firsts) = ([false; 256], [false; 256]);
+    for k in names.keys() {
+        firsts[k.as_bytes()[0] as usize] = true;
+        if let Some(n) = k.strip_prefix(own.as_str()).and_then(|r| r.strip_prefix('.')).filter(|n| !n.is_empty()) {
+            own_firsts[n.as_bytes()[0] as usize] = true;
+        }
+    }
     let mut key = String::new();
     let mut defined = |w: &str| {
         let w = match super::names::qualified(w).is_some() {
+            true if !firsts[w.as_bytes()[0] as usize] => return None,
             true => w,
+            false if !w.is_empty() && !own_firsts[w.as_bytes()[0] as usize] => return None,
             false => {
                 key.clear();
                 key.push_str(&own);
@@ -892,6 +909,18 @@ fn order(items: &[(usize, String)], lexed: &[Lexed], defs: &Defs) -> Result<(Vec
             ns
         })
         .collect();
+    let mut inlines = FastMap::<&str, Vec<usize>>::default();
+    for (j, d) in kinds.iter().enumerate() {
+        if let Defines::Inline(f) = d {
+            inlines.entry(f.as_str()).or_default().push(j);
+        }
+    }
+    let mut mentioned = FastMap::<&str, Vec<usize>>::default();
+    for (j, ms) in mentions.iter().enumerate() {
+        for m in ms.iter().filter(|m| inlines.contains_key(**m)) {
+            mentioned.entry(*m).or_default().push(j);
+        }
+    }
     let mut deps: Vec<Vec<usize>> = vec![Vec::new(); n];
     let mut chain: Option<usize> = None;
     let mut import: Option<usize> = None;
@@ -914,7 +943,13 @@ fn order(items: &[(usize, String)], lexed: &[Lexed], defs: &Defs) -> Result<(Vec
         match &kinds[k] {
             Defines::Import => import = Some(k),
             Defines::Function(f) => deps[k].extend(functions.get(f.as_str()).filter(|j| **j != k)),
-            Defines::Inline(f) => deps[k].extend((0..k).filter(|j| mentions[*j].binary_search(&f.as_str()).is_ok() || kinds[*j] == kinds[k])),
+            Defines::Inline(f) => {
+                let (by, same) = (mentioned.get(f.as_str()), inlines.get(f.as_str()));
+                let mut js: Vec<usize> = by.into_iter().chain(same).flatten().copied().filter(|j| *j < k).collect();
+                js.sort_unstable();
+                js.dedup();
+                deps[k].extend(js);
+            }
             _ => {}
         }
         for m in &mentions[k] {
@@ -955,11 +990,12 @@ fn order(items: &[(usize, String)], lexed: &[Lexed], defs: &Defs) -> Result<(Vec
         }
         out.push((c, together));
     }
+    let mut seen = FastMap::<(bool, &str), ()>::default();
     let new = kinds.iter().enumerate().filter_map(|(k, d)| match d {
         Defines::Function(f) if defs.get_full(f).is_none() && functions.get(f.as_str()) == Some(&k) => Some(f.clone()),
         Defines::Inline(f) => {
             let earlier = if roles[k] { defs.get_role(f) } else { defs.get_full(f) };
-            let first = !(0..k).any(|j| roles[j] == roles[k] && kinds[j] == Defines::Inline(f.clone()));
+            let first = seen.insert((roles[k], f.as_str()), ()).is_none();
             (earlier.is_none() && first).then(|| f.clone())
         }
         _ => None,

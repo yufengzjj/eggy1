@@ -2,7 +2,7 @@
 //! literals, comments and parentheses.
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Tok {
+pub(crate) enum Tok<'s> {
     Open,
     Close,
     /// `[` and `]`, only in a list type `[X]`.
@@ -10,15 +10,15 @@ pub(crate) enum Tok {
     CloseList,
     /// `|>`, which separates the steps of a pipeline.
     Pipe,
-    Num(Number),
-    Name(String),
+    Num(Box<Number>),
+    Name(&'s str),
     /// Names joined by `::`, a Rust path, which only a registered source writes.
-    Path(String),
+    Path(&'s str),
     /// A string literal, its escapes read.
-    Str(String),
+    Str(Box<str>),
     /// A run of symbol characters that is none of the reserved ones: an operator's name, with
     /// its module where written `M.SYM`.
-    Sym(String, Spacing),
+    Sym(&'s str, Spacing),
     Assign,
     At,
     Colon,
@@ -150,7 +150,7 @@ pub(crate) fn symbol_char(c: char) -> bool {
 }
 
 /// The token of the symbol run `s`: a reserved one, else an operator's name.
-pub(crate) fn sym_tok(s: &str, spacing: Spacing) -> Tok {
+pub(crate) fn sym_tok(s: &str, spacing: Spacing) -> Tok<'_> {
     match s {
         "|>" => Tok::Pipe,
         "=" => Tok::Assign,
@@ -160,7 +160,7 @@ pub(crate) fn sym_tok(s: &str, spacing: Spacing) -> Tok {
         "@" => Tok::At,
         "->" => Tok::Arrow,
         "..." => Tok::Ellipsis,
-        _ => Tok::Sym(s.to_string(), spacing),
+        _ => Tok::Sym(s, spacing),
     }
 }
 
@@ -205,7 +205,7 @@ pub(crate) fn name_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
 
-pub(crate) fn lex(s: &str) -> Result<Vec<Tok>, String> {
+pub(crate) fn lex(s: &str) -> Result<Vec<Tok<'_>>, String> {
     let cs = s.as_bytes();
     let mut out = Vec::with_capacity(cs.len() / 4 + 4);
     let mut i = 0;
@@ -230,7 +230,7 @@ pub(crate) fn lex(s: &str) -> Result<Vec<Tok>, String> {
             }
             b'"' => {
                 let (text, len) = string_at(&s[i..])?;
-                (Tok::Str(text), len)
+                (Tok::Str(text.into()), len)
             }
             b'(' => (Tok::Open, 1),
             b')' => (Tok::Close, 1),
@@ -243,7 +243,7 @@ pub(crate) fn lex(s: &str) -> Result<Vec<Tok>, String> {
             }
             c if c.is_ascii_digit() => {
                 let (n, len) = number_at(&s[i..])?;
-                (Tok::Num(n), len)
+                (Tok::Num(Box::new(n)), len)
             }
             c if name_start(c as char) => {
                 let len = name_len(&s[i..])?;
@@ -251,12 +251,13 @@ pub(crate) fn lex(s: &str) -> Result<Vec<Tok>, String> {
                     r if r.starts_with('.') && r[1..].starts_with(|c: char| symbol_char(c) && c != '.') => {
                         let sym = 1 + symbol_len(&r[1..]);
                         let spacing = Spacing { before: space_before(i), after: space_at(i + len + sym) };
-                        (Tok::Sym(s[i..i + len + sym].to_string(), spacing), len + sym)
+                        (Tok::Sym(&s[i..i + len + sym], spacing), len + sym)
                     }
-                    _ => match path_len(&s[i..], len) {
-                        p if p > len => (Tok::Path(s[i..i + p].to_string()), p),
-                        _ => (Tok::Name(s[i..i + len].to_string()), len),
+                    r if r.starts_with("::") => match path_len(&s[i..], len) {
+                        p if p > len => (Tok::Path(&s[i..i + p]), p),
+                        _ => (Tok::Name(&s[i..i + len]), len),
                     },
+                    _ => (Tok::Name(&s[i..i + len]), len),
                 }
             }
             _ if s.contains("(extern") => return Err(NO_EXTERN.into()),
@@ -331,6 +332,11 @@ pub fn quoted(s: &str) -> String {
 
 /// `s` up to a `#` that starts a comment, outside string literals.
 pub fn code_part(s: &str) -> &str {
+    match s.bytes().position(|c| c == b'#' || c == b'"') {
+        None => return s,
+        Some(i) if s.as_bytes()[i] == b'#' => return &s[..i],
+        Some(_) => {}
+    }
     let (mut in_str, mut esc) = (false, false);
     for (i, c) in s.bytes().enumerate() {
         match c {
@@ -344,8 +350,29 @@ pub fn code_part(s: &str) -> &str {
     s
 }
 
+/// `code_part(s)` and its `depth_of`, read in one pass where `s` has no string literal before a comment.
+pub fn code_depth(s: &str) -> (&str, i32) {
+    let mut d = 0;
+    for (i, c) in s.bytes().enumerate() {
+        match c {
+            b'(' => d += 1,
+            b')' => d -= 1,
+            b'#' => return (&s[..i], d),
+            b'"' => {
+                let code = code_part(s);
+                return (code, depth_of(code));
+            }
+            _ => {}
+        }
+    }
+    (s, d)
+}
+
 /// The parentheses opened less those closed in `s`, outside string literals.
 pub fn depth_of(s: &str) -> i32 {
+    if !s.as_bytes().contains(&b'"') {
+        return s.bytes().fold(0, |d, c| d + (c == b'(') as i32 - (c == b')') as i32);
+    }
     let (mut d, mut in_str, mut esc) = (0, false, false);
     for c in s.bytes() {
         match c {
@@ -376,7 +403,7 @@ pub(crate) fn show_tok(t: Option<&Tok>) -> String {
             Tok::CloseList => "]".into(),
             Tok::Pipe => "|>".into(),
             Tok::Num(n) => n.written.to_string(),
-            Tok::Name(n) | Tok::Path(n) | Tok::Sym(n, _) => n.clone(),
+            Tok::Name(n) | Tok::Path(n) | Tok::Sym(n, _) => n.to_string(),
             Tok::Str(t) => quoted(t),
             Tok::Assign => "=".into(),
             Tok::At => "@".into(),

@@ -682,7 +682,7 @@ pub(crate) fn declared(item: &DefItem, slot: usize) -> Def {
 /// and of `case`.
 pub(crate) const RESERVED: [&str; 10] = ["extern", "def", "case", "type", "trait", "impl", "where", "infix", "prefix", "literal"];
 
-pub(crate) fn definition(s: &str, toks: Option<&[Tok]>, defs: &Defs, used: &mut Vec<String>, redefines: bool) -> Result<Definition, String> {
+pub(crate) fn definition(s: &str, toks: Option<&[Tok<'_>]>, defs: &Defs, used: &mut Vec<String>, redefines: bool) -> Result<Definition, String> {
     let go = || {
         let lexed;
         let toks = match toks {
@@ -699,7 +699,7 @@ pub(crate) fn definition(s: &str, toks: Option<&[Tok]>, defs: &Defs, used: &mut 
 }
 
 fn elaborate(
-    item: &DefItem, s: &str, toks: &[Tok], defs: &Defs, used: &mut Vec<String>, redefines: bool,
+    item: &DefItem, s: &str, toks: &[Tok<'_>], defs: &Defs, used: &mut Vec<String>, redefines: bool,
 ) -> Result<Definition, String> {
     let r = read(item, toks, defs, redefines)?;
     let types = match r.kind {
@@ -723,7 +723,7 @@ fn elaborate(
 /// its body read and checked once as that of a def that runs on its own, its steps without data
 /// flow between them, and generalized; and what the calls in it need of the implementations.
 fn role_sig(
-    item: &DefItem, s: &str, toks: &[Tok], defs: &Defs, role: Role, what: &str,
+    item: &DefItem, s: &str, toks: &[Tok<'_>], defs: &Defs, role: Role, what: &str,
 ) -> Result<(RoleSig, Vec<super::traits::Ob>), String> {
     let mut plain = item.clone();
     plain.head.kind = DefKind::Run;
@@ -851,13 +851,13 @@ pub(crate) struct Read<'a> {
 }
 
 /// Reads the definition item `item` lexed as `toks` (`definition`), up to the check of its types.
-pub(crate) fn read<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool) -> Result<Read<'a>, String> {
+pub(crate) fn read<'a>(item: &DefItem, toks: &'a [Tok<'a>], defs: &'a Defs, redefines: bool) -> Result<Read<'a>, String> {
     read_as(item, toks, defs, redefines, false)
 }
 
 /// `read`; for the `def` of a method of an implementation (`method`), which is no name of its
 /// module, without the checks of its name.
-fn read_as<'a>(item: &DefItem, toks: &'a [Tok], defs: &'a Defs, redefines: bool, method: bool) -> Result<Read<'a>, String> {
+fn read_as<'a>(item: &DefItem, toks: &'a [Tok<'a>], defs: &'a Defs, redefines: bool, method: bool) -> Result<Read<'a>, String> {
     let Head { kind, name, params, types, .. } = &item.head;
     let (kind, name) = (*kind, name.clone());
     let head: String = std::iter::once(super::lexer::written_name(&name)).chain(params.iter().map(String::as_str)).collect::<Vec<_>>().join(" ");
