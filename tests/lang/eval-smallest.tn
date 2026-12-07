@@ -19,4 +19,4 @@ sub |> (smallest_first xor) |> r5 = all_of |> (print "smallest_first:" r5)
 # expect stderr: past the time limit nothing is kept: [((x | y) - (x & y))]
 # expect stderr: smallest_first: [(x ^ y), ((x | y) - (x & y))]
 # expect warning: equal_low: (parse num_type "y ^ x") does not read the previous step's output, which is dropped
-# expect value: [(Xor (Var "x") (Var "y")), (Sub (Or (Var "x") (Var "y")) (And (Var "x") (Var "y")))]
+# expect value: [(x ^ y), ((x | y) - (x & y))]

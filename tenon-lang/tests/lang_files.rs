@@ -13,7 +13,6 @@ fn main() -> ExitCode {
         tenon_lang::testing::lang_files(&tenon_lang::testing::LangFiles {
             dir: dir.join(d),
             libs: || vec![tenon_lang::std::library(), toy::library()],
-            show_obj: tenon_lang::Obj::show,
         })
     }).collect();
     match results.iter().all(|r| *r == ExitCode::SUCCESS) {

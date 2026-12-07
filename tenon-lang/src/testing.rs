@@ -14,7 +14,7 @@
 //! file of lines fed to `repl` on stdin. Times, panic thread ids and `.exe` are masked.
 //! `UPDATE_GOLDEN=1` rewrites them.
 
-use crate::{Library, Obj, Options, Program, Ty, Value, execute, install};
+use crate::{Library, Options, Program, execute, install};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::Mutex;
@@ -24,11 +24,10 @@ const SEPARATOR: &str = "# ---";
 const SIGNATURE: &str = "signature ";
 
 /// The language files of a test: every `*.tn` in `dir`, run with the libraries `libs` gives
-/// installed, a foreign value written by `show_obj`.
+/// installed, a program's value written by its `show`.
 pub struct LangFiles {
     pub dir: PathBuf,
     pub libs: fn() -> Vec<Library>,
-    pub show_obj: fn(&Obj) -> String,
 }
 
 /// The programs of a file, split at its `# ---` lines.
@@ -68,8 +67,8 @@ fn run_child(files: &LangFiles, path: &Path, section: usize) {
     warnings.iter().for_each(|w| tagged("warning", w));
     match execute(&compiled, &Options::default()) {
         Ok(ran) => {
-            if let Some(v) = ran.value {
-                tagged("value", &shown(files, &v, compiled.value_type().as_ref()));
+            if let Some(w) = ran.written {
+                tagged("value", &w);
             }
         }
         Err(e) => tagged("error", e.message()),
@@ -79,46 +78,6 @@ fn run_child(files: &LangFiles, path: &Path, section: usize) {
 /// The names of the `# expect signature NAME: ...` lines of `block`, in order.
 fn signature_names(block: &str) -> Vec<&str> {
     block.lines().filter_map(|l| l.strip_prefix(EXPECT)?.strip_prefix(SIGNATURE)?.split_once(": ").map(|(n, _)| n)).collect()
-}
-
-/// A value of type `t` as the expectations write it: a value of `X?` as its value or the tag
-/// that carries none.
-fn shown(files: &LangFiles, v: &Value, t: Option<&Ty>) -> String {
-    match (v, t) {
-        (Value::Sum(_, Some(x)), Some(t)) if let Some(e) = t.opt_of() => shown(files, x, Some(e)),
-        (Value::Word(n), t) => word_shown(*n, t),
-        (Value::Str(t), _) => t.to_string(),
-        (Value::Seq(g), t) => format!("[{}]", g.iter().map(|x| shown(files, x, t.and_then(Ty::elem))).collect::<Vec<_>>().join(", ")),
-        (Value::Fn(_), _) => "function".into(),
-        (Value::Obj(o), _) => (files.show_obj)(o),
-        (Value::Tuple(vs), t) => {
-            let ts = t.and_then(Ty::positions);
-            format!("({})", vs.iter().enumerate().map(|(i, x)| shown(files, x, ts.and_then(|ts| ts.get(i)))).collect::<Vec<_>>().join(", "))
-        }
-        (Value::Sum(_, None), _) => v.tag_name().unwrap_or_default().to_string(),
-        (Value::Sum(_, Some(x)), t) => {
-            let name = v.tag_name().unwrap_or_default();
-            let carried = match t {
-                Some(Ty::Sum(s)) => s.tag(&name).flatten(),
-                _ => None,
-            };
-            format!("({name} {})", shown(files, x, carried))
-        }
-        (Value::Nothing, _) => unreachable!("no value is a program's value"),
-    }
-}
-
-/// A number of type `t` as the `show` of that type writes it; in decimal where it has none.
-fn word_shown(n: u64, t: Option<&Ty>) -> String {
-    let shown = t.and_then(crate::traits::show_native).map(|f| {
-        let p = crate::Compiled::default();
-        let env = crate::eval::Run::new(&p, crate::run::DEFAULT_MAX_DEPTH, Default::default());
-        f.call(&crate::call::Call::of_ir(&crate::exec::NoFns, &[], &env), crate::eval::Last::Own(Value::Word(n)))
-    });
-    match shown {
-        Some(Ok(Value::Str(s))) => s.to_string(),
-        _ => n.to_string(),
-    }
 }
 
 /// The expectation block of program `section` of the file `path`, from a run of it in a child
