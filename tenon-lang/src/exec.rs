@@ -676,22 +676,29 @@ fn last_of(n: usize, v: &Value) -> Value {
 }
 
 /// Binds the parameters at `ps` to `v`, the positions of a tuple where there are several.
-#[inline]
+#[inline(always)]
 fn bind(ps: &[Option<At>], own: &mut [Value], cells: &[Slot], v: Value) {
     match ps {
-        [] => {}
-        [p] => {
+        [Some(at)] => put(own, cells, *at, v),
+        [] | [None] => drop_value(v),
+        ps => bind_tuple(ps, own, cells, v),
+    }
+}
+
+/// Drops `v`, a word without a call.
+#[inline(always)]
+fn drop_value(v: Value) {
+    match v {
+        Value::Word(_) | Value::Nothing => std::mem::forget(v),
+        v => drop(v),
+    }
+}
+
+fn bind_tuple(ps: &[Option<At>], own: &mut [Value], cells: &[Slot], v: Value) {
+    if let Value::Tuple(vs) = v {
+        for (p, x) in ps.iter().zip(vs.iter()) {
             if let Some(at) = p {
-                put(own, cells, *at, v);
-            }
-        }
-        ps => {
-            if let Value::Tuple(vs) = v {
-                for (p, x) in ps.iter().zip(vs.iter()) {
-                    if let Some(at) = p {
-                        put(own, cells, *at, x.clone());
-                    }
-                }
+                put(own, cells, *at, x.clone());
             }
         }
     }
@@ -1055,6 +1062,24 @@ impl ByRef {
         let mut cx = view.ctx();
         bind(&self.params, &mut [], cx.cells, v);
         run_out(&self.body, &self.out, &mut cx)
+    }
+
+    /// Whether it gives a number other than 0 for `v` in the frame `view`.
+    #[inline]
+    fn test(&self, view: &View, v: &Value) -> Result<bool, Error> {
+        let mut cx = view.ctx();
+        if self.params.iter().any(Option::is_some) {
+            bind(&self.params, &mut [], cx.cells, v.clone());
+        }
+        match (&self.out, &self.body.ret) {
+            (None, Ex::W(w)) => {
+                for s in self.body.stmts.iter() {
+                    s(&mut cx)?;
+                }
+                Ok(w(&mut cx)? != 0)
+            }
+            _ => super::call::nonzero(run_out(&self.body, &self.out, &mut cx)?),
+        }
     }
 
     fn freeze(self: &Arc<ByRef>, cx: &View, shared: bool) -> Closure {
@@ -2740,6 +2765,14 @@ impl IrArgs for ArgFns<'_> {
                 _ => Err(Error::new(format!("internal error: argument {i} is no function"))),
             },
             Arg::Val(_) | Arg::Branch(_) => Err(Error::new(format!("internal error: argument {i} is no function to run here"))),
+        }
+    }
+
+    #[inline]
+    fn test(&self, i: usize, v: &Value) -> Result<bool, Error> {
+        match &self.args[i] {
+            Arg::Fn(FnSrc::Static(c)) => c.test(self.cx, v),
+            _ => super::call::nonzero(self.run(i, v.clone())?),
         }
     }
 

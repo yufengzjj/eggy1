@@ -18,8 +18,22 @@ pub(crate) trait IrArgs {
     fn len(&self) -> usize;
     /// The function argument `i` applied to `v`.
     fn run(&self, i: usize, v: Value) -> Result<Value, Error>;
+    /// Whether the condition argument `i` is not 0 for `v`.
+    #[inline]
+    fn test(&self, i: usize, v: &Value) -> Result<bool, Error> {
+        nonzero(self.run(i, v.clone())?)
+    }
     /// The function argument `i` as a handle.
     fn fun(&self, i: usize) -> super::fun::Fun<'_>;
+}
+
+/// Whether the value a condition gave is a number other than 0.
+#[inline]
+pub(crate) fn nonzero(v: Value) -> Result<bool, Error> {
+    match v {
+        Value::Word(n) => Ok(n != 0),
+        w => Err(super::eval::no_word_of("step", &w)),
+    }
 }
 
 impl<'c> Call<'c> {
@@ -71,11 +85,7 @@ impl<'c> Call<'c> {
     /// Whether the condition argument `i` is not 0 for `v`.
     #[inline(always)]
     pub(crate) fn test(&self, i: usize, v: &Value) -> Result<bool, Error> {
-        let word = |w: Value| match w {
-            Value::Word(n) => Ok(n),
-            w => Err(super::eval::no_word_of("step", &w)),
-        };
-        self.args.run(i, v.clone()).and_then(word).map(|n| n != 0)
+        self.args.test(i, v)
     }
 
     /// The dictionaries of the constraints of the function called, in the order of its
