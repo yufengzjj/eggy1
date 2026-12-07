@@ -765,15 +765,6 @@ enum ParamAt {
 }
 
 impl FnCode {
-    /// `run`, its body in place where it neither loops nor opens a scope.
-    #[inline(always)]
-    fn run_here<'a>(&self, env: &'a Run<'a>, table: &'a Arc<Table>, own: &mut [Value], cells: &'a [Slot], fns: &mut [FnRef<'a>], dicts: Option<Arc<[Dict]>>) -> Result<Value, Error> {
-        match self.loops || self.scope {
-            false => self.body.run(&mut Ctx { own, v: &View { env: env, table: table, plain: &[], cells: cells, fns: fns, dicts: dicts.as_ref(), next: None } }),
-            true => self.run(env, table, own, cells, fns, dicts),
-        }
-    }
-
     /// The call on the frame `own` and `cells` its arguments are bound in, its function
     /// arguments `fns`.
     fn run<'a>(&self, env: &'a Run<'a>, table: &'a Arc<Table>, own: &mut [Value], cells: &'a [Slot], fns: &mut [FnRef<'a>], dicts: Option<Arc<[Dict]>>) -> Result<Value, Error> {
@@ -2603,11 +2594,22 @@ impl CallCode {
                 }
             }
         }
+        if code.loops || code.scope {
+            return match self.depth {
+                0 => code.run(env, table, own, cells, &mut fns, dicts),
+                1 => env.deeper(|| code.name.clone(), || code.run(env, table, own, cells, &mut fns, dicts)),
+                k => {
+                    let mut once = Some(move || code.run(env, table, own, cells, &mut fns, dicts));
+                    deeper_by(env, &code.name, k, &mut || once.take().expect("one call")())
+                }
+            };
+        }
+        let view = View { env, table, plain: &[], cells, fns: &fns, dicts: dicts.as_ref(), next: None };
         match self.depth {
-            0 => code.run_here(env, table, own, cells, &mut fns, dicts),
-            1 => env.deeper(|| code.name.clone(), || code.run_here(env, table, own, cells, &mut fns, dicts)),
+            0 => code.body.run(&mut Ctx { own, v: &view }),
+            1 => env.deeper(|| code.name.clone(), || code.body.run(&mut Ctx { own, v: &view })),
             k => {
-                let mut once = Some(move || code.run_here(env, table, own, cells, &mut fns, dicts));
+                let mut once = Some(move || code.body.run(&mut Ctx { own, v: &view }));
                 deeper_by(env, &code.name, k, &mut || once.take().expect("one call")())
             }
         }

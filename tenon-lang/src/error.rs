@@ -2,12 +2,12 @@
 
 /// An error of a run: a failed `assert`, a function that could not run, or one the host gave.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Error(String);
+pub struct Error(Box<String>);
 
 impl Error {
     /// The error that says `message`.
     pub fn new(message: impl Into<String>) -> Error {
-        Error(message.into())
+        Error(Box::new(message.into()))
     }
 
     /// What it says.
