@@ -64,7 +64,7 @@
 (import "toy")
 (def (f x:bogus) id)
 
-# expect error: unknown type bogus of parameter x; known: num f64 text sym tally, [X], X?, (A, B) and A->B
+# expect error: unknown type bogus of parameter x; known: num f64 u8 u16 u32 i8 i16 i32 i64 f32 text sym tally, [X], X?, (A, B) and A->B
 
 # ---
 (import "toy")

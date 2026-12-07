@@ -98,7 +98,7 @@ pub fn sym_of(digits: &str) -> Result<Sym, Error> {
         Some(h) => u32::from_str_radix(h, 16),
         None => digits.parse(),
     };
-    n.map(|n| Sym(n.to_string().into())).map_err(|_| Error::new(format!("{digits}: a symbol of digits holds a number up to 4294967295")))
+    n.map(|n| Sym(n.to_string().into())).map_err(|_| Error::new("a symbol of digits holds a number up to 4294967295"))
 }
 
 pub fn size(s: &Sym) -> usize {
@@ -119,6 +119,28 @@ pub fn show_sym(s: &Sym) -> String {
 
 pub fn show_tally(t: &Tally) -> String {
     t.show()
+}
+
+pub fn shorter(k: i32, s: &Sym) -> i32 {
+    (size(s) as i32).wrapping_sub(k)
+}
+
+pub fn low32(n: u32) -> u32 {
+    n
+}
+
+pub fn byte_at(i: i64, s: &Sym) -> u8 {
+    let b = s.0.as_bytes();
+    let at = if i < 0 { b.len() as i64 + i } else { i };
+    usize::try_from(at).ok().and_then(|at| b.get(at)).copied().unwrap_or(0)
+}
+
+pub fn total(xs: Vec<i16>) -> i64 {
+    xs.iter().map(|x| *x as i64).sum()
+}
+
+pub fn scaled(n: i8, x: f32) -> f32 {
+    x * n as f32
 }
 
 pub fn upper(s: &Sym) -> Sym {
@@ -364,6 +386,11 @@ pub fn library() -> Library {
     l.typed("sym.(eq sym).==", typed!(eq));
     l.typed("sym.(show sym).show", typed!(show_sym));
     l.typed("toy.(show tally).show", typed!(show_tally));
+    l.typed("toy.shorter", typed!(shorter));
+    l.typed("toy.low32", typed!(low32));
+    l.typed("toy.byte_at", typed!(byte_at));
+    l.typed("toy.total", typed!(total));
+    l.typed("toy.scaled", typed!(scaled));
     l.typed("toy.upper", typed!(upper));
     l.typed("toy.caps", typed!(caps));
     l.typed("toy.trim", typed!(trim));

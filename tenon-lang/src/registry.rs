@@ -23,6 +23,29 @@ pub struct RustType {
     /// of its parameters (`std::vec::Vec<a>`).
     pub path: &'static str,
     pub carrier: Carrier,
+    /// For a type carried by `word`, the word of a number in its width (`rt::Word`).
+    pub(crate) in_width: Option<fn(u64) -> u64>,
+}
+
+impl RustType {
+    /// The word that holds the number `n` cut to the type's width, sign-extended where it has a
+    /// sign: the value of an integer literal of the type.
+    pub(crate) fn in_width(&self, n: u64) -> u64 {
+        self.in_width.map_or(n, |f| f(n))
+    }
+}
+
+fn word_in_width<T: super::rt::Word>(n: u64) -> u64 {
+    T::from_word(n).word()
+}
+
+/// The word of the number `n` as a value of `ty`, as `RustType::in_width` gives it; `n` where `ty`
+/// has no Rust type (a library declared without code).
+pub(crate) fn in_width(ty: &Ty, n: u64) -> u64 {
+    match ty {
+        Ty::Foreign(e, _) => installed().rust_type(e.name()).map_or(n, |r| r.in_width(n)),
+        _ => n,
+    }
 }
 
 /// What a host registers with the language: its sources, the Rust code of each `extern` item
@@ -84,11 +107,19 @@ impl Library {
         self.carried::<T>(T::NAME, path, Carrier::Obj)
     }
 
-    /// `T` holds the values of the foreign type `name`, carried as `carrier`; `path` is its Rust
-    /// path, which the type's `foreign` item declares, the letters of the foreign type standing
-    /// for the Rust types of its parameters (`std::vec::Vec<a>`).
+    /// `T` holds the values of the foreign type `name`, carried as `carrier`, any but `word`
+    /// (`Library::word`); `path` is its Rust path, which the type's `foreign` item declares, the
+    /// letters of the foreign type standing for the Rust types of its parameters
+    /// (`std::vec::Vec<a>`).
     pub fn carried<T: Any>(&mut self, name: &'static str, path: &'static str, carrier: Carrier) -> &mut Library {
-        self.types.push(RustType { name, id: TypeId::of::<T>(), path, carrier });
+        self.types.push(RustType { name, id: TypeId::of::<T>(), path, carrier, in_width: None });
+        self
+    }
+
+    /// `T` holds the values of the foreign type `name`, carried as `word` (`rt::Word`); `path` is
+    /// its Rust path, which the type's `foreign` item declares.
+    pub fn word<T: Any + super::rt::Word>(&mut self, name: &'static str, path: &'static str) -> &mut Library {
+        self.types.push(RustType { name, id: TypeId::of::<T>(), path, carrier: Carrier::Word, in_width: Some(word_in_width::<T>) });
         self
     }
 
@@ -456,6 +487,9 @@ fn check_names(libs: &[Library]) -> Result<(Vec<Items>, Paths), String> {
             let (n, path) = (t.name, t.path);
             if lib.types[..i].iter().any(|u| u.name == n) {
                 return Err(format!("library {name}: the Rust type of {n} is registered twice"));
+            }
+            if t.carrier == Carrier::Word && t.in_width.is_none() {
+                return Err(format!("library {name}: {path} ({n}) is carried as word: register it with Library::word"));
             }
             match foreign.iter().find(|(f, ..)| f == n) {
                 None => {

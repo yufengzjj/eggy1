@@ -46,8 +46,8 @@ sub |> c13 |> r = id |> (print "an @inline body shares the caller's sequence:" r
 sub |> c14 |> r = id |> (print "its body reads its list variables:" r)
 (def (c15 g) g |> s = empty |> (hold 4) |> s)
 sub |> c15 |> r = id |> (print "and they are its own: the caller's s is unchanged:" r)
-(def @inline (i16 m p) p |> (filter (m == 1)))
-(def (f16 n g) g |> (i16 1 (filter (n == 7))))
+(def @inline (in16 m p) p |> (filter (m == 1)))
+(def (f16 n g) g |> (in16 1 (filter (n == 7))))
 (def (c16 g) g |> main |> (f16 (else 0 size)))
 sub |> c16 |> r = id |> (print "an argument of an @inline call reads the frame it is written in:" r)
 

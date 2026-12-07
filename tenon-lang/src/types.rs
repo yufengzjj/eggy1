@@ -1185,7 +1185,7 @@ mod tests {
         assert_eq!(returned.params_of(), (vec![&num], &Ty::parse("num->num").unwrap()));
         assert_eq!(Ty::function(&[num], Ty::parse("num->num").unwrap()), returned);
         assert!(Ty::parse("pipe").is_err());
-        for (bad, msg) in [("int", "unknown type int"), ("group", "unknown type group"), ("a", "unknown type a; known: num f64 text (table k v), "), ("any", "unknown type any"), ("text->", "unknown type text->"), ("->num", "unknown type ->num"), ("(num, [text]", "unknown type (num, [text]"), ("(num, int)", "unknown type int")] {
+        for (bad, msg) in [("int", "unknown type int"), ("group", "unknown type group"), ("a", "unknown type a; known: num f64 u8 u16 u32 i8 i16 i32 i64 f32 text (table k v), "), ("any", "unknown type any"), ("text->", "unknown type text->"), ("->num", "unknown type ->num"), ("(num, [text]", "unknown type (num, [text]"), ("(num, int)", "unknown type int")] {
             let e = Ty::parse(bad).unwrap_err();
             assert!(e.contains(msg), "{bad}: {e}");
         }

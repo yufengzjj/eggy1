@@ -41,43 +41,12 @@ pub fn tail_parts<A>(t: Tail<A>) -> (usize, A) {
     (t.param, t.x)
 }
 
-/// A Rust type a number is passed as.
+/// A Rust type a number is passed as, and back: an integer by `as`, so a word past its width is
+/// cut to it and a signed one is sign-extended; a condition true where the word is not 0, and 1
+/// or 0.
 pub trait Word: Sized {
     fn from_word(n: u64) -> Self;
     fn word(self) -> u64;
-}
-
-impl Word for u64 {
-    #[inline]
-    fn from_word(n: u64) -> u64 {
-        n
-    }
-    #[inline]
-    fn word(self) -> u64 {
-        self
-    }
-}
-
-impl Word for usize {
-    #[inline]
-    fn from_word(n: u64) -> usize {
-        usize::try_from(n).unwrap_or(usize::MAX)
-    }
-    #[inline]
-    fn word(self) -> u64 {
-        self as u64
-    }
-}
-
-impl Word for u32 {
-    #[inline]
-    fn from_word(n: u64) -> u32 {
-        u32::try_from(n).unwrap_or(u32::MAX)
-    }
-    #[inline]
-    fn word(self) -> u64 {
-        self as u64
-    }
 }
 
 impl Word for bool {
@@ -88,6 +57,51 @@ impl Word for bool {
     #[inline]
     fn word(self) -> u64 {
         self as u64
+    }
+}
+
+macro_rules! int_words {
+    ($($t:ty),*) => {$(
+        impl Word for $t {
+            #[inline(always)]
+            fn from_word(n: u64) -> $t {
+                n as $t
+            }
+            #[inline(always)]
+            fn word(self) -> u64 {
+                self as u64
+            }
+        }
+    )*};
+}
+
+int_words!(u64, usize, u8, u16, u32, i8, i16, i32, i64);
+
+/// A Rust type a float is passed as.
+pub trait Float: Sized {
+    fn from_float(x: f64) -> Self;
+    fn float(self) -> f64;
+}
+
+impl Float for f64 {
+    #[inline]
+    fn from_float(x: f64) -> f64 {
+        x
+    }
+    #[inline]
+    fn float(self) -> f64 {
+        self
+    }
+}
+
+impl Float for f32 {
+    #[inline]
+    fn from_float(x: f64) -> f32 {
+        x as f32
+    }
+    #[inline]
+    fn float(self) -> f64 {
+        self as f64
     }
 }
 
@@ -315,10 +329,31 @@ impl Same for u64 {
     }
 }
 
+macro_rules! same_eq {
+    ($($t:ty),*) => {$(
+        impl Same for $t {
+            #[inline]
+            fn same(&self, o: &$t) -> bool {
+                self == o
+            }
+        }
+    )*};
+}
+
+same_eq!(u8, u16, u32, i8, i16, i32, i64);
+
 /// As IEEE 754 compares: `NaN` equal to nothing, `0.0` to `-0.0`.
 impl Same for f64 {
     #[inline]
     fn same(&self, o: &f64) -> bool {
+        self == o
+    }
+}
+
+/// As IEEE 754 compares.
+impl Same for f32 {
+    #[inline]
+    fn same(&self, o: &f32) -> bool {
         self == o
     }
 }
@@ -588,15 +623,6 @@ pub trait Conv: Sized {
     fn of(v: &super::eval::Value) -> Self;
 }
 
-impl Conv for u64 {
-    fn value(&self) -> super::eval::Value {
-        super::eval::Value::Word(*self)
-    }
-    fn of(v: &super::eval::Value) -> u64 {
-        super::rep::word(v)
-    }
-}
-
 impl Conv for f64 {
     fn value(&self) -> super::eval::Value {
         super::eval::Value::Float(*self)
@@ -605,6 +631,30 @@ impl Conv for f64 {
         <f64 as super::rep::Rep>::from_value(v)
     }
 }
+
+impl Conv for f32 {
+    fn value(&self) -> super::eval::Value {
+        super::rep::Rep::into_value(*self)
+    }
+    fn of(v: &super::eval::Value) -> f32 {
+        super::rep::Rep::from_value(v)
+    }
+}
+
+macro_rules! word_convs {
+    ($($t:ty),*) => {$(
+        impl Conv for $t {
+            fn value(&self) -> super::eval::Value {
+                super::eval::Value::Word(Word::word(*self))
+            }
+            fn of(v: &super::eval::Value) -> $t {
+                Word::from_word(super::rep::word(v))
+            }
+        }
+    )*};
+}
+
+word_convs!(u64, u8, u16, u32, i8, i16, i32, i64);
 
 impl Conv for Arc<str> {
     fn value(&self) -> super::eval::Value {

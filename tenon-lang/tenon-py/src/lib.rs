@@ -47,6 +47,7 @@ fn tenon_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
 /// `v`, a value of the type `t` where it is known, as a Python value.
 fn to_py(py: Python<'_>, v: &Value, t: Option<&Ty>) -> PyResult<Py<PyAny>> {
     Ok(match v {
+        Value::Word(n) if signed(t) => (*n as i64).into_pyobject(py)?.into_any().unbind(),
         Value::Word(n) => n.into_pyobject(py)?.into_any().unbind(),
         Value::Float(x) => PyFloat::new(py, *x).into_any().unbind(),
         Value::Str(s) => PyString::new(py, s).into_any().unbind(),
@@ -74,6 +75,15 @@ fn to_py(py: Python<'_>, v: &Value, t: Option<&Ty>) -> PyResult<Py<PyAny>> {
         Value::Fn(_) => Py::new(py, Function {})?.into_any(),
         Value::Nothing => py.None(),
     })
+}
+
+/// Whether `t` is a foreign type whose Rust type is an integer with a sign, whose word holds the
+/// value sign-extended.
+fn signed(t: Option<&Ty>) -> bool {
+    use std::any::TypeId;
+    let Some(Ty::Foreign(e, _)) = t else { return false };
+    let ids = [TypeId::of::<i8>(), TypeId::of::<i16>(), TypeId::of::<i32>(), TypeId::of::<i64>(), TypeId::of::<isize>()];
+    tenon_lang::installed().rust_type(e.name()).is_some_and(|r| ids.contains(&r.id))
 }
 
 fn compile(module: &str, source: &str) -> Result<(Compiled, Vec<String>), tenon_lang::Error> {

@@ -1,17 +1,11 @@
-# The module f64: the conversions between f64 and num. A program reads it with (import "f64") or
-# (import @qualified "f64"); the type f64, its literals, its operators, inf and nan are num's and
-# io's, which every program opens.
+# The module f64: the rounding of floats to integral values. A program reads it with
+# (import "f64") or (import @qualified "f64"); the type f64, its literals, its operators, inf, nan
+# and the conversions are num's and io's, which every program opens.
 
 (rust tenon_lang::std::float)
 
-# n as the nearest f64.
-(extern @pure (float n:num) f64)
-
-# x rounded toward 0, saturating: 0 for a negative x or NaN, the largest number from 2^64 on.
-(extern @pure (trunc x:f64) num)
-
-# x to the nearest number, halves away from 0, saturating as trunc does.
-(extern @pure (round x:f64) num)
+# The nearest integral f64, halves away from 0; infinities and NaN as they are.
+(extern @pure (round x:f64) f64)
 
 # The largest integral f64 not past x; infinities and NaN as they are.
 (extern @pure (floor x:f64) f64)

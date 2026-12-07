@@ -22,6 +22,61 @@ pub trait Arith<A> {
     fn neg(&self, cx: &Cx, x: &A) -> Result<A, Error>;
 }
 
+/// The Rust trait of `number`: `bits`, `value` (`float_value`) and `kind`.
+pub trait Number<A> {
+    fn bits(&self, cx: &Cx, x: &A) -> Result<u64, Error>;
+    fn value(&self, cx: &Cx, x: &A) -> Result<f64, Error>;
+    fn kind(&self, cx: &Cx, x: &A) -> Result<u64, Error>;
+}
+
+/// The `kind` of a type without a sign.
+pub const UNSIGNED: u64 = 0;
+/// The `kind` of a type with a sign.
+pub const SIGNED: u64 = 1;
+/// The `kind` of a float type.
+pub const FLOAT: u64 = 2;
+
+/// A number as the Rust type a conversion casts from, by its kind.
+pub enum Wide {
+    Unsigned(u64),
+    Signed(i64),
+    Float(f64),
+}
+
+#[inline]
+pub fn wide<A, N: Number<A>>(cx: &Cx, n: &N, x: &A) -> Result<Wide, Error> {
+    Ok(match n.kind(cx, x)? {
+        UNSIGNED => Wide::Unsigned(n.bits(cx, x)?),
+        SIGNED => Wide::Signed(n.bits(cx, x)? as i64),
+        _ => Wide::Float(n.value(cx, x)?),
+    })
+}
+
+#[inline]
+pub fn bits_num(x: u64) -> u64 {
+    x
+}
+
+#[inline]
+pub fn value_num(x: u64) -> f64 {
+    x as f64
+}
+
+#[inline]
+pub fn kind_num(_: u64) -> u64 {
+    UNSIGNED
+}
+
+/// Rust's `as` from the `u64`, `i64` or `f64` that `x` is.
+#[inline]
+pub fn to_num<A, N: Number<A>>(cx: &Cx, n: &N, x: A) -> Result<u64, Error> {
+    Ok(match wide(cx, n, &x)? {
+        Wide::Unsigned(v) => v,
+        Wide::Signed(v) => v as u64,
+        Wide::Float(v) => v as u64,
+    })
+}
+
 #[inline]
 pub fn eq_num(x: u64, y: u64) -> bool {
     x == y

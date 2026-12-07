@@ -32,6 +32,20 @@ const LITS: &str = "\
 (literal integer w)
 ";
 
+const HALFS: &str = "\
+# The module halfs: 32-bit words, the integer literals among them.
+
+(rust crate::lib)
+
+# Words of 32 bits.
+(foreign @rust u32 h word)
+
+(literal integer h)
+
+# x written to the output in decimal, on a line of its own.
+(extern (note_h x:h))
+";
+
 mod lib {
     use tenon_lang::Cx;
 
@@ -47,6 +61,10 @@ mod lib {
         cx.output(&format!("{x}\n"));
     }
 
+    pub fn note_h(cx: &Cx, x: u32) {
+        cx.output(&format!("{x}\n"));
+    }
+
     pub fn maybe(x: u64) -> Option<u64> {
         (x != 0).then_some(x)
     }
@@ -54,11 +72,13 @@ mod lib {
 
 fn install() {
     let mut l = Library::new("bare");
-    l.source("bare", BARE, "words").source("lits", LITS, "integer literals").opens("bare");
-    l.carried::<u64>("w", "u64", tenon_lang::Carrier::Word);
+    l.source("bare", BARE, "words").source("lits", LITS, "integer literals").source("halfs", HALFS, "32-bit words").opens("bare");
+    l.word::<u64>("w", "u64");
+    l.word::<u32>("h", "u32");
     l.typed("bare.+", typed!(lib::add));
     l.typed("bare.one", typed!(lib::one));
     l.typed("bare.note", typed!(lib::note));
+    l.typed("halfs.note_h", typed!(lib::note_h));
     tenon_lang::install(vec![l]).unwrap_or_else(|e| panic!("{e}"));
 }
 
@@ -84,6 +104,22 @@ fn error(source: &str) -> String {
 fn a_program_runs_on_a_library_without_std() {
     let source = "(import \"lits\")\n(def (twice x) x + x)\n(note (one) + 2)\n(note (twice 0x15))";
     assert_eq!(run(source), Ok(("3\n42\n".into(), None)));
+}
+
+#[test]
+fn a_literal_of_a_narrower_word_type_is_cut_to_its_width() {
+    let source = "(import \"halfs\")\n(note_h 0x100000005)\n(note_h 4294967295)\n(note_h 0xffffffffffffffff)";
+    assert_eq!(run(source), Ok(("5\n4294967295\n4294967295\n".into(), None)));
+}
+
+#[test]
+fn a_type_carried_by_word_is_registered_by_word() {
+    install();
+    let mut l = Library::new("c");
+    l.source("c", "# The module c.\n\n# Words.\n(foreign @rust u64 cw word)\n", "a test");
+    l.carried::<u64>("cw", "u64", tenon_lang::Carrier::Word);
+    let e = tenon_lang::check(&[l]).err().map(|e| e.to_string());
+    assert_eq!(e.as_deref(), Some("library c: u64 (cw) is carried as word: register it with Library::word"));
 }
 
 #[test]

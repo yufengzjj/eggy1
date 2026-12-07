@@ -57,14 +57,14 @@
 # expect error: write 1.5_f32: a suffix that starts with a-f is separated by _
 
 # ---
-1.5_f32
+1.5_f16
 
-# expect error: unknown literal suffix f32 in 1.5_f32
+# expect error: unknown literal suffix f16 in 1.5_f16
 
 # ---
-2.0e3_f32
+2.0e3_f16
 
-# expect error: unknown literal suffix f32 in 2.0e3_f32
+# expect error: unknown literal suffix f16 in 2.0e3_f16
 
 # ---
 # (literal float SUFFIX MODULE.FN) binds a suffix of floats: the function reads the digits as

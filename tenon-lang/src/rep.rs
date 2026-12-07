@@ -150,53 +150,6 @@ impl Rep for u64 {
     }
 }
 
-impl Rep for usize {
-    const CARRIER: Carrier = Carrier::Word;
-    fn shape() -> Shape {
-        Shape::Word
-    }
-    #[inline(always)]
-    fn from_word(n: u64) -> usize {
-        usize::try_from(n).unwrap_or(usize::MAX)
-    }
-    #[inline(always)]
-    fn into_word(self) -> u64 {
-        self as u64
-    }
-    #[inline]
-    fn from_value(v: &Value) -> usize {
-        usize::try_from(word(v)).unwrap_or(usize::MAX)
-    }
-    #[inline]
-    fn into_value(self) -> Value {
-        Value::Word(self as u64)
-    }
-}
-
-/// Numbers past `u32::MAX` are `u32::MAX`.
-impl Rep for u32 {
-    const CARRIER: Carrier = Carrier::Word;
-    fn shape() -> Shape {
-        Shape::Word
-    }
-    #[inline(always)]
-    fn from_word(n: u64) -> u32 {
-        u32::try_from(n).unwrap_or(u32::MAX)
-    }
-    #[inline(always)]
-    fn into_word(self) -> u64 {
-        self as u64
-    }
-    #[inline]
-    fn from_value(v: &Value) -> u32 {
-        u32::try_from(word(v)).unwrap_or(u32::MAX)
-    }
-    #[inline]
-    fn into_value(self) -> Value {
-        Value::Word(self as u64)
-    }
-}
-
 /// A condition: 1 and 0.
 impl Rep for bool {
     const CARRIER: Carrier = Carrier::Word;
@@ -218,6 +171,53 @@ impl Rep for bool {
     #[inline]
     fn into_value(self) -> Value {
         Value::Word(self as u64)
+    }
+}
+
+/// The integer types other than `u64`: the word holds the value as `as u64` gives it,
+/// sign-extended where the type has a sign, and a word past the type's width is cut to it.
+macro_rules! int_reps {
+    ($($t:ty),*) => {$(
+        impl Rep for $t {
+            const CARRIER: Carrier = Carrier::Word;
+            fn shape() -> Shape {
+                Shape::Word
+            }
+            #[inline(always)]
+            fn from_word(n: u64) -> $t {
+                n as $t
+            }
+            #[inline(always)]
+            fn into_word(self) -> u64 {
+                self as u64
+            }
+            #[inline]
+            fn from_value(v: &Value) -> $t {
+                word(v) as $t
+            }
+            #[inline]
+            fn into_value(self) -> Value {
+                Value::Word(self as u64)
+            }
+        }
+    )*};
+}
+
+int_reps!(usize, u8, u16, u32, i8, i16, i32, i64);
+
+/// A value carried by `float` holds an `f32` exactly, widened.
+impl Rep for f32 {
+    const CARRIER: Carrier = Carrier::Float;
+    fn shape() -> Shape {
+        Shape::Float
+    }
+    #[inline]
+    fn from_value(v: &Value) -> f32 {
+        <f64 as Rep>::from_value(v) as f32
+    }
+    #[inline]
+    fn into_value(self) -> Value {
+        Value::Float(self as f64)
     }
 }
 
@@ -422,7 +422,7 @@ macro_rules! owned_args {
     };
 }
 
-owned_args!(u64, usize, u32, bool, f64, Arc<str>, String);
+owned_args!(u64, usize, u32, u8, u16, i8, i16, i32, i64, bool, f64, f32, Arc<str>, String);
 
 impl<T: Rep> Arg for Vec<T> {
     type Of<'a> = Vec<T>;

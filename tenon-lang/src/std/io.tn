@@ -23,6 +23,30 @@
 # The shortest text that reads back as x, with a point (1.0, 1.0e20); inf, -inf, nan.
 (impl (show f64) (extern @rust tenon_lang::std::float::show @pure (show x:f64) text))
 
+# A u8 in decimal.
+(impl (show u8) (extern @rust tenon_lang::std::int::u8::show @pure (show x:u8) text))
+
+# A u16 in decimal.
+(impl (show u16) (extern @rust tenon_lang::std::int::u16::show @pure (show x:u16) text))
+
+# A u32 in decimal.
+(impl (show u32) (extern @rust tenon_lang::std::int::u32::show @pure (show x:u32) text))
+
+# An i8 in decimal, - before a negative one.
+(impl (show i8) (extern @rust tenon_lang::std::int::i8::show @pure (show x:i8) text))
+
+# An i16 in decimal, - before a negative one.
+(impl (show i16) (extern @rust tenon_lang::std::int::i16::show @pure (show x:i16) text))
+
+# An i32 in decimal, - before a negative one.
+(impl (show i32) (extern @rust tenon_lang::std::int::i32::show @pure (show x:i32) text))
+
+# An i64 in decimal, - before a negative one.
+(impl (show i64) (extern @rust tenon_lang::std::int::i64::show @pure (show x:i64) text))
+
+# As f64's show, the shortest text that reads back as the same f32.
+(impl (show f32) (extern @rust tenon_lang::std::float::f32::show @pure (show x:f32) text))
+
 # A text as it is.
 (impl @structural (show text) (extern @rust tenon_lang::std::io::show_text @pure (show x:text) text))
 

@@ -44,7 +44,7 @@
 # A list type is written [sym]; group is no type.
 (def (f g:group) g)
 
-# expect error: unknown type group of parameter g; known: num f64 text sym tally, [X], X?, (A, B) and A->B
+# expect error: unknown type group of parameter g; known: num f64 u8 u16 u32 i8 i16 i32 i64 f32 text sym tally, [X], X?, (A, B) and A->B
 
 # ---
 (def (f g:[num]) g)
@@ -73,4 +73,4 @@
 # ---
 (def (f x:any) x)
 
-# expect error: unknown type any of parameter x; known: num f64 text sym tally, [X], X?, (A, B) and A->B
+# expect error: unknown type any of parameter x; known: num f64 u8 u16 u32 i8 i16 i32 i64 f32 text sym tally, [X], X?, (A, B) and A->B

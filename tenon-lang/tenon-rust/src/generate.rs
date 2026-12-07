@@ -103,13 +103,13 @@ impl<'p> Gen<'p> {
             let t = self.rty(&g.ty)?;
             let word = word(&g.ty);
             let (cell, init, read) = match word {
-                true => ("rt::WordCell".to_string(), "rt::WordCell::new()".to_string(), "g.get()".to_string()),
+                true => ("rt::WordCell".to_string(), "rt::WordCell::new()".to_string(), "rt::Word::from_word(g.get())".to_string()),
                 false => (format!("RefCell<Option<{t}>>"), "RefCell::new(None)".to_string(), format!("g.borrow().clone().expect(\"{} is read before it is bound\")", g.name)),
             };
             writeln!(globals, "thread_local! {{ static G{i}: {cell} = const {{ {init} }}; }}").unwrap();
             writeln!(globals, "fn g{i}() -> {t} {{ G{i}.with(|g| {read}) }}").unwrap();
             let set = match word {
-                true => format!("fn set_g{i}(v: {t}) {{ rt::scope::set_word({i}, &G{i}, v) }}"),
+                true => format!("fn set_g{i}(v: {t}) {{ rt::scope::set_word({i}, &G{i}, rt::Word::word(v)) }}"),
                 false => format!(
                     "fn set_g{i}(v: {t}) {{ if rt::scope::keeps({i}) {{ let old = G{i}.with(|g| g.borrow_mut().take()); rt::scope::keep({i}, Box::new(move || G{i}.with(|g| *g.borrow_mut() = old))); }} G{i}.with(|g| *g.borrow_mut() = Some(v)); }}"
                 ),
@@ -196,15 +196,15 @@ impl<'p> Gen<'p> {
     fn settings(&mut self) -> R<String> {
         let (mut fields, mut words, mut floats, mut strs) = (String::new(), String::new(), String::new(), String::new());
         for (i, g) in self.p.globals.iter().enumerate() {
-            let arms = match g.ty.carrier() {
-                Some(Carrier::Word) => &mut words,
-                Some(Carrier::Float) => &mut floats,
-                Some(Carrier::Str) => &mut strs,
+            let (arms, v) = match g.ty.carrier() {
+                Some(Carrier::Word) => (&mut words, "rt::Word::from_word(v)"),
+                Some(Carrier::Float) => (&mut floats, "rt::Float::from_float(v)"),
+                Some(Carrier::Str) => (&mut strs, "v.into()"),
                 _ => continue,
             };
             let t = self.rty(&g.ty)?;
             writeln!(fields, "    g{i}: Option<{t}>,").unwrap();
-            writeln!(arms, "            {:?} => self.g{i} = Some(v.into()),", g.name).unwrap();
+            writeln!(arms, "            {:?} => self.g{i} = Some({v}),", g.name).unwrap();
         }
         let set = |kind: &str, t: &str, arms: &str| {
             format!("    /// Gives the variable of full name `name`, of a type carried by {kind}, the value `v`; false where the program has none.\n    pub fn set_{kind}(&mut self, name: &str, v: {t}) -> bool {{\n        match name {{\n{arms}            _ => return false,\n        }}\n        true\n    }}\n")
@@ -392,7 +392,8 @@ impl<'p> Gen<'p> {
     }
 
     /// The zero-sized type that implements the Rust trait of the trait `tr` for the Rust type of
-    /// `t`, each method calling the dictionary function of that method (`dict_fn`).
+    /// `t`, each method calling the dictionary function of that method (`dict_fn`), or for a trait
+    /// without a role the `extern` method of the implementation for `t`.
     fn dict_type(&mut self, tr: &str, t: &Ty) -> R<String> {
         let rt = self.rty(t)?;
         let key = (tr.to_string(), rt.clone());
@@ -402,18 +403,29 @@ impl<'p> Gen<'p> {
         let n = format!("D{}", self.dict_types.len());
         self.dict_types.insert(key, n.clone());
         let rust = rust_trait(tr).ok_or_else(|| format!("trait {tr} declares no Rust trait"))?;
-        let m = role_of(tr).ok_or_else(|| format!("no dictionary of {tr} for the Rust backend"))?;
+        let role = role_of(tr);
         let mut methods = String::new();
         for (k, rm) in rust.methods.iter().enumerate() {
-            let f = self.dict_fn(Dm::of(m, k), t)?;
             let mut ps = String::new();
             let mut xs = Vec::new();
             for (j, p) in rm.params.iter().enumerate() {
                 write!(ps, ", x{j}: &{}", self.rty(&at_type(p, t))?).unwrap();
                 xs.push(format!("x{j}"));
             }
+            let call = match role {
+                Some(m) => format!("{}(cx, {})?", self.dict_fn(Dm::of(m, k), t)?, xs.join(", ")),
+                None => {
+                    let full = extern_methods(tr, k).into_iter().find(|(_, h)| head_matches(h, t)).map(|(f, _)| f);
+                    let full = full.ok_or_else(|| format!("no dictionary of {tr} for {} for the Rust backend", ty_text(t)))?;
+                    if extern_decl(&full).is_none_or(|d| !d.wheres.is_empty()) {
+                        return Err(format!("the method {full} of a trait without a role takes dictionaries"));
+                    }
+                    let args: Vec<String> = xs.iter().map(|x| format!("rt::Pass::pass({x})")).collect();
+                    format!("rt::Wrap(rt::host(cx, {}, ({},))).ok()?", host_path(&full)?, args.join(", "))
+                }
+            };
             let r = self.rty(&at_type(&rm.result, t))?;
-            writeln!(methods, "    #[inline]\n    fn {}(&self, cx: &Cx{ps}) -> Result<{r}, Error> {{\n        Ok(rt::Back::back({f}(cx, {})?))\n    }}", rm.name, xs.join(", ")).unwrap();
+            writeln!(methods, "    #[inline]\n    fn {}(&self, cx: &Cx{ps}) -> Result<{r}, Error> {{\n        Ok(rt::Back::back({call}))\n    }}", rm.name).unwrap();
         }
         write!(self.dict_out, "pub struct {n};\n\nimpl {}<{rt}> for {n} {{\n{methods}}}\n\n", rust.path).unwrap();
         Ok(n)
@@ -855,7 +867,7 @@ impl<'f> Fc<'f> {
             },
             Atom::Float(x, t) => match _g.rty(t)?.as_str() {
                 "f64" => format!("{x:?}f64"),
-                r => return Err(format!("a float literal of the Rust type {r}, which is no f64")),
+                r => format!("<{r} as rt::Float>::from_float({x:?}f64)"),
             },
             Atom::Lit(i) => format!("lit{i}()"),
             Atom::Nothing => "()".into(),

@@ -70,6 +70,21 @@ time_limit = unlimited
 # The symbol of the digits of a literal with the suffix s, in decimal.
 (extern @pure (sym_of @literal digits) sym)
 
+# The number of characters of s less k, wrapping in 32 bits.
+(extern (shorter k:i32 s:sym) i32)
+
+# n through a Rust u32 and back: its low 32 bits.
+(extern @pure (low32 n:num) num)
+
+# The byte of s at i, counted from the end where i is negative; 0 past either end.
+(extern (byte_at i:i64 s:sym) u8)
+
+# The sum of xs, each widened to 64 bits.
+(extern (total xs:[i16]) i64)
+
+# x times n, rounded to f32.
+(extern (scaled n:i8 x:f32) f32)
+
 # The symbol in capitals.
 (extern (upper s:sym) sym)
 

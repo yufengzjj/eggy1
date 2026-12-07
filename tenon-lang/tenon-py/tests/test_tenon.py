@@ -30,12 +30,27 @@ def test_floats():
     assert math.copysign(1.0, tenon.run("0.0 * (0.0 - 1.0)")) == -1.0
     assert tenon.run("(concat (one 0.5) (one 2.0e-3))") == [0.5, 0.002]
     assert tenon.run("(index 0 (one 1.5))") == 1.5
-    p = tenon.Program('(import "f64")\n((round 2.5), (float 0xffffffffffffffff), (float 3), (trunc inf))')
-    assert p.value_type == "(num, f64, f64, num)"
-    assert p.run() == (3, 2.0**64, 3.0, 2**64 - 1)
+    p = tenon.Program('(import "f64")\n((round 2.5), (f64 0xffffffffffffffff), (f64 3), (num inf))')
+    assert p.value_type == "(f64, f64, f64, num)"
+    assert p.run() == (3.0, 2.0**64, 3.0, 2**64 - 1)
     s = tenon.Session()
     assert s.feed("1.0e20") == 1e20 and s.shown == "1.0e20"
     assert s.feed("0.1 + 0.2") == 0.1 + 0.2 and s.shown == "0.30000000000000004"
+
+
+def test_number_types():
+    assert tenon.run("(-1i8, -128i8, 255u8, -9223372036854775808i64, 4294967295u32, -2i16 * 3i16)") == (-1, -128, 255, -2**63, 2**32 - 1, -6)
+    assert tenon.run("(concat (one (-1i32)) (one 7i32))") == [-1, 7]
+    assert tenon.run("(index 0 (one (-5i64)))") == -5
+    assert tenon.run("((num (-1i8)), (i64 18446744073709551615), (u16 (-1i32)))") == (2**64 - 1, -1, 65535)
+    v = tenon.run("0.1_f32")
+    assert type(v) is float and v == 0.10000000149011612
+    p = tenon.Program("(type @derive eq @derive show r <neg: i32 | pos: u8>)\n((neg (-3i32)), (pos 200u8))")
+    assert p.value_type == "(r, r)"
+    assert p.run() == (tenon.Tagged("neg", -3), tenon.Tagged("pos", 200))
+    s = tenon.Session()
+    assert s.feed("-7i32") == -7 and s.shown == "-7"
+    assert s.feed("1.5_f32 / 3.0_f32") == 0.5 and s.shown == "0.5"
 
 
 def test_sums():

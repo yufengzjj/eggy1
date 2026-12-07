@@ -47,9 +47,9 @@ z = 0.0 * (0.0 - 1.0)
 
 # ---
 (import @qualified "f64")
-(print (f64.round 2.5) (f64.float 3) (f64.trunc inf))
+(print (f64.round 2.5) (f64 3) (num inf))
 
-# expect stderr: 3 3.0 18446744073709551615
+# expect stderr: 3.0 3.0 18446744073709551615
 
 # ---
 round
@@ -95,23 +95,22 @@ num.inf = 3
 # expect error: num.inf = 3: inf names a function or a definition, not a variable
 
 # ---
-# float: the nearest f64.
-(import "f64")
-(print (float 0) (float 3) (float 18446744073709551615) (float 18446744073709551614) (float 9007199254740993) (float 9007199254740992))
+# f64 of a num: the nearest f64.
+(print (f64 0) (f64 3) (f64 18446744073709551615) (f64 18446744073709551614) (f64 9007199254740993) (f64 9007199254740992))
 
 # expect stderr: 0.0 3.0 1.8446744073709552e19 1.8446744073709552e19 9007199254740992.0 9007199254740992.0
 
 # ---
-# trunc and round: toward 0, and to the nearest with halves away from 0; a negative value and
-# NaN are 0, +infinity and values from 2^64 on are the largest number.
+# num of an f64 rounds toward 0: a negative value and NaN are 0, +infinity and values from 2^64
+# on are the largest number. round goes to the nearest integral f64, halves away from 0.
 (import "f64")
-(print (trunc 2.7) (trunc 0.0) (trunc (-2.7)) (trunc nan) (trunc inf) (trunc (-inf)))
-(print (trunc 1.8446744073709552e19) (trunc 1.844674407370955e19) (trunc 1.0e300))
+(print (num 2.7) (num 0.0) (num (-2.7)) (num nan) (num inf) (num (-inf)))
+(print (num 1.8446744073709552e19) (num 1.844674407370955e19) (num 1.0e300))
 (print (round 2.5) (round 3.5) (round 2.4999) (round 0.49999999999999994) (round (-0.5)) (round (-2.5)) (round nan) (round inf) (round 1.0e300))
 
 # expect stderr: 2 0 0 0 18446744073709551615 0
 # expect stderr: 18446744073709551615 18446744073709549568 18446744073709551615
-# expect stderr: 3 4 2 0 0 0 0 18446744073709551615 18446744073709551615
+# expect stderr: 3.0 4.0 2.0 0.0 -1.0 -3.0 nan inf 1.0e300
 
 # ---
 # floor and ceil stay f64; infinities and NaN are as they are.
@@ -126,7 +125,7 @@ num.inf = 3
 (import "f64")
 (def @junction (apply step x) (step x))
 xs = (list.concat (list.one 1.0) (list.concat (list.one nan) (list.concat (list.one 1.0) (list.concat (list.one nan) (list.concat (list.one 0.0) (list.one (0.0 * (0.0 - 1.0))))))))
-(print xs (distinct xs) (xs |> (list.map (id * 2.0))) (xs |> (list.filter (id > 0.5))) (xs |> (list.map trunc)) (xs == xs))
+(print xs (distinct xs) (xs |> (list.map (id * 2.0))) (xs |> (list.filter (id > 0.5))) (xs |> (list.map num)) (xs == xs))
 (print (xs |> (list.any (id != id))) (xs |> (list.all (id < 2.0))) (list.index 1 xs) (list.index 9 xs))
 
 # expect stderr: [1.0, nan, 1.0, nan, 0.0, -0.0] [1.0, nan, nan, 0.0] [2.0, nan, 2.0, nan, 0.0, -0.0] [1.0, 1.0] [1, 0, 1, 0, 0, 0] 0

@@ -1,10 +1,11 @@
 //! The language's own modules (`std/*.tn`) as a library (`library`): their sources, the
 //! Rust code of the built-in functions they declare and of the implementations of their traits,
 //! by full name, typed host functions generic in their dictionaries (`RunDict` in process, which
-//! the Rust traits of `eq`, `ord`, `show` and `arith` are implemented for), and the Rust types of
+//! the Rust traits of `eq`, `ord`, `show`, `arith` and `number` are implemented for), and the Rust types of
 //! their foreign types.
 
 pub mod float;
+pub mod int;
 pub mod io;
 pub mod list;
 pub mod num;
@@ -60,6 +61,33 @@ crate::run_dict! {
     impl<A> io::Show<A> {
         fn show(x: &A) -> Arc<str>;
     }
+    impl<A> num::Number<A> {
+        fn bits(x: &A) -> u64;
+        fn value(x: &A) -> f64;
+        fn kind(x: &A) -> u64;
+    }
+}
+
+/// The type `$t` of `num`, carried by `word`, and its implementations and functions, whose Rust
+/// is `int::$t`.
+macro_rules! int_type {
+    ($l:ident, $($t:ident)*) => {$(
+        $l.word::<$t>(stringify!($t), stringify!($t));
+        $l.typed(concat!("num.(eq ", stringify!($t), ").=="), named!(int::$t::eq));
+        $l.typed(concat!("num.(ord ", stringify!($t), ").<"), named!(int::$t::lt));
+        $l.typed(concat!("num.(ord ", stringify!($t), ").<="), named!(int::$t::le));
+        $l.typed(concat!("num.(arith ", stringify!($t), ").+"), named!(int::$t::add));
+        $l.typed(concat!("num.(arith ", stringify!($t), ").-"), named!(int::$t::sub));
+        $l.typed(concat!("num.(arith ", stringify!($t), ").*"), named!(int::$t::mul));
+        $l.typed(concat!("num.(arith ", stringify!($t), ")./"), named!(int::$t::div));
+        $l.typed(concat!("@prefix num.(arith ", stringify!($t), ").-"), named!(int::$t::neg));
+        $l.typed(concat!("io.(show ", stringify!($t), ").show"), named!(int::$t::show));
+        $l.typed(concat!("num.", stringify!($t), "_literal"), named!(int::$t::literal));
+        $l.typed(concat!("num.(number ", stringify!($t), ").bits"), named!(int::$t::bits));
+        $l.typed(concat!("num.(number ", stringify!($t), ").float_value"), named!(int::$t::value));
+        $l.typed(concat!("num.(number ", stringify!($t), ").kind"), named!(int::$t::kind));
+        $l.typed(concat!("num.", stringify!($t)), named!(int::$t::to::<Value, RunDict>));
+    )*};
 }
 
 /// The language's modules as a library, which a host installs first where its programs use them.
@@ -71,7 +99,7 @@ pub fn library() -> Library {
     for module in OPENED {
         l.opens(module);
     }
-    l.carried::<u64>("num", "u64", Carrier::Word);
+    l.word::<u64>("num", "u64");
     l.carried::<f64>("f64", "f64", Carrier::Float);
     l.carried::<Arc<str>>("text", "std::sync::Arc<str>", Carrier::Str);
     l.carried::<Vec<Value>>("array", "std::vec::Vec<a>", Carrier::Seq);
@@ -95,8 +123,30 @@ pub fn library() -> Library {
     l.typed("io.(show f64).show", named!(float::show));
     l.typed("num.inf", named!(float::inf));
     l.typed("num.nan", named!(float::nan));
-    l.typed("f64.float", named!(float::float));
-    l.typed("f64.trunc", named!(float::trunc));
+    l.typed("num.(number num).bits", named!(num::bits_num));
+    l.typed("num.(number num).float_value", named!(num::value_num));
+    l.typed("num.(number num).kind", named!(num::kind_num));
+    l.typed("num.num", named!(num::to_num::<Value, RunDict>));
+    l.typed("num.(number f64).bits", named!(float::bits));
+    l.typed("num.(number f64).float_value", named!(float::value));
+    l.typed("num.(number f64).kind", named!(float::kind));
+    l.typed("num.f64", named!(float::to::<Value, RunDict>));
+    int_type!(l, u8 u16 u32 i8 i16 i32 i64);
+    l.carried::<f32>("f32", "f32", Carrier::Float);
+    l.typed("num.(eq f32).==", named!(float::f32::eq));
+    l.typed("num.(ord f32).<", named!(float::f32::less));
+    l.typed("num.(ord f32).<=", named!(float::f32::le));
+    l.typed("num.(arith f32).+", named!(float::f32::add));
+    l.typed("num.(arith f32).-", named!(float::f32::sub));
+    l.typed("num.(arith f32).*", named!(float::f32::mul));
+    l.typed("num.(arith f32)./", named!(float::f32::div));
+    l.typed("@prefix num.(arith f32).-", named!(float::f32::neg));
+    l.typed("io.(show f32).show", named!(float::f32::show));
+    l.typed("num.f32_literal", named!(float::f32::literal));
+    l.typed("num.(number f32).bits", named!(float::f32::bits));
+    l.typed("num.(number f32).float_value", named!(float::f32::value));
+    l.typed("num.(number f32).kind", named!(float::f32::kind));
+    l.typed("num.f32", named!(float::f32::to::<Value, RunDict>));
     l.typed("f64.round", named!(float::round));
     l.typed("f64.floor", named!(float::floor));
     l.typed("f64.ceil", named!(float::ceil));

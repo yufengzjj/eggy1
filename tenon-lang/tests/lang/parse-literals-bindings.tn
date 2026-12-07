@@ -7,13 +7,12 @@
 
 # ---
 # The function reads the digits as written, past u64 too, and checks them itself: a literal it
-# fails on fails the program as it starts, before any step, even where no step reads it.
+# fails on is a read error at the literal, even where no step reads it.
 (import "toy")
 (def (never) 99999999999s)
 (print 1)
 
-# expect warning: (def (never) ...) is never used: it runs only where a later item calls it
-# expect error: 99999999999: a symbol of digits holds a number up to 4294967295
+# expect error: 99999999999s: a symbol of digits holds a number up to 4294967295
 
 # ---
 # Without toy opened, s binds nothing here.

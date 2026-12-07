@@ -1,0 +1,22 @@
+# Host functions take and give std's number types as the Rust types of their names: an i32, an
+# i64, a list of i16, an i8 and an f32 in, an i32, a u8, an i64 and an f32 out.
+(import "toy")
+s = (sym "héllo")
+(print (shorter 2i32 s) (shorter 10i32 s) (shorter (-2147483648i32) s) (s |> (shorter 0i32)))
+(print (byte_at 0i64 s) (byte_at 1i64 s) (byte_at (-1i64) s) (byte_at 99i64 s) (byte_at (-9223372036854775808i64) s))
+xs = (list.concat (list.one 32767i16) (list.concat (list.one (-32768i16)) (list.one (-1i16))))
+(print (total xs) (total (list.concat xs xs)) (scaled (-3i8) 1.5_f32) (scaled 127i8 3.4028235e38_f32) (1.0_f32 |> (scaled 3i8)))
+(print ((shorter 1i32 s) + 2147483647i32) ((byte_at 1i64 s) + 100u8) ((total xs) * 2i64) (i8 (byte_at 1i64 s)))
+
+# expect stderr: 3 -5 -2147483643 5
+# expect stderr: 104 195 111 0 0
+# expect stderr: -2 -4 -4.5 inf 3.0
+# expect stderr: -2147483645 39 -4 -61
+
+# ---
+# A num passed to a host parameter of a narrower Rust integer type is cut to its width, as Rust's
+# as does.
+(import "toy")
+(print (low32 0x100000005) (low32 4294967295) (low32 0xffffffffffffffff) (low32 0x8000000000000000) (0x100000007 |> low32))
+
+# expect stderr: 5 4294967295 4294967295 0 7
