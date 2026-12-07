@@ -180,7 +180,7 @@ pub(crate) fn defined_vars() -> Vec<Var> {
 }
 
 thread_local! {
-    /// The current values of the variables, by position; `inf` past the end. Shallow binding:
+    /// The current values of the variables, by position. Shallow binding:
     /// `bind` keeps the outer value in `SAVED` for the innermost scope, which puts it back when
     /// it ends.
     static GLOBAL_VALS: std::cell::RefCell<Vec<Value>> = const { std::cell::RefCell::new(Vec::new()) };

@@ -2397,10 +2397,12 @@ pub fn extern_decl(full: &str) -> Option<&'static crate::types::Sig> {
 
 /// The `extern` methods of the implementations of the trait of full name `full` the sources
 /// read: each one's full name and the type of its first parameter, the implementation's head
-/// in its letters.
-pub fn extern_methods(full: &str) -> Vec<(String, Ty)> {
+/// in its letters; only those of its method at place `m`.
+pub fn extern_methods(full: &str, m: usize) -> Vec<(String, Ty)> {
     let Some(t) = crate::traits::registered().iter().find(|t| t.full() == full) else { return Vec::new() };
-    crate::traits::extern_methods_of(&t.name).into_iter().filter_map(|s| Some((s.full(), s.params.first().or(s.last.as_ref())?.ty.clone()))).collect()
+    let Some(name) = t.methods.get(m).map(|b| b.name) else { return Vec::new() };
+    let of = |s: &crate::types::Sig| s.name.rsplit_once(").").is_some_and(|(_, n)| n == name);
+    crate::traits::extern_methods_of(&t.name).into_iter().filter(|s| of(s)).filter_map(|s| Some((s.full(), s.params.first().or(s.last.as_ref())?.ty.clone()))).collect()
 }
 
 /// The tags of `X?`, the `@postfix` alias, in order, each with whether it carries a value;

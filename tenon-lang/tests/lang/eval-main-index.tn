@@ -15,6 +15,6 @@
 
 # ---
 (import "toy")
-(sym "x") |> t = id |> (print (size (list.index inf t)))
+(sym "x") |> t = id |> (print (size (list.index unlimited t)))
 
-# expect error: (index inf t) gives sym?, where a sym is needed: write (else D (index inf t))
+# expect error: (index unlimited t) gives sym?, where a sym is needed: write (else D (index unlimited t))

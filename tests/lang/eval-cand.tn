@@ -11,7 +11,7 @@
 (parse "u32" "x - y") |> (all_of |> (cand pre_unified "unified" (print bit_split_budget)) |> (print bit_split_budget))
 
 # expect stderr: counter(8)
-# expect stderr: counter(inf)
+# expect stderr: counter(unlimited)
 # expect value: [(x - y)]
 
 # ---

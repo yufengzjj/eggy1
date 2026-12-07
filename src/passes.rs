@@ -55,7 +55,7 @@ pub(crate) fn with_vars<R>(vars: &[(&str, u64)], f: impl FnOnce() -> R) -> R {
 
 mod tests {
     use super::*;
-    use tenon_lang::std::num::INF;
+    use crate::UNLIMITED;
     use tenon_lang::{RepRef, Value};
 
     fn x() -> Value {
@@ -101,8 +101,8 @@ mod tests {
     fn default_pipe_assigns_every_variable() {
         let unset = |p: &Compiled| {
             let all: Vec<&str> = DEFAULT.variables("mba");
-            let inf = |n: &&str| matches!(mba_global(n).value(), Value::Word(INF));
-            after(p, || all.into_iter().filter(inf).collect::<Vec<_>>())
+            let unlimited = |n: &&str| matches!(mba_global(n).value(), Value::Word(UNLIMITED));
+            after(p, || all.into_iter().filter(unlimited).collect::<Vec<_>>())
         };
         assert_eq!(unset(&DEFAULT), ["restarts", "iter_limit", "time_limit"]);
         assert_eq!(unset(&command(&crate::Cli::default())), ["time_limit"], "-m and -i set restarts and iter_limit");
@@ -138,7 +138,7 @@ mod tests {
             let msg = format!("{name} is at most {cap}");
             assert!(include_str!("mba.tn").contains(&format!("(assert ({name} <= {cap}) \"{msg}\")")), "{name}");
             assert_eq!(checked(name, &cap.to_string()), None, "{name}");
-            for bad in [(cap + 1).to_string(), "inf".into()] {
+            for bad in [(cap + 1).to_string(), "unlimited".into()] {
                 let e = checked(name, &bad);
                 assert_eq!(e.as_ref().map(|e| e.message()), Some(msg.as_str()), "{name} = {bad}");
             }
@@ -160,13 +160,13 @@ mod tests {
     fn time_limit_zero_is_a_deadline() {
         let at = |cli: crate::Cli| after(&command(&cli), || (mba_var("time_limit").expect("a number"), tenon_lang::std::time::clock_ns()));
         let limit = |ms: u64| crate::Cli { time_limit: Some(ms), ..Default::default() };
-        assert_eq!(at(limit(INF)).0, INF);
+        assert_eq!(at(limit(UNLIMITED)).0, UNLIMITED);
         let (deadline, now) = at(limit(0));
         assert!(deadline * 1_000_000 <= now, "0 is a deadline now");
         let (deadline, now) = at(limit(2000));
         assert!(deadline * 1_000_000 > now + 1_000_000_000 && deadline * 1_000_000 <= now + 2_000_000_000, "a deadline in ms of clock");
-        let replaced = crate::Cli { program: Some("mba.time_limit = inf".into()), ..limit(1000) };
-        assert_eq!(at(replaced).0, INF, "a --program definition replaces the one of --time-limit");
+        let replaced = crate::Cli { program: Some("mba.time_limit = unlimited".into()), ..limit(1000) };
+        assert_eq!(at(replaced).0, UNLIMITED, "a --program definition replaces the one of --time-limit");
     }
 
     #[test]
@@ -207,9 +207,9 @@ mod tests {
             "(def (f g) g |> rewrite |> (on_main 0 size))\n(def (h g:[term]) g |> (lowbits lowbits_lims) |> (on_main 0 size) > 3)\n(def @inline (k p:[term]->[term] g:[term]) g |> p |> (union id g))\n(def (mba.prepass_steps g0) g0 |> split_runs = (rewrite |> (on_main 0 size)) |> n = (t = rewrite |> (on_main 0 size)) |> (if (n < f) (k (t |> rewrite)) id) |> (filter (h ((lowbits lowbits_lims) |> unshift))))",
             "(def (try_without p g) g |> (best 1 p (use_relate = 0 |> p)))\n(def (hold r:[term] p:[term]->[term] g) g |> p |> (union id r))\n(def (mba.prepass_steps g0) g0 |> (try_without rewrite) |> t = all_of |> (hold t ((lowbits lowbits_lims) |> rewrite)))",
             "(def @inline (g r:[term] p:[term]->[term]) p |> r)\n(def (mba.prepass_steps g0) g0 |> (t = all_of) |> (g t rewrite) |> u = all_of |> (g u (if ((on_main 0 size) > 1) id id)))",
-            "(def (with_budget n p:[term]->[term] x) x |> rewrites = (counter n rewrites) |> p)\n(def (if_small k p x) x |> (if ((on_main 0 size) <= k) p id))\n(def (gq q:[term]->[term] x) x |> q |> rewrite)\n(def (f n x) x |> (if_small (n * 2) (gq ((filter (size <= n)) |> (with_budget (n + 1) rewrite)))))\n(def @inline (lim n p:[term]->[term]) split_runs = n |> p)\n(def (mba.prepass_steps g0) g0 |> (f 3) |> (lim inf id) |> (lim ((on_main 0 size) - 1) (with_budget 8 rewrite)))",
+            "(def (with_budget n p:[term]->[term] x) x |> rewrites = (counter n rewrites) |> p)\n(def (if_small k p x) x |> (if ((on_main 0 size) <= k) p id))\n(def (gq q:[term]->[term] x) x |> q |> rewrite)\n(def (f n x) x |> (if_small (n * 2) (gq ((filter (size <= n)) |> (with_budget (n + 1) rewrite)))))\n(def @inline (lim n p:[term]->[term]) split_runs = n |> p)\n(def (mba.prepass_steps g0) g0 |> (f 3) |> (lim unlimited id) |> (lim ((on_main 0 size) - 1) (with_budget 8 rewrite)))",
             "(def (mba.pipeline g) g |> (lowbits lowbits_lims) |> (best 2 rewrite (use_relate = 0 |> use_tfunc = 0 |> (rebuild rewrite))) |> (repeat 3 (egglog \"round\" iter_limit match_limit ban_length trace)) |> polish_factor)",
-            "(def (mba.prepass_steps g) g |> rewrite |> time_limit = 500 |> (relate relate_lims memo_key rewrite) |> time_limit = (on_main 0 size) - 1 * 2 |> (tfunc tfunc_lims) |> time_limit = inf |> (lowbits lowbits_lims))",
+            "(def (mba.prepass_steps g) g |> rewrite |> time_limit = 500 |> (relate relate_lims memo_key rewrite) |> time_limit = (on_main 0 size) - 1 * 2 |> (tfunc tfunc_lims) |> time_limit = unlimited |> (lowbits lowbits_lims))",
         ] {
             read(source).unwrap_or_else(|e| panic!("{source}: {e}"));
         }

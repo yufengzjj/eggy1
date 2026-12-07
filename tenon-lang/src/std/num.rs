@@ -7,22 +7,20 @@ pub trait Eq<A> {
     fn eq(&self, cx: &Cx, x: &A, y: &A) -> Result<u64, Error>;
 }
 
-/// The Rust trait of `ord`: `lt` is `<`.
+/// The Rust trait of `ord`: `lt` is `<`, `le` is `<=`.
 pub trait Ord<A> {
     fn lt(&self, cx: &Cx, x: &A, y: &A) -> Result<u64, Error>;
+    fn le(&self, cx: &Cx, x: &A, y: &A) -> Result<u64, Error>;
 }
 
-/// The Rust trait of `arith`: `+ - * /`.
+/// The Rust trait of `arith`: `+ - * /` and the prefix `-`.
 pub trait Arith<A> {
     fn add(&self, cx: &Cx, x: &A, y: &A) -> Result<A, Error>;
     fn sub(&self, cx: &Cx, x: &A, y: &A) -> Result<A, Error>;
     fn mul(&self, cx: &Cx, x: &A, y: &A) -> Result<A, Error>;
     fn div(&self, cx: &Cx, x: &A, y: &A) -> Result<A, Error>;
+    fn neg(&self, cx: &Cx, x: &A) -> Result<A, Error>;
 }
-
-/// The value of `inf`, the number greater than every other, which arithmetic takes as
-/// +infinity.
-pub const INF: u64 = u64::MAX;
 
 #[inline]
 pub fn eq_num(x: u64, y: u64) -> bool {
@@ -34,43 +32,35 @@ pub fn less_num(x: u64, y: u64) -> bool {
     x < y
 }
 
-/// `inf` on overflow or an `inf` operand.
+#[inline]
+pub fn le_num(x: u64, y: u64) -> bool {
+    x <= y
+}
+
 #[inline]
 pub fn add(a: u64, b: u64) -> u64 {
-    match a != INF && b != INF {
-        true => a.checked_add(b).unwrap_or(INF),
-        false => INF,
-    }
+    a.wrapping_add(b)
 }
 
-/// Stops at 0: `n - inf` is 0.
 #[inline]
 pub fn sub(a: u64, b: u64) -> u64 {
-    match (a, b) {
-        (_, INF) => 0,
-        (INF, _) => INF,
-        _ => a.saturating_sub(b),
-    }
+    a.wrapping_sub(b)
 }
 
-/// `inf` on overflow or an `inf` operand.
 #[inline]
 pub fn mul(a: u64, b: u64) -> u64 {
-    match a != INF && b != INF {
-        true => a.checked_mul(b).unwrap_or(INF),
-        false => INF,
-    }
+    a.wrapping_mul(b)
 }
 
-/// `inf` for a 0 divisor and 0 for an `inf` one.
+/// The largest number for a 0 divisor.
 #[inline]
 pub fn div(a: u64, b: u64) -> u64 {
-    match (a, b) {
-        (_, 0) => INF,
-        (_, INF) => 0,
-        (INF, _) => INF,
-        _ => a / b,
-    }
+    a.checked_div(b).unwrap_or(u64::MAX)
+}
+
+#[inline]
+pub fn neg(a: u64) -> u64 {
+    a.wrapping_neg()
 }
 
 #[inline]
@@ -84,6 +74,10 @@ pub fn eq_text(x: &str, y: &str) -> bool {
 
 pub fn less_text(x: &str, y: &str) -> bool {
     x.as_bytes() < y.as_bytes()
+}
+
+pub fn le_text(x: &str, y: &str) -> bool {
+    x.as_bytes() <= y.as_bytes()
 }
 
 #[inline]

@@ -7,7 +7,6 @@ use pyo3::types::{PyFloat, PyList, PyString, PyTuple};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::OnceLock;
-use tenon_lang::std::num::INF;
 use tenon_lang::{Compiled, Library, Obj, Options, Ty, Value};
 
 pyo3::create_exception!(tenon, Error, PyException, "An error of reading, checking or running a program.");
@@ -45,11 +44,9 @@ fn tenon_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     module(m, || vec![tenon_lang::std::library()])
 }
 
-/// `v`, a value of the type `t` where it is known, as a Python value: std's `inf` of `num` is
-/// `math.inf`.
+/// `v`, a value of the type `t` where it is known, as a Python value.
 fn to_py(py: Python<'_>, v: &Value, t: Option<&Ty>) -> PyResult<Py<PyAny>> {
     Ok(match v {
-        Value::Word(INF) if t.and_then(Ty::foreign_name) == Some("num") => PyFloat::new(py, f64::INFINITY).into_any().unbind(),
         Value::Word(n) => n.into_pyobject(py)?.into_any().unbind(),
         Value::Float(x) => PyFloat::new(py, *x).into_any().unbind(),
         Value::Str(s) => PyString::new(py, s).into_any().unbind(),

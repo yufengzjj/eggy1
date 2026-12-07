@@ -1,8 +1,8 @@
 program poly
 global g0 program.scale: num
 global g1 program.xs: [num]
-impl i0 (num.ord num) in num: num.(ord num).<
-impl i1 (num.arith num) in num: num.(arith num).+, num.(arith num).-, num.(arith num).*, num.(arith num)./
+impl i0 (num.ord num) in num: num.(ord num).<, num.(ord num).<=
+impl i1 (num.arith num) in num: num.(arith num).+, num.(arith num).-, num.(arith num).*, num.(arith num)./, num.(arith num).-'
 impl i2 (io.show num) in io: io.(show num).show
 
 fn f0 program.range(lo%0: num, hi%1: num) -> [num]
@@ -132,8 +132,8 @@ value shown by i2
 program owned
 global g0 program.scale: num
 global g1 program.xs: [num]
-impl i0 (num.ord num) in num: num.(ord num).<
-impl i1 (num.arith num) in num: num.(arith num).+, num.(arith num).-, num.(arith num).*, num.(arith num)./
+impl i0 (num.ord num) in num: num.(ord num).<, num.(ord num).<=
+impl i1 (num.arith num) in num: num.(arith num).+, num.(arith num).-, num.(arith num).*, num.(arith num)./, num.(arith num).-'
 impl i2 (io.show num) in io: io.(show num).show
 
 fn f0 program.range(lo%0: num borrow, hi%1: num borrow) -> [num]

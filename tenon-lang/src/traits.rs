@@ -38,8 +38,8 @@ pub struct RustTrait {
 }
 
 /// The roles a registered source gives a trait by an attribute: `@equality` (its method `==`
-/// compares, as `distinct` does), `@order` (its method `<`) and `@display` (its method writes a
-/// value for `print` and the program's value). Tuples have them by a rule of the language, and
+/// compares, as `distinct` does), `@order` (its methods `<` and `<=`) and `@display` (its method
+/// writes a value for `print` and the program's value). Tuples have them by a rule of the language, and
 /// `@derive` makes them for an alias.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Core {
@@ -70,13 +70,16 @@ impl Core {
         Core::NAMES.iter().find(|(c, _)| *c == self).map(|(_, n)| *n).unwrap()
     }
 
-    /// Whether `sigs` are the methods a trait of this role has: for `@equality` and `@order`
-    /// one operator on two values of its type giving a type carried as `word`, for `@display`
-    /// one function of a value of its type giving a type carried as `str`.
+    /// Whether `sigs` are the methods a trait of this role has: for `@equality` one operator on
+    /// two values of its type giving a type carried as `word`, for `@order` two such (before,
+    /// and before or equal), for `@display` one function of a value of its type giving a type
+    /// carried as `str`.
     fn fits(self, sigs: &[Sig]) -> bool {
         let a = Ty::Var(0);
+        let compares = |s: &Sig| s.last.is_none() && s.params.len() == 2 && s.params.iter().all(|p| p.ty == a) && s.result.carrier() == Some(Carrier::Word);
         match (self, sigs) {
-            (Core::Eq | Core::Ord, [s]) => s.last.is_none() && s.params.len() == 2 && s.params.iter().all(|p| p.ty == a) && s.result.carrier() == Some(Carrier::Word),
+            (Core::Eq, [s]) => compares(s),
+            (Core::Ord, [s, t]) => compares(s) && compares(t),
             (Core::Show, [s]) => s.params.is_empty() && s.last.as_ref().is_some_and(|p| p.ty == a) && s.result.carrier() == Some(Carrier::Str),
             _ => false,
         }
@@ -263,7 +266,7 @@ impl Dict {
         let Some(imp) = &self.0.imp.get() else {
             return match self.0.tr.core {
                 Some(Core::Eq) => Ok(Value::Word(self.tuple_eq(env, &vals[0], last.get())? as u64)),
-                Some(Core::Ord) => Ok(Value::Word(self.tuple_lt(env, &vals[0], last.get())? as u64)),
+                Some(Core::Ord) => Ok(Value::Word(self.tuple_before(env, &vals[0], last.get(), m == 1)? as u64)),
                 _ => Ok(Value::Str(Rc::new(self.tuple_show(env, last.get())?.into()))),
             };
         };
@@ -303,7 +306,9 @@ impl Dict {
                         _ => false,
                     } as u64)),
                     Some(Core::Ord) => Ok(Value::Word(match (&vals[0], last.get()) {
+                        (Value::Sum(s, Some(x)), Value::Sum(t, Some(y))) if s == t && m == 1 => carried(*s).le(env, x, y)?,
                         (Value::Sum(s, Some(x)), Value::Sum(t, Some(y))) if s == t => carried(*s).lt(env, x, y)?,
+                        (Value::Sum(s, _), Value::Sum(t, _)) if s == t => m == 1,
                         (Value::Sum(s, _), Value::Sum(t, _)) => super::sums::tag_name(*s) < super::sums::tag_name(*t),
                         _ => false,
                     } as u64)),
@@ -332,20 +337,21 @@ impl Dict {
         }
     }
 
-    /// Whether the tuple `x` comes before `y`: by its first position, then by the next where
-    /// those are equal, each by the dictionary of `ord` of its position.
-    fn tuple_lt(&self, env: &Run, x: &Value, y: &Value) -> Result<bool, Error> {
+    /// Whether the tuple `x` comes before `y`, or with `or_equal` before or equal to it: by its
+    /// first position, then by the next where those are equal, each by the dictionary of `ord`
+    /// of its position; positions neither before, after nor equal (NaN) end it with 0.
+    fn tuple_before(&self, env: &Run, x: &Value, y: &Value, or_equal: bool) -> Result<bool, Error> {
         if let (Value::Tuple(a), Value::Tuple(b)) = (x, y) {
             for ((d, a), b) in self.0.subs.iter().zip(a.iter()).zip(b.iter()) {
                 if d.lt(env, a, b)? {
                     return Ok(true);
                 }
-                if d.lt(env, b, a)? {
+                if !d.le(env, a, b)? {
                     return Ok(false);
                 }
             }
         }
-        Ok(false)
+        Ok(or_equal)
     }
 
     fn tuple_show(&self, env: &Run, x: &Value) -> Result<String, Error> {
@@ -372,6 +378,11 @@ impl Dict {
     /// `x < y` by this dictionary of `ord`.
     pub fn lt(&self, env: &Run, x: &Value, y: &Value) -> Result<bool, Error> {
         Ok(super::rep::word(&self.run(0, std::slice::from_ref(x), Last::Ref(y), env)?) != 0)
+    }
+
+    /// `x <= y` by this dictionary of `ord`.
+    pub fn le(&self, env: &Run, x: &Value, y: &Value) -> Result<bool, Error> {
+        Ok(super::rep::word(&self.run(1, std::slice::from_ref(x), Last::Ref(y), env)?) != 0)
     }
 
     /// `x` as this dictionary of `show` writes it.
@@ -963,7 +974,7 @@ static REGISTERED: std::sync::LazyLock<Result<Vec<Arc<Trait>>, String>> = std::s
                 };
                 let core = Core::of(&attrs, &name)?;
                 if let Some(c) = core.filter(|c| !c.fits(&sigs)) {
-                    return Err(format!("trait {name}: @{} is on a trait whose one method is (== x:a y:a) or (< x:a y:a) giving a type carried as word, or (show x:a) giving one carried as str", c.name()));
+                    return Err(format!("trait {name}: @{} is on a trait whose methods are (== x:a y:a), or (< x:a y:a) and (<= x:a y:a), giving a type carried as word, or (show x:a) giving one carried as str", c.name()));
                 }
                 if let Some(t) = out.iter().find(|t: &&Arc<Trait>| t.core.is_some() && t.core == core) {
                     return Err(format!("@{} is declared on {} and on {name}: one trait has it", core.unwrap().name(), t.name));
@@ -1157,7 +1168,11 @@ pub(crate) fn impl_item(item: &str, defs: &super::defs::Defs, slot: usize, regis
     for (b, sub) in tr.methods.iter().zip(written) {
         let Some((sub, stoks)) = sub else {
             let ps: Vec<&str> = b.sig.params.iter().chain(&b.sig.last).map(|p| p.name.as_str()).collect();
-            return Err(format!("{shown} has no {}: write (def ({} {}) ...)", b.name, b.name, ps.join(" ")));
+            let (name, attr) = match super::lexer::is_prefix(b.name) {
+                true => (super::lexer::written_name(b.name), "@prefix "),
+                false => (b.name, ""),
+            };
+            return Err(format!("{shown} has no {name}: write (def {attr}({name} {}) ...)", ps.join(" ")));
         };
         let mut sig = b.sig.clone();
         sig.wheres = Vec::new();
@@ -1291,7 +1306,7 @@ pub(crate) fn derive(w: &str, alias: &str, head: &Ty, letters: &[char], tags: Ve
         module: super::names::own(),
         head: head.clone(),
         letters: letters.to_vec(),
-        methods: vec![Method::Derived { tags, recipes: OnceLock::new() }],
+        methods: tr.methods.iter().map(|_| Method::Derived { tags: tags.clone(), recipes: OnceLock::new() }).collect(),
         item: format!("(impl ({} {alias}))", tr.shown()),
         seq: next_seq(),
         context: WhereCell::default(),

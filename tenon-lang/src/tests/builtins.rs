@@ -270,7 +270,7 @@ fn foreign_declarations_and_literals() {
     assert_eq!(read("(foreign @brackets (vec a) seq)", &[]).unwrap().decl(), "(foreign @brackets (vec a) seq)");
     assert_eq!(read("(foreign (set a) seq)", foreign_types()).unwrap().spelling, None);
     assert_eq!((Ty::parse("[num]").unwrap(), Ty::parse("[num]").unwrap().to_string()), (Ty::parse("(array num)").unwrap(), "[num]".to_string()));
-    assert!(get("inf").is_none(), "inf is a def of num");
+    assert_eq!(get("inf").unwrap().decl(), "(extern @pure (inf) f64)");
     assert_eq!(get("io.of_literal").unwrap().decl(), "(extern @pure (of_literal @literal s) text)");
     assert!(get("io.of_literal").unwrap().converts_literals() && !get("io.print").unwrap().converts_literals());
 }

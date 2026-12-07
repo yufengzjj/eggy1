@@ -211,13 +211,13 @@ fn assignments() {
     };
     assign("k = 4", word(4));
     assign("k = 0xffffffffffffffff", Pipe::Lit(Lit::Word(u64::MAX, Ty::parse("num").unwrap(), "0xffffffffffffffff".into())));
-    assert_eq!(show(&at("k = inf + 1").1), "program.k = inf + 1", "inf is a call of std's def, written as it is");
+    assert_eq!(show(&at("k = -k + 1").1), "program.k = -program.k + 1", "the prefix - is a call of arith's method, written as it is");
     assign("k = id", app("id", vec![]));
     let (c, p) = at("k = id * 2 + 1 |> id");
     let rhs = op("+", vec![op("*", vec![app("id", vec![]), word(2)]), word(1)]);
     assert_eq!(p, Pipe::Seq(vec![Pipe::assign(global(&c, "k"), rhs), app("id", vec![])]));
-    let e = probe(globals, "num", "t = inf").unwrap_err();
-    assert!(e.contains("t holds (table num num), so it cannot be bound to num: inf gives num"), "{e}");
+    let e = probe(globals, "num", "t = 3").unwrap_err();
+    assert!(e.contains("t holds (table num num), so it cannot be bound to num: 3 gives num"), "{e}");
 }
 
 #[test]

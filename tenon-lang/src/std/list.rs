@@ -1,7 +1,7 @@
 //! The Rust of the module `list`.
 
 use crate::{Cond, Cx, Error, Step};
-use super::num::{Eq, INF};
+use super::num::Eq;
 
 #[inline]
 pub fn filter<A, C: Cond<A>>(cx: &Cx, c: &C, mut l: Vec<A>) -> Result<Vec<A>, Error> {
@@ -41,7 +41,7 @@ pub fn empty<T>() -> Vec<T> {
 }
 
 pub fn index<T: Clone>(i: u64, l: &[T]) -> Option<T> {
-    usize::try_from(i).ok().filter(|_| i != INF).and_then(|i| l.get(i).cloned())
+    usize::try_from(i).ok().and_then(|i| l.get(i).cloned())
 }
 
 #[inline]

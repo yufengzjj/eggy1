@@ -16,12 +16,15 @@
 # A number with the suffix s is the symbol of its digits in decimal: 12s, 0x1f_s.
 (literal integer s toy.sym_of)
 
+# The largest number: no limit, as a budget or a time limit.
+(def @inline (unlimited) 0xffffffffffffffff)
+
 keep = 2
 limit = 16
 use_upper = 1
 mode = "plain"
-budget = (new_tally inf)
-time_limit = inf
+budget = (new_tally unlimited)
+time_limit = unlimited
 
 # a +. b: the characters of a and b, counted; it groups as + does.
 (infix left 5 +.)

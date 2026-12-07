@@ -24,7 +24,7 @@ sub |> c9 |> r = id |> (print "with its input written as a parameter:" r)
 (def (f10 g) g |> (t = id) |> (any 1))
 (def (c10 g) g |> main |> rewrite |> t = id |> empty |> (if (f10 == 0) t id))
 sub |> c10 |> r = id |> (print "a run of its own: its own list variables:" r)
-(def (c13 g) g |> main |> time_limit = 0 |> limit = (rewrite |> main |> size |> (else 0)) |> time_limit = inf |> (if (limit == (else 0 size)) rewrite (union id)))
+(def (c13 g) g |> main |> time_limit = 0 |> limit = (rewrite |> main |> size |> (else 0)) |> time_limit = unlimited |> (if (limit == (else 0 size)) rewrite (union id)))
 sub |> c13 |> r = id |> (print "past the limit its steps are skipped:" r)
 
 # expect error: def (c1 g): in @inline (else 0): the branches of case give sym->num and num

@@ -33,8 +33,8 @@ struct Gen<'p> {
     p: &'p Program,
     enums: Vec<String>,
     enum_keys: HashMap<String, usize>,
-    dicts: HashMap<(Role, String), String>,
-    dict_queue: Vec<(Role, Ty, String)>,
+    dicts: HashMap<(Dm, String), String>,
+    dict_queue: Vec<(Dm, Ty, String)>,
     dict_out: String,
     /// The type of the dictionary of each trait and Rust type a host function is given, and the
     /// type of a value with it (`tenon_lang::Apply`) and its result.
@@ -126,7 +126,7 @@ impl<'p> Gen<'p> {
         let value = match &self.p.value {
             None => "Ok(None)".to_string(),
             Some(_) => {
-                let show = self.dict_fn(Role::Show, &self.p.main.result)?;
+                let show = self.dict_fn(Dm::Show, &self.p.main.result)?;
                 format!("Ok(Some({show}(cx, &v)?))")
             }
         };
@@ -361,16 +361,17 @@ impl<'p> Gen<'p> {
 
     // Dictionaries: eq, ord and show of a type, each a function.
 
-    fn dict_fn(&mut self, m: Role, t: &Ty) -> R<String> {
+    fn dict_fn(&mut self, m: Dm, t: &Ty) -> R<String> {
         let t = t.clone();
         let rt = self.rty(&t)?;
         if let Some(n) = self.dicts.get(&(m, rt.clone())) {
             return Ok(n.clone());
         }
         let n = format!("{}_{}", match m {
-            Role::Eq => "eq",
-            Role::Ord => "lt",
-            Role::Show => "show",
+            Dm::Eq => "eq",
+            Dm::Lt => "lt",
+            Dm::Le => "le",
+            Dm::Show => "show",
         }, self.dicts.len());
         self.dicts.insert((m, rt), n.clone());
         self.dict_queue.push((m, t, n.clone()));
@@ -382,8 +383,8 @@ impl<'p> Gen<'p> {
             let rt = self.rty(&t)?;
             let body = self.dict_body(m, &t)?;
             let text = match m {
-                Role::Eq | Role::Ord => format!("fn {n}(cx: &Cx, a: &{rt}, b: &{rt}) -> Result<bool, Error> {{\n{body}\n}}\n\n"),
-                Role::Show => format!("fn {n}(cx: &Cx, x: &{rt}) -> Result<String, Error> {{\n{body}\n}}\n\n"),
+                Dm::Eq | Dm::Lt | Dm::Le => format!("fn {n}(cx: &Cx, a: &{rt}, b: &{rt}) -> Result<bool, Error> {{\n{body}\n}}\n\n"),
+                Dm::Show => format!("fn {n}(cx: &Cx, x: &{rt}) -> Result<String, Error> {{\n{body}\n}}\n\n"),
             };
             self.dict_out.push_str(&text);
         }
@@ -391,7 +392,7 @@ impl<'p> Gen<'p> {
     }
 
     /// The zero-sized type that implements the Rust trait of the trait `tr` for the Rust type of
-    /// `t`, each method calling the dictionary function of its method (`dict_fn`).
+    /// `t`, each method calling the dictionary function of that method (`dict_fn`).
     fn dict_type(&mut self, tr: &str, t: &Ty) -> R<String> {
         let rt = self.rty(t)?;
         let key = (tr.to_string(), rt.clone());
@@ -402,9 +403,9 @@ impl<'p> Gen<'p> {
         self.dict_types.insert(key, n.clone());
         let rust = rust_trait(tr).ok_or_else(|| format!("trait {tr} declares no Rust trait"))?;
         let m = role_of(tr).ok_or_else(|| format!("no dictionary of {tr} for the Rust backend"))?;
-        let f = self.dict_fn(m, t)?;
         let mut methods = String::new();
-        for rm in &rust.methods {
+        for (k, rm) in rust.methods.iter().enumerate() {
+            let f = self.dict_fn(Dm::of(m, k), t)?;
             let mut ps = String::new();
             let mut xs = Vec::new();
             for (j, p) in rm.params.iter().enumerate() {
@@ -442,7 +443,7 @@ impl<'p> Gen<'p> {
         Ok((n, r))
     }
 
-    fn dict_body(&mut self, m: Role, t: &Ty) -> R<String> {
+    fn dict_body(&mut self, m: Dm, t: &Ty) -> R<String> {
         if let Ty::Tuple(ts) = t {
             let mut ds = Vec::new();
             for x in ts.iter() {
@@ -450,28 +451,29 @@ impl<'p> Gen<'p> {
             }
             let mut s = String::new();
             match m {
-                Role::Eq => {
+                Dm::Eq => {
                     for (k, d) in ds.iter().enumerate() {
                         writeln!(s, "    if !{d}(cx, &a.{k}, &b.{k})? {{ return Ok(false); }}").unwrap();
                     }
                     s += "    Ok(true)";
                 }
-                Role::Ord => {
-                    for (k, d) in ds.iter().enumerate() {
-                        writeln!(s, "    if {d}(cx, &a.{k}, &b.{k})? {{ return Ok(true); }}\n    if {d}(cx, &b.{k}, &a.{k})? {{ return Ok(false); }}").unwrap();
+                Dm::Lt | Dm::Le => {
+                    for (k, x) in ts.iter().enumerate() {
+                        let (lt, le) = (self.dict_fn(Dm::Lt, x)?, self.dict_fn(Dm::Le, x)?);
+                        writeln!(s, "    if {lt}(cx, &a.{k}, &b.{k})? {{ return Ok(true); }}\n    if !{le}(cx, &a.{k}, &b.{k})? {{ return Ok(false); }}").unwrap();
                     }
-                    s += "    Ok(false)";
+                    write!(s, "    Ok({})", m == Dm::Le).unwrap();
                 }
-                Role::Show => {
+                Dm::Show => {
                     let parts: Vec<String> = ds.iter().enumerate().map(|(k, d)| format!("{d}(cx, &x.{k})?")).collect();
                     write!(s, "    Ok(format!(\"({})\", {}))", vec!["{}"; parts.len()].join(", "), parts.join(", ")).unwrap();
                 }
             }
             return Ok(s);
         }
-        let tr = trait_of(m)?;
-        let lowered = self.p.impls.iter().find(|i| i.tr == tr && head_matches(&i.head, t)).map(|i| (i.head.clone(), i.methods.first().cloned()));
-        let read = || extern_methods(&tr).into_iter().find(|(_, h)| head_matches(h, t)).map(|(f, h)| (h, Some(MethodImpl::Extern(f))));
+        let tr = trait_of(m.role())?;
+        let lowered = self.p.impls.iter().find(|i| i.tr == tr && head_matches(&i.head, t)).map(|i| (i.head.clone(), i.methods.get(m.index()).cloned()));
+        let read = || extern_methods(&tr, m.index()).into_iter().find(|(_, h)| head_matches(h, t)).map(|(f, h)| (h, Some(MethodImpl::Extern(f))));
         let (head, first) = lowered.or_else(read).ok_or_else(|| format!("no implementation of {tr} for {}", ty_text(t)))?;
         if let Some(MethodImpl::Extern(full)) = &first {
             let path = host_path(full)?;
@@ -484,16 +486,16 @@ impl<'p> Gen<'p> {
                 args.push(format!("&{}", self.dict_type(&w.full(), at)?));
             }
             match m {
-                Role::Show => args.push("rt::Pass::pass(x)".into()),
+                Dm::Show => args.push("rt::Pass::pass(x)".into()),
                 _ => args.extend(["rt::Pass::pass(a)".to_string(), "rt::Pass::pass(b)".to_string()]),
             }
             let call = format!("rt::Wrap(rt::host(cx, {path}, ({},))).ok()?", args.join(", "));
             return Ok(match m {
-                Role::Show => format!("    let r: Arc<str> = rt::Back::back({call});\n    Ok(r.to_string())"),
+                Dm::Show => format!("    let r: Arc<str> = rt::Back::back({call});\n    Ok(r.to_string())"),
                 _ => format!("    let r: u64 = rt::Back::back({call});\n    Ok(r != 0)"),
             });
         }
-        let Some(s) = sum_of(t) else { return Err(format!("{} of {}", method_name(m), ty_text(t))) };
+        let Some(s) = sum_of(t) else { return Err(format!("{} of {}", method_name(m.role()), ty_text(t))) };
         let name = self.rty(t)?;
         match first {
             Some(MethodImpl::Derived) => {
@@ -501,33 +503,29 @@ impl<'p> Gen<'p> {
                 for (k, (tag, c)) in s.tags.iter().enumerate() {
                     let ct = c.as_ref().map(|c| unfold(c, t));
                     match (m, ct) {
-                        (Role::Eq, Some(ct)) => {
+                        (Dm::Eq | Dm::Lt | Dm::Le, Some(ct)) => {
                             let d = self.dict_fn(m, &ct)?;
                             writeln!(arms, "        ({name}::V{k}(x), {name}::V{k}(y)) => {d}(cx, x, y),").unwrap();
                         }
-                        (Role::Eq, None) => writeln!(arms, "        ({name}::V{k}, {name}::V{k}) => Ok(true),").unwrap(),
-                        (Role::Ord, Some(ct)) => {
-                            let d = self.dict_fn(m, &ct)?;
-                            writeln!(arms, "        ({name}::V{k}(x), {name}::V{k}(y)) => {d}(cx, x, y),").unwrap();
-                        }
-                        (Role::Ord, None) => {}
-                        (Role::Show, Some(ct)) => {
+                        (Dm::Eq | Dm::Le, None) => writeln!(arms, "        ({name}::V{k}, {name}::V{k}) => Ok(true),").unwrap(),
+                        (Dm::Lt, None) => {}
+                        (Dm::Show, Some(ct)) => {
                             let d = self.dict_fn(m, &ct)?;
                             writeln!(arms, "        {name}::V{k}(v) => Ok(format!(\"({} {{}})\", {d}(cx, v)?)),", tag).unwrap();
                         }
-                        (Role::Show, None) => writeln!(arms, "        {name}::V{k} => Ok({:?}.to_string()),", tag.to_string()).unwrap(),
+                        (Dm::Show, None) => writeln!(arms, "        {name}::V{k} => Ok({:?}.to_string()),", tag.to_string()).unwrap(),
                     }
                 }
                 Ok(match m {
-                    Role::Eq => format!("    match (a, b) {{\n{arms}        _ => Ok(false),\n    }}"),
-                    Role::Ord => {
+                    Dm::Eq => format!("    match (a, b) {{\n{arms}        _ => Ok(false),\n    }}"),
+                    Dm::Lt | Dm::Le => {
                         let names: Vec<String> = s.tags.iter().enumerate().map(|(k, (tag, c))| match c {
                             Some(_) => format!("            {name}::V{k}(_) => {:?},", tag.to_string()),
                             None => format!("            {name}::V{k} => {:?},", tag.to_string()),
                         }).collect();
                         format!("    let tag = |v: &{name}| match v {{\n{}\n        }};\n    match (a, b) {{\n{arms}        _ => Ok(tag(a) < tag(b)),\n    }}", names.join("\n"))
                     }
-                    Role::Show => format!("    match x {{\n{arms}    }}"),
+                    Dm::Show => format!("    match x {{\n{arms}    }}"),
                 })
             }
             Some(MethodImpl::Instances(fs)) => {
@@ -547,7 +545,7 @@ impl<'p> Gen<'p> {
                 let g = self.p.function(f);
                 let short = short_name(&g.name);
                 let args: Vec<&str> = match m {
-                    Role::Show => vec!["x"],
+                    Dm::Show => vec!["x"],
                     _ => vec!["a", "b"],
                 };
                 let mut given = Vec::new();
@@ -565,7 +563,7 @@ impl<'p> Gen<'p> {
                 }
                 let call = format!("rt::deeper(cx, {short:?}, || f{f}({CX_ARG}{f}{CX_ARG}{}))?", given.join(", "));
                 Ok(match m {
-                    Role::Show => format!("    Ok({call}.to_string())"),
+                    Dm::Show => format!("    Ok({call}.to_string())"),
                     _ => format!("    Ok({call} != 0)"),
                 })
             }
@@ -1468,7 +1466,7 @@ impl<'f> Fc<'f> {
         let t = self.atom_ty(given[0]);
         let cx = self.cx();
         let Some(r) = role_of(&m.tr) else { return Err(format!("the method {} {} of {}", m.tr, m.method, ty_text(&t))) };
-        let d = g.dict_fn(r, &t)?;
+        let d = g.dict_fn(Dm::of(r, m.index), &t)?;
         Ok(match r {
             Role::Eq | Role::Ord => format!("({d}({cx}, {}, {})? as u64)", self.refer(g, given[0])?, self.refer(g, given[1])?),
             Role::Show => format!("Arc::<str>::from({d}({cx}, {})?)", self.refer(g, given[0])?),
@@ -2486,6 +2484,43 @@ fn host_path(full: &str) -> R<String> {
 /// The declaration of the built-in `c` calls.
 fn declared(c: &Callee) -> Option<&'static tenon_lang::Sig> {
     c.id.map(|i| tenon_lang::installed().builtins()[i].sig)
+}
+
+/// One method of the dictionary of a role, each a function (`dict_fn`): `==`, `<`, `<=`, `show`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Dm {
+    Eq,
+    Lt,
+    Le,
+    Show,
+}
+
+impl Dm {
+    /// The method at place `k` of the trait of the role `r`.
+    fn of(r: Role, k: usize) -> Dm {
+        match (r, k) {
+            (Role::Eq, _) => Dm::Eq,
+            (Role::Ord, 0) => Dm::Lt,
+            (Role::Ord, _) => Dm::Le,
+            (Role::Show, _) => Dm::Show,
+        }
+    }
+
+    fn role(self) -> Role {
+        match self {
+            Dm::Eq => Role::Eq,
+            Dm::Lt | Dm::Le => Role::Ord,
+            Dm::Show => Role::Show,
+        }
+    }
+
+    /// Its place among the methods of its trait.
+    fn index(self) -> usize {
+        match self {
+            Dm::Le => 1,
+            _ => 0,
+        }
+    }
 }
 
 /// The trait of the role `m`, whose dictionaries `dict_fn` makes.

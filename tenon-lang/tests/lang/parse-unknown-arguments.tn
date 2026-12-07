@@ -47,4 +47,4 @@
 (def (c m:num s:sym) s |> (trim m) |> (trim (m + limit)))
 (print (left budget) (k budget) (w (sym "ab")) (c 1 (sym "ab")))
 
-# expect stderr: inf inf 2 a
+# expect stderr: 18446744073709551615 18446744073709551615 2 a

@@ -48,12 +48,14 @@ crate::run_dict! {
     }
     impl<A> num::Ord<A> {
         fn lt(x: &A, y: &A) -> u64;
+        fn le(x: &A, y: &A) -> u64;
     }
     impl<A> num::Arith<A> {
         fn add(x: &A, y: &A) -> A;
         fn sub(x: &A, y: &A) -> A;
         fn mul(x: &A, y: &A) -> A;
         fn div(x: &A, y: &A) -> A;
+        fn neg(x: &A) -> A;
     }
     impl<A> io::Show<A> {
         fn show(x: &A) -> Arc<str>;
@@ -75,20 +77,24 @@ pub fn library() -> Library {
     l.carried::<Vec<Value>>("array", "std::vec::Vec<a>", Carrier::Seq);
     l.typed("num.(eq num).==", named!(num::eq_num));
     l.typed("num.(ord num).<", named!(num::less_num));
+    l.typed("num.(ord num).<=", named!(num::le_num));
     l.typed("num.(arith num).+", named!(num::add));
     l.typed("num.(arith num).-", named!(num::sub));
     l.typed("num.(arith num).*", named!(num::mul));
     l.typed("num.(arith num)./", named!(num::div));
+    l.typed("@prefix num.(arith num).-", named!(num::neg));
     l.typed("@prefix num.!", named!(num::not));
     l.typed("num.(eq f64).==", named!(float::eq));
     l.typed("num.(ord f64).<", named!(float::less));
+    l.typed("num.(ord f64).<=", named!(float::le));
     l.typed("num.(arith f64).+", named!(float::add));
     l.typed("num.(arith f64).-", named!(float::sub));
     l.typed("num.(arith f64).*", named!(float::mul));
     l.typed("num.(arith f64)./", named!(float::div));
+    l.typed("@prefix num.(arith f64).-", named!(float::neg));
     l.typed("io.(show f64).show", named!(float::show));
-    l.typed("f64.infinity", named!(float::infinity));
-    l.typed("f64.nan", named!(float::nan));
+    l.typed("num.inf", named!(float::inf));
+    l.typed("num.nan", named!(float::nan));
     l.typed("f64.float", named!(float::float));
     l.typed("f64.trunc", named!(float::trunc));
     l.typed("f64.round", named!(float::round));
@@ -99,6 +105,7 @@ pub fn library() -> Library {
     l.typed("num.(eq [a]).==", named!(num::eq_list::<Value, RunDict>));
     l.typed("num.(eq a?).==", named!(num::eq_opt::<Value, RunDict>));
     l.typed("num.(ord text).<", named!(num::less_text));
+    l.typed("num.(ord text).<=", named!(num::le_text));
     l.typed("io.(show num).show", named!(io::show_num));
     l.typed("io.(show text).show", named!(io::show_text));
     l.typed("io.(show [a]).show", named!(io::show_list::<Value, RunDict>));

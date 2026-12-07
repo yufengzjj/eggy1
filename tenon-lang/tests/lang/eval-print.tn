@@ -1,4 +1,4 @@
-# print writes numbers, inf, variables, list variables in infix, names and function signatures; assert passes the value it gets on.
+# print writes numbers, variables, list variables in infix, names and function signatures; assert passes the value it gets on.
 (import "toy")
 x3 = (sym "x + 253")
 r = (x3 |> main |> (assert ((else 0 size) == 3) "three"))
@@ -9,7 +9,7 @@ r = (x3 |> main |> (assert ((else 0 size) == 3) "three"))
 # ---
 (import "toy")
 x3 = (sym "x + 253")
-r = (x3 |> main |> t = id |> (print "size" size inf limit ((else 0 size) * 2) t rewrite) |> (print t))
+r = (x3 |> main |> t = id |> (print "size" size unlimited limit ((else 0 size) * 2) t rewrite) |> (print t))
 (print "print passes the list on:" r)
 
 # expect error: print writes size: sym->num has no show: function values have no impls

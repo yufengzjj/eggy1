@@ -5,10 +5,10 @@
 # expect stderr: 31 31 31 1 256
 
 # ---
-# Every u64 is written; the largest is inf, which show writes inf.
-(print 18446744073709551615 (18446744073709551615 == inf) (0xffffffffffffffff == inf) (18446744073709551614 < inf))
+# Every u64 is written; show writes the largest as its digits.
+(print 18446744073709551615 (18446744073709551615 == 0xffffffffffffffff) (0xffffffffffffffff + 1 == 0) (18446744073709551614 < 0xffffffffffffffff))
 
-# expect stderr: inf 1 1 1
+# expect stderr: 18446744073709551615 1 1 1
 
 # ---
 # A number without a suffix past u64 is a read error.

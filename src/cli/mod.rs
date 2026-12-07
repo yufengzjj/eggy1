@@ -39,7 +39,7 @@ pub fn preamble(cli: &Cli) -> String {
         out += "mba.trace = 1\n";
     }
     match cli.time_limit {
-        Some(tenon_lang::std::num::INF) => out += "mba.time_limit = clock + inf\n",
+        Some(ms) if ms > crate::UNLIMITED - tenon_lang::std::time::clock() => out += "mba.time_limit = unlimited\n",
         Some(ms) => out += &format!("mba.time_limit = clock + {ms}\n"),
         None => {}
     }

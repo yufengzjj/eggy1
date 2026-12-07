@@ -1,5 +1,5 @@
 # A library's variables are global variables of their module: their defaults, assignments that
-# end with their sequence, a number variable holds where it is not 0, inf holds.
+# end with their sequence, a number variable holds where it is not 0, unlimited holds.
 (import "toy")
 d = (sym "x - y")
 (print "the defaults:" keep limit time_limit)
@@ -15,15 +15,15 @@ d |> use_upper = 0
 r4 = (d |> (if use_upper empty (union id)))
 (print "(if use_upper empty):" r4)
 r5 = (d |> (if (time_limit && keep) empty (union id)))
-(print "inf holds:" r5)
+(print "unlimited holds:" r5)
 
-# expect stderr: the defaults: 2 16 inf
+# expect stderr: the defaults: 2 16 18446744073709551615
 # expect stderr: assignments end with their sequence: 16
 # expect stderr: 0
 # expect stderr: a number variable holds where it is not 0: [x - y]
 # expect stderr: (if !limit empty): []
 # expect stderr: (if use_upper empty): [x - y]
-# expect stderr: inf holds: []
+# expect stderr: unlimited holds: []
 # expect warning: ok does not read the previous step's output, which is dropped
 # expect warning: d does not read the previous step's output, which is dropped
 # expect value: x - y

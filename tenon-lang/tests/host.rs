@@ -88,13 +88,13 @@ fn forms_and_conditions() {
         "(if !((any vowels) && (on_main 0 vowels)) id id)",
         "(repeat (keep - 1) (on_chars steps))",
         "(best (keep + 1) id)",
-        "(if ((on_main inf size) < limit) id id)",
+        "(if ((on_main unlimited size) < limit) id id)",
         "(repeat (2 * 4) id)",
         "(if (on_main 0 vowels) id id)",
         "(repeat (on_main 0 vowels) id)",
         "(if (((on_main 0 vowels) >= 4) + 1) id id)",
         "(best ((on_main 0 size) > 3) id)",
-        "(if (inf > (on_main 0 size)) id id)",
+        "(if (unlimited > (on_main 0 size)) id id)",
         "(repeat (time_limit / 2 - ((on_main 0 vowels) < 1)) id)",
         "(if !((on_main 0 vowels) < 1 || (on_main 0 size)) id id)",
         "(repeat (2 * (keep + 1)) id)",
@@ -124,10 +124,13 @@ fn assignments() {
     same("limit=4 |> rewrite", "limit = 4 |> rewrite");
     same("(limit=4)", "limit   =   4");
     same("limit = size * 2 + 1 |> (on_chars rewrite)", "limit = ((size * 2) + 1) |> (on_chars rewrite)");
-    let e = probe_on("sym", "budget = inf").unwrap_err();
-    assert!(e.contains("budget holds tally, so it cannot be bound to num: inf gives num"), "{e}");
-    assert_eq!(written("use_upper = inf").unwrap(), "use_upper = inf");
-    assert_eq!(written("limit = inf + 1").unwrap(), "limit = inf + 1");
+    let e = probe_on("sym", "budget = unlimited").unwrap_err();
+    assert!(e.contains("budget holds tally, so it cannot be bound to num: unlimited gives num"), "{e}");
+    assert_eq!(written("use_upper = unlimited").unwrap(), "use_upper = unlimited");
+    assert_eq!(written("limit = unlimited + 1").unwrap(), "limit = unlimited + 1");
+    same("limit = -keep * 2", "limit = ((-keep) * 2)");
+    assert_eq!(written("limit = -keep * 2").unwrap(), "limit = -keep * 2");
+    assert_eq!(written("limit = -(keep * 2)").unwrap(), "limit = -(keep * 2)");
     same("(if vowels limit = 3 id)", "(if vowels (limit = 3) id)");
     same("(union limit = 3 rewrite)", "(union (limit = 3) rewrite)");
     same("keep = limit - 1 |> rewrite", "keep = (limit - 1) |> rewrite");
@@ -135,7 +138,7 @@ fn assignments() {
         "limit = 4 |> rewrite",
         "limit = size * 2 |> (on_chars rewrite)",
         "budget = (tally 8 budget) |> use_upper = 0 |> keep = 1 |> time_limit = (on_main 0 size t) * 10 |> rewrite",
-        "(if vowels keep = 2 (time_limit = inf |> (clip cap)))",
+        "(if vowels keep = 2 (time_limit = unlimited |> (clip cap)))",
         "(best 1 (budget = (tally limit budget) |> rewrite) (time_limit = time_limit / 2 |> rewrite))",
         "keep = 0 |> rewrite",
         "keep = 1 |> limit = limit - 1 |> use_upper = 3 |> time_limit = 8 |> rewrite",
@@ -255,7 +258,7 @@ fn print_and_assert_print_as_written() {
 
 #[test]
 fn time_limit_ends_with_its_sequence() {
-    let v = value("inner = (time_limit = 0 |> x = (time_limit = inf |> past) |> (past, x, past))\n(inner, past)");
+    let v = value("inner = (time_limit = 0 |> x = (time_limit = unlimited |> past) |> (past, x, past))\n(inner, past)");
     assert_eq!(v.unwrap().as_deref(), Some("((1, 0, 1), 0)"), "the innermost binding is in force, and ends with its sequence");
 }
 

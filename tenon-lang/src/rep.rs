@@ -173,7 +173,7 @@ impl Rep for usize {
     }
 }
 
-/// `inf` and numbers past `u32::MAX` are `u32::MAX`.
+/// Numbers past `u32::MAX` are `u32::MAX`.
 impl Rep for u32 {
     const CARRIER: Carrier = Carrier::Word;
     fn shape() -> Shape {

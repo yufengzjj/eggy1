@@ -1,6 +1,6 @@
 program poly
-impl i0 (num.ord num) in num: num.(ord num).<
-impl i1 (num.arith num) in num: num.(arith num).+, num.(arith num).-, num.(arith num).*, num.(arith num)./
+impl i0 (num.ord num) in num: num.(ord num).<, num.(ord num).<=
+impl i1 (num.arith num) in num: num.(arith num).+, num.(arith num).-, num.(arith num).*, num.(arith num)./, num.(arith num).-'
 impl i2 (io.show term) in term: term.(show term).show
 impl i3 (io.show [a]) in io: io.(show [a]).show
 
@@ -52,8 +52,8 @@ fn main main() -> [term] [scope]
 value shown by i3(i2)
 
 program owned
-impl i0 (num.ord num) in num: num.(ord num).<
-impl i1 (num.arith num) in num: num.(arith num).+, num.(arith num).-, num.(arith num).*, num.(arith num)./
+impl i0 (num.ord num) in num: num.(ord num).<, num.(ord num).<=
+impl i1 (num.arith num) in num: num.(arith num).+, num.(arith num).-, num.(arith num).*, num.(arith num)./, num.(arith num).-'
 impl i2 (io.show term) in term: term.(show term).show
 impl i3 (io.show [a]) in io: io.(show [a]).show
 

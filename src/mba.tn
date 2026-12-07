@@ -20,6 +20,9 @@
 (def @convert (some x) (opt.some x))
 (def @convert (one x) (list.one x))
 
+# The largest number: no limit, as a budget, a count or a time limit.
+(def @inline (unlimited) 0xffffffffffffffff)
+
 # Settings of the simplification.
 keep = 2
 extra = 2
@@ -84,20 +87,20 @@ pre_unclustered = 1
 
 # The budgets, counters of the uncached `rewrite` calls and of the `bit_split` pairs left;
 # a pipeline binds a smaller one made from the outer one, `(counter n rewrites)`.
-rewrites = (new_counter inf)
-bit_split_budget = (new_counter inf)
+rewrites = (new_counter unlimited)
+bit_split_budget = (new_counter unlimited)
 
-# Variables a pipeline or the program sets: `restarts` and `iter_limit` (`-m`, `-i`), inf for
+# Variables a pipeline or the program sets: `restarts` and `iter_limit` (`-m`, `-i`), unlimited for
 # no limit; `num_type`, the type `parse` reads a term in (`-n`), and `trace`, which the
 # built-ins that print sizes to stderr take (`--trace`).
-restarts = inf
-iter_limit = inf
+restarts = unlimited
+iter_limit = unlimited
 num_type = "i64"
 trace = 0
 
-# The time in ms of `clock` past which the built-ins and `timed` give their input, inf for
-# none (`--time-limit MS` sets it to `clock + MS`).
-time_limit = inf
+# The time in ms of `clock` past which the built-ins and `timed` give their input, unlimited
+# for none (`--time-limit MS` sets it to `clock + MS`).
+time_limit = unlimited
 
 # Limits of the passes.
 unclustered_relate_leaves = 10
@@ -235,8 +238,7 @@ minimal_max_vars = 3
 minimal_max_size_4bit = 7
 minimal_max_size_8bit = 5
 
-# The largest values of the limits the Rust code sizes tables, shifts or bit masks by; inf
-# is more. `simplify` checks them when it starts, so a larger value the program assigned ends
+# The largest values of the limits the Rust code sizes tables, shifts or bit masks by. `simplify` checks them when it starts, so a larger value the program assigned ends
 # the run with the error before a pass reads it; a pipeline that assigns one of them is not
 # checked.
 (def @inline (check_limits)
@@ -294,14 +296,14 @@ minimal_max_size_8bit = 5
 # and counted in n/won and n/gain.
 (def (smaller n:text p:[term]->[term] g)
   g |> (tag n trace
-    (old = all_of |> p |> (if ((on_main inf size) < (on_main inf size old)) id old all_of))))
+    (old = all_of |> p |> (if ((on_main unlimited size) < (on_main unlimited size old)) id old all_of))))
 
 # p repeated while it makes the first element smaller, at most n times.
 (def (repeat_smaller n:num p:[term]->[term] g)
   g |> (if (n > 0)
     (old = all_of
      |> p
-     |> (if ((on_main inf size) < (on_main inf size old)) (repeat_smaller (n - 1) p) id all_of))
+     |> (if ((on_main unlimited size) < (on_main unlimited size old)) (repeat_smaller (n - 1) p) id all_of))
     id
     all_of))
 
@@ -320,6 +322,9 @@ minimal_max_size_8bit = 5
 
 # p repeated while it changes the first element, at most n times.
 (def (repeat n:num p:[term]->[term] g:[term]) g |> (repeat_then n p id))
+
+# n - 1, and 0 for 0.
+(def @inline (less_one n:num) n - (n > 0))
 
 # The bits of the number `used` gives: `clustered`, `wide_blocks`.
 (def (clustered_bit u:num) u - u / 2 * 2)
@@ -394,7 +399,7 @@ minimal_max_size_8bit = 5
 (def (rounds rebuilt:[term]->[term] g)
   g |> input = all_of |> low = empty
   |> (repeat_then 1 (first_round rebuilt (low = (newest = all_of |> low |> (best 1 id newest))))
-      (repeat_then (restarts - 1)
+      (repeat_then (less_one restarts)
         (later rebuilt (low = (newest = all_of |> low |> (best 1 id newest))))
         (repeat extra
           (r = rebuilt
@@ -578,10 +583,9 @@ minimal_max_size_8bit = 5
         |> (union id a h) |> distinct))
     |> b |> (label trace b)
     # A region rebuilt in clusters is smaller there but can leave the rules a worse start
-    # than rebuilding it whole. A budget of inf less the calls made is no longer inf, so
-    # the count is compared as a sum.
+    # than rebuilding it whole.
     |> (cand pre_unclustered "unclustered"
-        (if (((clustered_bit used_r) || (clustered_bit used_b)) && after + unclustered_after >= before)
+        (if (((clustered_bit used_r) || (clustered_bit used_b)) && before - after <= unclustered_after)
           (t
            |> (if !(on_main 0 (replaceable tfunc_lims))
                (relate_leaves = unclustered_relate_leaves
@@ -603,7 +607,7 @@ minimal_max_size_8bit = 5
     |> (union
         (u |> (filter (size < (on_main 0 size m))))
         m
-        (u |> (filter (size > (on_main inf size m) && size < (on_main 0 size t0)))))
+        (u |> (filter (size > (on_main unlimited size m) && size < (on_main 0 size t0)))))
     |> distinct |> (pre_done trace t0)
     # The input's form where the pre-pass gives it back.
     |> (if (same (main t0) main)

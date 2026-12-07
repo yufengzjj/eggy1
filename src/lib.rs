@@ -24,6 +24,9 @@ mod passes;
 extern crate self as eggy1;
 
 pub use crate::known_bits::{kz_add, kz_low, kz_mul, kz_shl, kz_shr};
+
+/// The value of mba's `unlimited`: no limit, as a budget, a count or a time limit.
+pub const UNLIMITED: u64 = u64::MAX;
 use crate::expr_convert::{egglog_to_infix, infix_to_egglog};
 use clap::Parser;
 use egglog::ast::Span;
@@ -1061,10 +1064,10 @@ pub(crate) fn mixed(t: &eval::Term) -> bool {
     bit(op) && !a.iter().all(plain) || a.iter().any(mixed)
 }
 
-/// `MS` of `--time-limit`: a number of milliseconds, or `inf`.
+/// `MS` of `--time-limit`: a number of milliseconds, or `inf` for no limit (`UNLIMITED`).
 fn milliseconds(s: &str) -> Result<u64, String> {
     match s {
-        "inf" => Ok(tenon_lang::std::num::INF),
+        "inf" => Ok(UNLIMITED),
         _ => s.parse().map_err(|_| "a number of milliseconds or inf".to_string()),
     }
 }

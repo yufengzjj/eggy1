@@ -8,7 +8,7 @@ use tenon_lang::{Foreign, Library, typed};
 use std::cell::Cell;
 use std::hash::{Hash, Hasher};
 
-/// A field of a limits type: a number (`inf` is the type's largest value) or a nested one,
+/// A field of a limits type: a number (`unlimited` the type's largest value) or a nested one,
 /// whose key is the hash of its fields, made once.
 pub(crate) trait Field: Copy {
     fn key(&self) -> u64;
@@ -19,7 +19,7 @@ pub(crate) trait Field: Copy {
 }
 
 fn shown(n: u64, max: u64) -> String {
-    if n == max { "inf".into() } else { n.to_string() }
+    if n == max { "unlimited".into() } else { n.to_string() }
 }
 
 impl Field for usize {

@@ -17,7 +17,7 @@ struct Node {
 pub struct Counter(Rc<Node>);
 
 impl Counter {
-    /// A counter of `n`; `inf` is `u64::MAX`, and taking from it leaves one less.
+    /// A counter of `n`; taking from an `UNLIMITED` one leaves one less.
     pub fn new(n: u64) -> Counter {
         Counter(Rc::new(Node { left: Cell::new(n), from: None }))
     }
@@ -59,7 +59,7 @@ impl Foreign for Counter {
 
     fn show(&self) -> String {
         match self.left() {
-            tenon_lang::std::num::INF => "counter(inf)".into(),
+            crate::UNLIMITED => "counter(unlimited)".into(),
             n => format!("counter({n})"),
         }
     }

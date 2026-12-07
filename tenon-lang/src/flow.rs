@@ -247,7 +247,7 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, previous: &Ty) -> Result
         Pipe::App(Fun::Builtin(b), args) if b.sig.is_op() => {
             expression(cx, previous, p, &args.cell, |cx, on| infix_call(cx, b, args, on, p))
         }
-        Pipe::App(Fun::Builtin(b), args) => builtin_call(cx, b, args, previous),
+        Pipe::App(Fun::Builtin(b), args) => builtin_call(cx, b, args, previous, None),
         Pipe::App(Fun::Def(c), args) => def_call(cx, c, args, previous, p),
         Pipe::Tuple(ps, cell) => positions(cx, ps, cell.clone(), previous),
         Pipe::Unpack(slots, e) => {
@@ -589,9 +589,9 @@ fn infix_call<'a>(cx: &mut Infer<'a>, b: &'a BuiltinRef, args: &'a Args, previou
         cx.want(super::infer::Need::Compare, vec![x], args.cell.clone(), who);
         return Ok(b.sig.result.clone());
     }
-    let [p, q] = &b.sig.params[..] else { return builtin_call(cx, b, args, previous) };
+    let [p, q] = &b.sig.params[..] else { return builtin_call(cx, b, args, previous, Some(who)) };
     if !matches!((&p.ty, &q.ty), (Ty::Var(i), Ty::Var(j)) if i == j) {
-        return builtin_call(cx, b, args, previous);
+        return builtin_call(cx, b, args, previous, Some(who));
     }
     let wanted = |cx: &Infer| format!("{} takes {p}", b.name).replace(&format!("{p}"), &cx.zonk(&p.ty).to_string());
     let g0 = value_step(cx, &args[0], previous, wanted)?;
@@ -757,9 +757,9 @@ pub(crate) fn written_last_at(b: &Builtin, args: &[Pipe]) -> Option<usize> {
     b.last_at(args)
 }
 
-/// What a call of the built-in `b` with `args` gives on `previous`; `value` where it is an
-/// expression, which gives a number or a text.
-fn builtin_call<'a>(cx: &mut Infer<'a>, b: &'a BuiltinRef, args: &'a Args, previous: &Ty) -> Result<Ty, String> {
+/// What a call of the built-in `b` with `args` gives on `previous`; `who` the operator
+/// expression it is written as, which errors of its constraints name.
+fn builtin_call<'a>(cx: &mut Infer<'a>, b: &'a BuiltinRef, args: &'a Args, previous: &Ty, who: Option<Who>) -> Result<Ty, String> {
     if let Some(c) = super::sums::cases(b) {
         return case_call(cx, b, c, args, previous);
     }
@@ -771,7 +771,7 @@ fn builtin_call<'a>(cx: &mut Infer<'a>, b: &'a BuiltinRef, args: &'a Args, previ
     let own = &args[..written.unwrap_or(args.len())];
     let inst = cx.instance(b.sig);
     if b.constrained {
-        cx.wants(&inst, args.cell.clone(), || Who::Text(b.shown()));
+        cx.wants(&inst, args.cell.clone(), || who.unwrap_or_else(|| Who::Text(b.shown())));
     }
     let result = inst.result().into_owned();
     let Some(want) = inst.last().map(|t| t.into_owned()) else {

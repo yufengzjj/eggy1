@@ -1,6 +1,5 @@
 //! The Rust of the module `io`.
 
-use super::num::INF;
 use crate::{Apply, Cx, Error};
 use std::sync::Arc;
 
@@ -15,10 +14,7 @@ pub fn of_literal(s: &str) -> Arc<str> {
 }
 
 pub fn show_num(x: u64) -> Arc<str> {
-    match x {
-        INF => "inf".into(),
-        n => n.to_string().into(),
-    }
+    x.to_string().into()
 }
 
 pub fn show_text(x: Arc<str>) -> Arc<str> {

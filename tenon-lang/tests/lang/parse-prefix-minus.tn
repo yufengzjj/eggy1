@@ -1,0 +1,50 @@
+# The prefix - of num and f64 binds tighter than every infix operator: -a * b is (-a) * b,
+# and -a < b is (-a) < b.
+a = 3
+b = 4
+(print (-a * b) ((-a) * b) (-(a * b)) (-a < b) (!(-a)) (!(-0)) (2 - -1) (-a + 1))
+(print (-1.5 * 2.0) (-2.0 < 1.0) (-(1.0 - 3.0)) (1.0 - -1.0) (-0.5 + 1.0) (-inf < -1.0e308))
+
+# expect stderr: 18446744073709551604 18446744073709551604 18446744073709551604 0 0 1 3 18446744073709551614
+# expect stderr: -3.0 1 2.0 2.0 0.5 1
+
+# ---
+# A negative float, and the -0.0, -inf and nan show writes, read back as the same value.
+(print (-1.5) (-0.0) (-inf) nan (-1.0e20) (-5.0e-324) (-0.0 == 0.0) (1.0 / -0.0) (-1.5, -0.0))
+-2.5
+
+# expect stderr: -1.5 -0.0 -inf nan -1.0e20 -5.0e-324 1 -inf (-1.5, -0.0)
+# expect value: -2.5
+
+# ---
+# After an operand and white space, -1 is ambiguous: - is infix too.
+(print 1 -1)
+
+# expect error: 1 -1: write 1 - 1 or 1 (-1)
+
+# ---
+# So is a negative argument after another item: it is written in parentheses.
+(def (f x:num y:num) x + y)
+(print (f 2 (-1)) (f (-1) 2))
+(print (f 2 -1))
+
+# expect error: 2 -1: write 2 - 1 or 2 (-1)
+
+# ---
+# A run of symbols is one operator: !- is no operator; !(-a) is.
+a = 3
+(print !-a)
+
+# expect error: !- is no prefix operator here: no visible (prefix ...) declares it
+
+# ---
+# A prefix operator stands right before its operand.
+(print (- 1))
+
+# expect error: write -1: a prefix operator stands right before its operand
+
+# ---
+# The prefix - is a method of arith: a type without arith has none.
+(print (-"a"))
+
+# expect error: -"a": text has no arith: write (impl (arith text) ...)

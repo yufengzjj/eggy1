@@ -2,8 +2,8 @@
 a_num = 7
 b_num = a_num * 3 - 1
 (assert (b_num == 20) "b_num is 20")
-(assert (b_num / 0 == inf) "dividing by 0 gives inf")
-(assert (a_num - 9 == 0) "- stops at 0")
+(assert (b_num / 0 == 0xffffffffffffffff) "dividing by 0 gives the largest number")
+(assert (a_num - 9 == 18446744073709551614) "- wraps below 0")
 (assert (a_num < b_num && !(a_num == b_num)) "comparisons give 1 or 0")
 b_num + 1
 

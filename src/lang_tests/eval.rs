@@ -37,7 +37,7 @@ fn run_settings_come_from_the_command_line() {
 fn restarts_less_one_counts_the_later_rounds() {
     let rounds = |m: usize| {
         let cli = crate::Cli { max_restarts: m, ..Default::default() };
-        let (p, _) = crate::cli::parse(&cli, Some("restarts - 1\n")).unwrap();
+        let (p, _) = crate::cli::parse(&cli, Some("(less_one restarts)\n")).unwrap();
         match tenon_lang::execute(&p, &tenon_lang::Options::default()).unwrap().value {
             Some(tenon_lang::Value::Word(n)) => n,
             _ => panic!("not a number"),
@@ -73,7 +73,7 @@ fn locals_and_function_values_check() {
 
 #[test]
 fn time_limit_skips_only_mba_built_ins() {
-    let steps = "x = (parse \"u32\" \"(x | y) - (x & y)\") |> a = (x |> rewrite) |> time_limit = 0 |> b = (x |> rewrite) |> c = (x |> (t = all_of) |> empty |> t |> (filter 1)) |> d = (x |> time_limit = inf |> rewrite) |> e = (x |> rewrite) |> time_limit = inf |> f = (x |> rewrite) |> (a, b, c, d, e, f)";
+    let steps = "x = (parse \"u32\" \"(x | y) - (x & y)\") |> a = (x |> rewrite) |> time_limit = 0 |> b = (x |> rewrite) |> c = (x |> (t = all_of) |> empty |> t |> (filter 1)) |> d = (x |> time_limit = unlimited |> rewrite) |> e = (x |> rewrite) |> time_limit = unlimited |> f = (x |> rewrite) |> (a, b, c, d, e, f)";
     let v = value(&format!("({steps})")).unwrap().unwrap();
     let (rewritten, input) = ("[(x ^ y)]", "[((x | y) - (x & y))]");
     let want = [rewritten, input, input, rewritten, input, rewritten].join(", ");

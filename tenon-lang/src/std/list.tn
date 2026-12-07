@@ -18,7 +18,7 @@
 # The empty list, a value.
 (extern @pure (empty) [a])
 
-# The element at position i, from 0; none past the last or for i inf.
+# The element at position i, from 0; none past the last.
 (extern @pure (index i:num l:[a]) a?)
 
 # The list without repeats, the first of each kept.

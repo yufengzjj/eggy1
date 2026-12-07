@@ -1,8 +1,8 @@
 # A counter has at most what the counter it is made from has left.
 (import "mba")
 c = (new_counter 5)
-(print (left c) (left (counter 3 c)) (left (counter 9 c)) (counter inf c))
+(print (left c) (left (counter 3 c)) (left (counter 9 c)) (counter unlimited c))
 (print (left rewrites) (left bit_split_budget))
 
 # expect stderr: 5 3 5 counter(5)
-# expect stderr: inf inf
+# expect stderr: 18446744073709551615 18446744073709551615

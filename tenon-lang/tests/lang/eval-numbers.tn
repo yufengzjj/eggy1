@@ -1,4 +1,4 @@
-# Number functions of a sym are errors on no elements; conditions are numbers, inf is +infinity in arithmetic.
+# Number functions of a sym are errors on no elements; conditions are numbers, arithmetic wraps.
 (import "toy")
 e = ((sym "x") |> (filter 0))
 (print "a variable is read without elements too:" limit)
@@ -47,21 +47,21 @@ x |> (repeat (vowels < 1) rewrite) |> (filter (size == 5)) |> r = all_of |> (pri
 
 # ---
 (import "toy")
-(print (inf + 1) (1 + inf) (inf * 0) (inf - 1) (0 - inf) (inf - inf) (3 - 5) (7 / 2) (5 / 0) (5 / inf) (inf / 2))
-(print (18446744073709551614 + 1) (4294967296 * 4294967296) (inf > 18446744073709551614) (inf == inf) (!inf))
-(print (inf != limit) ((left budget) + 0) ((left budget) == inf))
+(print (unlimited + 1) (1 + unlimited) (unlimited * 0) (unlimited - 1) (0 - unlimited) (unlimited - unlimited) (3 - 5) (7 / 2) (5 / 0) (5 / unlimited) (unlimited / 2))
+(print (18446744073709551614 + 1) (4294967296 * 4294967296) (unlimited > 18446744073709551614) (unlimited == unlimited) (!unlimited))
+(print (unlimited != limit) ((left budget) + 0) ((left budget) == unlimited))
 
-# expect stderr: inf inf inf inf 0 0 0 3 inf 0 inf
-# expect stderr: inf inf 1 1 0
-# expect stderr: 1 inf 1
+# expect stderr: 0 0 0 18446744073709551614 1 0 18446744073709551614 3 18446744073709551615 0 9223372036854775807
+# expect stderr: 18446744073709551615 0 1 1 0
+# expect stderr: 1 18446744073709551615 1
 
 # ---
 # else gives the value of an X?, or d where it is none; d is evaluated at every call.
 (import "toy")
 t = ((sym "x + y") |> (union id (sym "x")))
 e = ((sym "x") |> (filter 0))
-(print (t |> (else inf (size main))) (e |> (else inf (size main))) (t |> main |> size |> (else 0)) (e |> main |> size |> (else 0)) (else 7 3))
-(print (t |> ((else inf (size main)) < 4)) (e |> ((else inf (size main)) < 4)))
+(print (t |> (else unlimited (size main))) (e |> (else unlimited (size main))) (t |> main |> size |> (else 0)) (e |> main |> size |> (else 0)) (else 7 3))
+(print (t |> ((else unlimited (size main)) < 4)) (e |> ((else unlimited (size main)) < 4)))
 (print (e |> (size main)) (e |> main |> show))
 n = (e |> (else (1 + 2) (size main)))
 (print n)

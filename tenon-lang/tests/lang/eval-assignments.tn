@@ -46,7 +46,7 @@ d |> main |> use_upper = 2
 d |> main |> limit = 5
 d |> main |> limit = 9
 (print limit)
-d |> main |> limit = inf
+d |> main |> limit = unlimited
 (print limit)
 d |> main |> (tag "x" (budget = (tally 3 budget) |> rewrite))
 (print "a pipeline argument is a scope:" budget)

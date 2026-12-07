@@ -15,7 +15,7 @@
 (def (f n g2) g2 |> (if_small (n * 2) (g ((filter (size <= n)) |> (with_budget (n + 1) rewrite)))))
 (def @inline (lim n p:[sym]->[sym]) limit = n |> p)
 (def @inline (lim2 n p:[sym]->[sym]) (limit = n |> p))
-(def (toy.steps g2) g2 |> (f 3) |> (lim inf id) |> (lim2 ((on_main 0 size) - 1) (with_budget 8 rewrite)))
+(def (toy.steps g2) g2 |> (f 3) |> (lim unlimited id) |> (lim2 ((on_main 0 size) - 1) (with_budget 8 rewrite)))
 
 # expect signature with_budget: (with_budget n:num p:[sym]->[sym] g2:[sym]) [sym]
 # expect signature f: (f n:num g2:[sym]) [sym]
