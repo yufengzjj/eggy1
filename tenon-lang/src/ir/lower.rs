@@ -352,7 +352,7 @@ impl<'c> Lowering<'c> {
     }
 
     fn main(&mut self) -> R<FnDef> {
-        let mut fb = Fb::new(self, Sym::of_static("main"), 0, Span::default());
+        let mut fb = Fb::new(self, Sym::MAIN, 0, Span::default());
         let seqs = fb.lw.c.seqs.len() + 1;
         fb.frames.extend((1..seqs).map(|_| Level::default()));
         let mut values: Vec<Option<Atom>> = vec![None; seqs];
@@ -369,14 +369,14 @@ impl<'c> Lowering<'c> {
     /// their local variables, as `before` lists them, and whose value is the tuple of the same
     /// after its steps, as the `Left` it gives lists them.
     fn items(&mut self, from: usize, before: &[Left]) -> R<(FnDef, Vec<Left>)> {
-        let mut fb = Fb::new(self, Sym::of_static("main"), 0, Span::default());
+        let mut fb = Fb::new(self, Sym::MAIN, 0, Span::default());
         let seqs = fb.lw.c.seqs.len() + 1;
         fb.frames.extend((1..seqs).map(|_| Level::default()));
         let mut values: Vec<Option<Atom>> = vec![None; seqs];
         let mut params = Vec::new();
         for (k, left) in before.iter().enumerate().take(seqs) {
             if let Some(t) = &left.value {
-                let l = fb.local(Sym::of_static("#value"), t.clone(), LocalKind::Var);
+                let l = fb.local(Sym::VALUE_LOCAL, t.clone(), LocalKind::Var);
                 params.push(Param { local: l, kind: ParamKind::Value, own: Own::Unknown });
                 values[k] = Some(Atom::Local(l));
             }
@@ -408,7 +408,7 @@ impl<'c> Lowering<'c> {
 
     /// The function value of the function `d` without parameters, as an argument naming it is.
     fn value_of(&mut self, d: &Arc<Def>) -> R<FnDef> {
-        let mut fb = Fb::new(self, Sym::of_static("main"), 0, Span::default());
+        let mut fb = Fb::new(self, Sym::MAIN, 0, Span::default());
         let p = crate::defs::Call::bare(d);
         let ty = Ty::function(&[d.in_ty().clone()], d.sig.result.clone());
         let v = fb.captured(&p, Some(ty.clone()), None)?;
@@ -724,7 +724,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         let input = match d.in_ty() {
             Ty::Nothing => None,
             t => {
-                let l = fb.local(d.last.unwrap_or(Sym::of_static("#input")), t.clone(), LocalKind::Input);
+                let l = fb.local(d.last.unwrap_or(Sym::INPUT_LOCAL), t.clone(), LocalKind::Input);
                 if let Some(n) = &d.last {
                     fb.bind_name((*n).into(), l);
                 }
@@ -782,7 +782,7 @@ impl<'a, 'c> Fb<'a, 'c> {
     }
 
     fn temp(&mut self, ty: Ty) -> LocalId {
-        self.local(Sym::of_static(""), ty, LocalKind::Temp)
+        self.local(Sym::EMPTY, ty, LocalKind::Temp)
     }
 
     fn fresh_var(&mut self) -> Ty {
@@ -1210,7 +1210,7 @@ impl<'a, 'c> Fb<'a, 'c> {
             None => Ty::Nothing,
         };
         let span = Some(Span { module: self.module, text: self.text(text::Src::Role("@junction", r.def.clone())) });
-        let y = self.local(Sym::of_static("#y"), yt.clone(), LocalKind::ClosureParam);
+        let y = self.local(Sym::Y_LOCAL, yt.clone(), LocalKind::ClosureParam);
         self.byref_depth += 1;
         let body = self.block(|fb| fill(fb, Atom::Local(y)));
         self.byref_depth -= 1;
@@ -1378,7 +1378,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         let types = self.types(&mut s);
         if let Impl::Method(m) = &b.imp {
             let dict = dicts.first().cloned().ok_or("a method's call passes its dictionary")?;
-            let tr = sig.wheres.first().map_or_else(|| Full::new(Sym::of_static(""), Sym::of_static("")), |(_, t)| t.full_name());
+            let tr = sig.wheres.first().map_or_else(|| Full::new(Sym::EMPTY, Sym::EMPTY), |(_, t)| t.full_name());
             let k = vals.len() + usize::from(last.is_some());
             let params = (0..k).map(|i| sig.param(i).map(|p| p.ty.clone()).ok_or_else(|| format!("{} takes no argument {i}", b.name))).collect::<R<Vec<_>>>()?;
             let call = MethodCall { tr, method: b.name, index: *m, dict, types, params, result: sig.result.clone(), args: vals, last };
@@ -1442,7 +1442,7 @@ impl<'a, 'c> Fb<'a, 'c> {
     fn by_ref(&mut self, q: &Pipe, t: &Ty, id: IdRule, out: Option<&RoleCall>, tail: bool, on: Option<Atom>) -> R<Atom> {
         let (ins, _) = t.params_of();
         let ins: Vec<Ty> = ins.into_iter().cloned().collect();
-        let params: Vec<LocalId> = ins.iter().map(|t| self.local(Sym::of_static("#x"), t.clone(), LocalKind::ClosureParam)).collect();
+        let params: Vec<LocalId> = ins.iter().map(|t| self.local(Sym::X_LOCAL, t.clone(), LocalKind::ClosureParam)).collect();
         let x = params.last().map_or(Atom::Nothing, |p| Atom::Local(*p));
         self.byref_depth += 1;
         let body = self.block(|fb| {
@@ -1583,7 +1583,7 @@ impl<'a, 'c> Fb<'a, 'c> {
                 }
                 crate::sums::Form::Bare => (None, Atom::Nothing),
                 crate::sums::Form::Whole => {
-                    let l = self.local(Sym::of_static("#whole"), st.clone(), LocalKind::Temp);
+                    let l = self.local(Sym::WHOLE_LOCAL, st.clone(), LocalKind::Temp);
                     (Some(l), Atom::Local(l))
                 }
             };
@@ -2234,7 +2234,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         let reads = !crate::eval::flows_not(call) && matches!(call, Pipe::App(_, args) if args.cell.reads_handed());
         let handed = reads.then(|| {
             let t = handed.unwrap_or_else(|| tys.last().cloned().unwrap_or(Ty::Nothing));
-            self.local(Sym::of_static("#handed"), t, LocalKind::ClosureParam)
+            self.local(Sym::HANDED_LOCAL, t, LocalKind::ClosureParam)
         });
         self.givens.push(GFrame { params: params.clone() });
         let set = match (on_set, params.last()) {
@@ -2291,7 +2291,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         };
         self.copies.push(Level::default());
         let framed = std::mem::replace(&mut self.framed, false);
-        let params: Vec<LocalId> = ins.iter().map(|t| self.local(Sym::of_static("#x"), t.clone(), LocalKind::ClosureParam)).collect();
+        let params: Vec<LocalId> = ins.iter().map(|t| self.local(Sym::X_LOCAL, t.clone(), LocalKind::ClosureParam)).collect();
         let x = match params.len() {
             1 => Atom::Local(params[0]),
             _ => Atom::Nothing,
@@ -2397,7 +2397,7 @@ pub fn role_trait(r: Role) -> Option<Full> {
 
 /// The declaration of the `extern` method of an implementation of full name `full`.
 pub fn extern_decl(full: Full) -> Option<&'static crate::types::Sig> {
-    crate::traits::method_sig(&full.to_string())
+    crate::traits::method_sig(full)
 }
 
 /// The `extern` methods of the implementations of the trait of full name `full` the sources

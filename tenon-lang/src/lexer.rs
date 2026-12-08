@@ -184,8 +184,16 @@ pub(crate) fn prefix_key(s: &str) -> String {
 }
 
 /// `prefix_key` interned.
-pub(crate) fn prefix_sym(s: &str) -> super::sym::Sym {
-    super::sym::Sym::of_fmt(format_args!("{s}{PREFIX_MARK}"))
+pub(crate) fn prefix_sym(s: super::sym::Sym) -> super::sym::Sym {
+    thread_local! {
+        static KEYS: std::cell::RefCell<super::hash::FastMap<super::sym::Sym, super::sym::Sym>> = Default::default();
+    }
+    if let Some(k) = KEYS.with_borrow(|t| t.get(&s).copied()) {
+        return k;
+    }
+    let k = super::sym::Sym::of_fmt(format_args!("{s}{PREFIX_MARK}"));
+    KEYS.with_borrow_mut(|t| t.insert(s, k));
+    k
 }
 
 /// Whether `name` is an operator's name: a run of symbol characters, or the key of a prefix

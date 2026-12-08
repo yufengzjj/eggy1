@@ -178,6 +178,28 @@ pub enum Ty {
     RecVar(u32),
 }
 
+/// Hashes as `==` compares: a sum by its tags, whatever its hint.
+impl std::hash::Hash for Ty {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        std::mem::discriminant(self).hash(h);
+        match self {
+            Ty::Foreign(e, ts) => {
+                e.hash(h);
+                ts.hash(h);
+            }
+            Ty::Var(k) | Ty::RecVar(k) => k.hash(h),
+            Ty::Fn(a, b) => {
+                a.hash(h);
+                b.hash(h);
+            }
+            Ty::Returned(t) => t.hash(h),
+            Ty::Tuple(ts) => ts.hash(h),
+            Ty::Nothing => {}
+            Ty::Sum(s) | Ty::Rec(s) => s.tags.hash(h),
+        }
+    }
+}
+
 /// The tags of a sum, sorted by name, each with the type of the value it carries; and the alias
 /// it is written by.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -234,6 +256,12 @@ impl Sum {
     pub fn same_tags(&self, o: &Sum) -> bool {
         self.tags.len() == o.tags.len() && self.tags.iter().zip(o.tags.iter()).all(|(a, b)| a.0 == b.0 && a.1.is_some() == b.1.is_some())
     }
+}
+
+/// The description of a function that has none: empty, shared.
+pub(crate) fn no_doc() -> Arc<str> {
+    static EMPTY: LazyLock<Arc<str>> = LazyLock::new(|| Arc::from(""));
+    EMPTY.clone()
 }
 
 impl Ty {
@@ -909,7 +937,7 @@ pub struct Sig {
     /// and does nothing else.
     pub pure: bool,
     /// The comment line before the declaration.
-    pub doc: String,
+    pub doc: Arc<str>,
     /// The constraints on its type variables (`where a: pretty`).
     pub wheres: super::traits::Wheres,
     /// For a `def`'s signature, the constraints its source settles (`traits::WhereCell`).

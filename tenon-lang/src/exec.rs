@@ -184,8 +184,10 @@ fn convert(env: &Run, callee: super::sym::Full, text: Arc<str>) -> Option<Result
 
 /// `convert` while a program is read, so that a literal the function refuses is an error there.
 pub(crate) fn convert_now(callee: super::sym::Full, text: &str) -> Option<Result<Value, Error>> {
-    let p = Compiled::default();
-    convert(&Run::new(&p, super::run::DEFAULT_MAX_DEPTH, Rc::from([])), callee, text.into())
+    thread_local! {
+        static EMPTY: Compiled = Compiled::default();
+    }
+    EMPTY.with(|p| convert(&Run::new(p, super::run::DEFAULT_MAX_DEPTH, Rc::from([])), callee, text.into()))
 }
 
 /// The method `m` of the implementation `imp`, a `def`, on the values `vals` (function values
@@ -212,7 +214,7 @@ fn call_method(env: &Run, t: &Arc<Table>, mc: &MethodCode, subs: &Arc<[Dict]>, v
         if let Some(at) = code.input {
             put(own, cells, at, last);
         }
-        after(env.deeper(|| code.name.clone(), || code.run(env, t, own, cells, &mut fns, dicts)))
+        after(env.deeper(|| short_name(&code.name), || code.run(env, t, own, cells, &mut fns, dicts)))
     })
 }
 
@@ -777,7 +779,7 @@ impl BlockCode {
 /// A function: its frame's sizes, where its parameters go (a place, none where unread, or a
 /// function argument's place), its body.
 pub(crate) struct FnCode {
-    name: String,
+    name: super::sym::Sym,
     size: Size,
     params: Box<[ParamAt]>,
     input: Option<At>,
@@ -1179,7 +1181,7 @@ impl ConvCode {
                     if let Some(at) = code.input {
                         put(own, cells, at, v);
                     }
-                    cx.env.deeper(|| code.name.clone(), || code.run(cx.env, table, own, cells, &mut [], dicts))
+                    cx.env.deeper(|| short_name(&code.name), || code.run(cx.env, table, own, cells, &mut [], dicts))
                 })
             }
             ConvCode::Tag(t) => Ok(Value::Sum(*t, Some(Rc::new(v)))),
@@ -1574,7 +1576,7 @@ impl<'f> Cc<'f> {
         let input = f.input.and_then(|l| self.slot_if_read(l));
         let body = self.block(&f.body)?;
         let size = self.sizes.pop().expect("a frame");
-        Ok(FnCode { name: short_name(&f.name), size, params: params.into(), input, scope: f.scope, loops: f.loops, gives: f.body.ret != Atom::Nothing, body })
+        Ok(FnCode { name: f.name, size, params: params.into(), input, scope: f.scope, loops: f.loops, gives: f.body.ret != Atom::Nothing, body })
     }
 
     fn slot(&mut self, l: LocalId) -> At {
@@ -2705,20 +2707,20 @@ impl CallCode {
         if code.loops || code.scope {
             return match self.depth {
                 0 => code.run(env, table, own, cells, &mut fns, dicts),
-                1 => env.deeper(|| code.name.clone(), || code.run(env, table, own, cells, &mut fns, dicts)),
+                1 => env.deeper(|| short_name(&code.name), || code.run(env, table, own, cells, &mut fns, dicts)),
                 k => {
                     let mut once = Some(move || code.run(env, table, own, cells, &mut fns, dicts));
-                    deeper_by(env, &code.name, k, &mut || once.take().expect("one call")())
+                    deeper_by(env, code.name, k, &mut || once.take().expect("one call")())
                 }
             };
         }
         let view = View { env, table, plain: &[], cells, fns: &fns, dicts: dicts.as_ref(), next: None };
         match self.depth {
             0 => code.body.run(&mut Ctx { own, v: &view }),
-            1 => env.deeper(|| code.name.clone(), || code.body.run(&mut Ctx { own, v: &view })),
+            1 => env.deeper(|| short_name(&code.name), || code.body.run(&mut Ctx { own, v: &view })),
             k => {
                 let mut once = Some(move || code.body.run(&mut Ctx { own, v: &view }));
-                deeper_by(env, &code.name, k, &mut || once.take().expect("one call")())
+                deeper_by(env, code.name, k, &mut || once.take().expect("one call")())
             }
         }
     }
@@ -2874,10 +2876,10 @@ enum Touch {
     Any,
 }
 
-fn deeper_by(env: &Run, name: &str, k: u8, f: &mut dyn FnMut() -> Result<Value, Error>) -> Result<Value, Error> {
+fn deeper_by(env: &Run, name: super::sym::Sym, k: u8, f: &mut dyn FnMut() -> Result<Value, Error>) -> Result<Value, Error> {
     match k {
         0 => f(),
-        k => env.deeper(|| name.to_string(), || deeper_by(env, name, k - 1, f)),
+        k => env.deeper(|| short_name(&name), || deeper_by(env, name, k - 1, f)),
     }
 }
 

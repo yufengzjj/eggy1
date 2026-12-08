@@ -33,6 +33,9 @@ struct Gen<'p> {
     p: &'p Program,
     enums: Vec<String>,
     enum_keys: HashMap<String, usize>,
+    /// The Rust type of each type, and the parameter and result types of each function type.
+    rtys: HashMap<Ty, String>,
+    fn_rtys: HashMap<Ty, (String, String)>,
     dicts: HashMap<(Dm, String), String>,
     dict_queue: Vec<(Dm, Ty, String)>,
     dict_out: String,
@@ -84,6 +87,8 @@ impl<'p> Gen<'p> {
             p,
             enums: Vec::new(),
             enum_keys: HashMap::new(),
+            rtys: HashMap::new(),
+            fn_rtys: HashMap::new(),
             dicts: HashMap::new(),
             dict_queue: Vec::new(),
             dict_out: String::new(),
@@ -241,24 +246,34 @@ impl<'p> Gen<'p> {
     /// The Rust type of `t`: a sum is the `enum` of its shape, the same for every way the type
     /// is written (a recursive sum unfolded or not).
     fn rty(&mut self, t: &Ty) -> R<String> {
+        if let Some(r) = self.rtys.get(t) {
+            return Ok(r.clone());
+        }
         let mut g = Shapes::default();
         let root = g.build(t, &mut Vec::new())?;
         g.minimize();
-        self.render(&g, root)
+        let r = self.render(&g, root)?;
+        self.rtys.insert(t.clone(), r.clone());
+        Ok(r)
     }
 
     /// The parameter and result types of a function type: one parameter as it is, several as a tuple.
     fn fn_parts(&mut self, t: &Ty) -> R<(String, String)> {
+        if let Some(r) = self.fn_rtys.get(t) {
+            return Ok(r.clone());
+        }
         let mut g = Shapes::default();
         let root = g.build(t, &mut Vec::new())?;
         g.minimize();
-        match &g.nodes[root] {
+        let r = match &g.nodes[root] {
             Node::Fn(ps, r) => {
                 let (ps, r) = (ps.clone(), *r);
-                Ok((self.params(&g, &ps)?, self.render(&g, r)?))
+                (self.params(&g, &ps)?, self.render(&g, r)?)
             }
-            _ => Err(format!("{} is no function type", ty_text(t))),
-        }
+            _ => return Err(format!("{} is no function type", ty_text(t))),
+        };
+        self.fn_rtys.insert(t.clone(), r.clone());
+        Ok(r)
     }
 
     fn params(&mut self, g: &Shapes, ps: &[usize]) -> R<String> {

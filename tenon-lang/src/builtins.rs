@@ -32,7 +32,7 @@ pub(crate) fn sigs_of(items: &super::registry::Items, module: Sym) -> Result<Vec
         let mut sig = one(decl, module).map_err(at)?;
         let write = "write one comment line right before it";
         let undescribed = || at(format!("{} has no description: {write}", sig.name));
-        sig.doc = doc.clone().ok_or_else(undescribed)?;
+        sig.doc = doc.as_deref().ok_or_else(undescribed)?.into();
         if out.iter().any(|(_, f)| f.name == decl.name) {
             return Err(at(format!("{} is declared twice", sig.name)));
         }
@@ -87,7 +87,7 @@ fn one(e: &super::reader::Extern, module: Sym) -> Result<Sig, String> {
             _ => return Err(format!("{name}: @tail {n}: only a function parameter is @tail, and {n} is a value")),
         }
     }
-    let sig = |params, last, result| Sig { name, params, last, result, pure, doc: String::new(), module, wheres: wheres.clone(), settles: Default::default() };
+    let sig = |params, last, result| Sig { name, params, last, result, pure, doc: super::types::no_doc(), module, wheres: wheres.clone(), settles: Default::default() };
     let Some(result) = result else {
         let s = sig(params, None, Ty::Nothing);
         let each = s.each().map(|_| s.params.len() - 1);
@@ -160,7 +160,7 @@ static TABLE: LazyLock<Result<Table, String>> = LazyLock::new(|| {
     sigs.iter().for_each(|s| *count.entry(s.name).or_default() += 1);
     for (i, s) in sigs.iter().enumerate() {
         if count[&s.name] == 1 {
-            index.insert(Full::new(Sym::default(), s.name), i);
+            index.insert(Full::new(Sym::EMPTY, s.name), i);
         }
     }
     Ok((sigs, fulls, index))
@@ -181,13 +181,13 @@ pub(crate) fn fulls() -> &'static [Full] {
 }
 
 /// The modules that declare a built-in function `n`.
-pub fn modules_of(n: &str) -> &'static [&'static str] {
-    static MODULES: LazyLock<FastMap<&'static str, Vec<&'static str>>> = LazyLock::new(|| {
-        let mut m: FastMap<&'static str, Vec<&'static str>> = Default::default();
-        all().iter().for_each(|s| m.entry(s.name.as_str()).or_default().push(s.module.as_str()));
+pub fn modules_of(n: Sym) -> &'static [Sym] {
+    static MODULES: LazyLock<FastMap<Sym, Vec<Sym>>> = LazyLock::new(|| {
+        let mut m: FastMap<Sym, Vec<Sym>> = Default::default();
+        all().iter().for_each(|s| m.entry(s.name).or_default().push(s.module));
         m
     });
-    MODULES.get(n).map_or(&[], Vec::as_slice)
+    MODULES.get(&n).map_or(&[], Vec::as_slice)
 }
 
 /// Every built-in function, in the order of the sources.

@@ -49,17 +49,26 @@ pub struct Parsed {
     pub space: super::names::Space,
     /// The literals the program converts when it starts, by number, in the order first read.
     pub(crate) literals: std::sync::Arc<Vec<super::ast::Literal>>,
+    /// The numbers of the literals by a hash of their function and text.
+    literal_at: std::sync::Arc<super::hash::FastMap<u64, Vec<usize>>>,
 }
 
 /// The number of the literal `callee` converts from `text` to a value of `ty` in the parse under
 /// way, which it records where it is new.
 pub(crate) fn literal_id(text: &str, callee: Full, ty: &Ty) -> usize {
-    super::names::parsed_mut(|p| match p.literals.iter().position(|x| x.callee == callee && *x.text == *text && x.ty == *ty) {
-        Some(i) => i,
-        None => {
-            let ls = std::sync::Arc::make_mut(&mut p.literals);
-            ls.push(super::ast::Literal { text: text.into(), callee, ty: ty.clone() });
-            ls.len() - 1
+    use std::hash::BuildHasher;
+    let key = std::hash::BuildHasherDefault::<super::hash::FastHasher>::default().hash_one((callee, text));
+    super::names::parsed_mut(|p| {
+        let at = p.literal_at.get(&key).and_then(|is| is.iter().copied().find(|&i| *p.literals[i].text == *text && p.literals[i].callee == callee && p.literals[i].ty == *ty));
+        match at {
+            Some(i) => i,
+            None => {
+                let ls = std::sync::Arc::make_mut(&mut p.literals);
+                ls.push(super::ast::Literal { text: text.into(), callee, ty: ty.clone() });
+                let i = ls.len() - 1;
+                std::sync::Arc::make_mut(&mut p.literal_at).entry(key).or_default().push(i);
+                i
+            }
         }
     })
 }

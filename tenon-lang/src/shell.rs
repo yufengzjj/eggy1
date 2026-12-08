@@ -114,8 +114,9 @@ pub(crate) enum Input {
 /// replayed, each line written after its prompt so that the output reads as the session typed.
 pub(crate) trait Lines {
     fn read(&mut self, prompt: &str) -> Input;
-    /// The names `Tab` completes, after the session read an item.
-    fn names(&mut self, _names: Vec<String>) {}
+    /// The names `Tab` completes, after the session read an item: `names` gives them, called only
+    /// where the lines complete names.
+    fn names(&mut self, _names: &dyn Fn() -> Vec<String>) {}
     /// Whether each line read is written after its prompt.
     fn echo(&self) -> bool {
         false
@@ -221,9 +222,9 @@ pub(crate) mod editor {
             input_of(r)
         }
 
-        fn names(&mut self, names: Vec<String>) {
+        fn names(&mut self, names: &dyn Fn() -> Vec<String>) {
             if let Some(h) = self.ed.helper_mut() {
-                *h = Names::new(names);
+                *h = Names::new(names());
             }
         }
     }
@@ -274,7 +275,7 @@ fn repl(libs: Vec<Library>) -> ExitCode {
 /// The items and commands `input` reads until it ends or `:q`, fed to `session`: values and the
 /// output of commands written to `out`, warnings and errors to `err`.
 pub(crate) fn session_loop(session: &mut Session, input: &mut dyn Lines, out: &mut dyn Write, err: &mut dyn Write) {
-    input.names(session.complete(""));
+    input.names(&|| session.complete(""));
     run_lines(session, input, out, err, &mut State::default());
 }
 
@@ -336,19 +337,19 @@ fn run_lines(session: &mut Session, input: &mut dyn Lines, out: &mut dyn Write, 
                     if r && !st.loaded.iter().any(|l| l == f) {
                         st.loaded.push(f.to_string());
                     }
-                    input.names(session.complete(""));
+                    input.names(&|| session.complete(""));
                     continue;
                 }
                 (":reload", "") => {
                     for f in &st.loaded {
                         timed(st.time, out, err, || session.load(f));
                     }
-                    input.names(session.complete(""));
+                    input.names(&|| session.complete(""));
                     continue;
                 }
                 (":replay", f) if !f.is_empty() => {
                     replay(session, f, out, err, st);
-                    input.names(session.complete(""));
+                    input.names(&|| session.complete(""));
                     continue;
                 }
                 _ => Err(crate::Error::new(format!("unknown command or missing argument: {command}; :help lists the commands"))),
@@ -369,7 +370,7 @@ fn run_lines(session: &mut Session, input: &mut dyn Lines, out: &mut dyn Write, 
         let items = std::mem::take(&mut text);
         if !items.trim().is_empty() {
             timed(st.time, out, err, || session.feed(&items));
-            input.names(session.complete(""));
+            input.names(&|| session.complete(""));
         }
     }
 }

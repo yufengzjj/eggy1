@@ -30,7 +30,7 @@ fn declarations() {
     assert!(all().iter().all(|s| !s.doc.is_empty()));
     let ok = "# The input.\n(extern (x g:[text]) [text])\n\n# Two lines\n# The second describes it.\n(extern (y n:text\n  t:text) text?)";
     let sigs = parse(ok, "").unwrap();
-    assert_eq!(sigs[1].doc, "The second describes it.");
+    assert_eq!(&*sigs[1].doc, "The second describes it.");
     assert_eq!(sigs[1].decl(), "(extern (y n:text t:text) text?)");
     let pure = parse("# Pure.\n(extern @pure (z l:[a]) [a] where a: eq)", "").unwrap();
     assert_eq!(pure[0].decl(), "(extern @pure (z l:[a]) [a] where a: eq)");

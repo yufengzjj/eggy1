@@ -827,7 +827,7 @@ impl<'t> Reader<'t> {
                 if sp.after {
                     return Err(format!("write {sym}{}: a prefix operator stands right before its operand", written_next(self.toks.get(self.at + 1))));
                 }
-                parts.push(OpPart::Prefix { sym, at: self.at, loose: std::mem::take(&mut loose).then(String::new) });
+                parts.push(OpPart::Prefix { sym: Sym::of(sym), at: self.at, loose: std::mem::take(&mut loose).then(String::new) });
                 self.bump();
             }
             loose = false;
@@ -848,7 +848,7 @@ impl<'t> Reader<'t> {
                 let before = show_tok(self.toks.get(self.at - 1));
                 return Err(format!("write {before} {sym} {}: an infix operator has space on both sides or neither", written_next(self.toks.get(self.at + 1))));
             }
-            parts.push(OpPart::Infix { sym, at: self.at });
+            parts.push(OpPart::Infix { sym: Sym::of(sym), at: self.at });
             self.bump();
         }
         Ok(Syn { node: Node::Ops(parts), at })
@@ -1085,7 +1085,7 @@ impl<'t> Reader<'t> {
             }
             let n = self.name_sym(|| format!("a parameter NAME:TYPE or ) in ({name} ...)"))?;
             if attrs.last().is_some_and(|(i, a)| *i == params.len() && *a == "literal") && !self.at_type_sym(":") {
-                params.push((n, Sym::of_static(""), false));
+                params.push((n, Sym::EMPTY, false));
                 continue;
             }
             if !self.type_sym(":") {

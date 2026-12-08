@@ -138,7 +138,7 @@ impl Compiled {
             let who = format!("the program writes its value {}{}", show(stage), super::flow::unfed(cx, stage, &t, start.as_deref()));
             cx.checked.push((self.value_ty.clone(), t.clone()));
             let show = super::traits::core_for(super::traits::Core::Show, &who)?;
-            cx.want(super::infer::Need::Trait(show), vec![t], self.shows.clone(), super::infer::Who::Text(who));
+            cx.want(super::infer::Need::Trait(show), vec![t], self.shows.clone(), super::infer::Who::Text(who.into()));
         }
         cx.finish()?;
         let top = super::traits::Owner { what: String::new(), wheres: Default::default(), obs: cx.top_needs(), before: None };

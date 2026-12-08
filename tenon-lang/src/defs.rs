@@ -170,7 +170,7 @@ impl Def {
     /// is read.
     pub fn placeholder(name: Sym, module: Sym) -> Def {
         let body = Arc::new(super::ast::given_value());
-        let sig = Sig { name, module, params: Vec::new(), last: None, result: Ty::Nothing, pure: false, doc: String::new(), wheres: Vec::new(), settles: Default::default() };
+        let sig = Sig { name, module, params: Vec::new(), last: None, result: Ty::Nothing, pure: false, doc: super::types::no_doc(), wheres: Vec::new(), settles: Default::default() };
         Def {
             name, module, params: Vec::new(), body: body.clone(),
             pipeline: body, inline: false, flat: false, last: None, expr: false,
@@ -616,7 +616,7 @@ fn make_sig(d: &Definition) -> Sig {
     }
     sig.result = d.result.clone();
     if let Some(t) = &d.implicit {
-        let name = d.last.unwrap_or(Sym::of_static("x"));
+        let name = d.last.unwrap_or(Sym::X);
         sig.last = Some(Param { name, ty: t.clone(), rep: Rep::One, tail: false, literal: false });
     }
     if d.in_ty == Ty::Nothing {
@@ -1148,12 +1148,12 @@ fn check_tuple(t: &Ty) -> Result<(), String> {
 pub fn def_sig(name: Sym, params: &[Param]) -> Sig {
     Sig {
         name,
-        module: Sym::default(),
+        module: Sym::EMPTY,
         params: params.to_vec(),
-        last: Some(Param { name: Sym::of_static("g"), ty: Ty::Var(0), rep: Rep::One, tail: false, literal: false }),
+        last: Some(Param { name: Sym::G, ty: Ty::Var(0), rep: Rep::One, tail: false, literal: false }),
         result: Ty::Var(1),
         pure: false,
-        doc: String::new(),
+        doc: super::types::no_doc(),
         wheres: Vec::new(),
         settles: Default::default(),
     }

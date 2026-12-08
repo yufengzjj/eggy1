@@ -644,10 +644,18 @@ impl Paths {
 
     /// `of` for the item of full name `full`.
     pub(crate) fn named(&self, full: Full) -> Option<Sym> {
+        thread_local! {
+            static MADE: std::cell::RefCell<FastMap<Full, Option<Sym>>> = Default::default();
+        }
         let m = self.0.get(&full.module)?;
         m.written.get(&full.name).copied().or_else(|| {
+            if let Some(p) = MADE.with_borrow(|t| t.get(&full).copied()) {
+                return p;
+            }
             let name = method_name(&full.name);
-            m.module.filter(|_| is_ident(name)).map(|m| Sym::of_fmt(format_args!("{m}::{name}")))
+            let p = m.module.filter(|_| is_ident(name)).map(|m| Sym::of_fmt(format_args!("{m}::{name}")));
+            MADE.with_borrow_mut(|t| t.insert(full, p));
+            p
         })
     }
 

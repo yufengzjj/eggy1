@@ -212,7 +212,7 @@ impl ImplDef {
                 Method::Def { def, vars, .. } => out.extend(def.wheres.get().into_iter().map(|(k, t)| (vars[k as usize], t))),
                 Method::Extern { sig, .. } => out.extend(sig.wheres.iter().cloned()),
                 Method::Derived { tags, .. } => {
-                    let who = format!("cannot derive {} for {}", self.tr.shown(), pattern(&self.head));
+                    let who = Deriving(&self.tr, &self.head);
                     tags.iter().filter_map(|(_, c)| c.as_ref()).try_for_each(|c| need(&self.tr, c, &mut out, &who))?;
                 }
             }
@@ -586,7 +586,7 @@ pub(crate) fn solve(owners: &[Owner], impls: &[Arc<ImplDef>]) -> Result<(), Stri
                     }
                 }
                 Method::Derived { tags, recipes } => {
-                    let who = format!("cannot derive {} for {}", i.tr.shown(), pattern(&i.head));
+                    let who = Deriving(&i.tr, &i.head);
                     let made = tags.iter().map(|(_, c)| c.as_ref().map(|c| src(&i.tr, c, &i.context(), &who)).transpose()).collect::<Result<Vec<_>, _>>()?;
                     let _ = recipes.set(made);
                 }
@@ -721,6 +721,15 @@ fn letter<'t>(args: &'t [Option<Ty>], j: u32, t: &Trait, who: &(impl std::fmt::D
     args[j as usize].as_ref().ok_or_else(|| ambiguous(t, who))
 }
 
+/// The trait `0` derived for the type `1`, as the errors of deriving it write it.
+struct Deriving<'a>(&'a Trait, &'a Ty);
+
+impl std::fmt::Display for Deriving<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "cannot derive {} for {}", self.0.shown(), pattern(self.1))
+    }
+}
+
 fn ambiguous(t: &Trait, who: &(impl std::fmt::Display + ?Sized)) -> String {
     format!("{who} needs {} for a type nothing tells: write the type of a parameter, as in x:TYPE", t.shown())
 }
@@ -852,7 +861,7 @@ fn next_seq() -> u64 {
 pub(crate) fn trait_item(item: &str, defs: &super::defs::Defs, registered: bool) -> Result<(), String> {
     let toks = super::lexer::lex(item)?;
     let super::reader::TraitDecl { attrs, rust, name, params, methods } = super::reader::trait_item(&toks)?;
-    let rusts = rust.iter().chain(methods.iter().filter_map(|m| m.rust.as_ref())).map(|_| Sym::of_static("rust"));
+    let rusts = rust.iter().chain(methods.iter().filter_map(|m| m.rust.as_ref())).map(|_| Sym::RUST);
     if !registered && let Some(a) = attrs.into_iter().chain(rusts).next() {
         return Err(format!("trait {name}: @{a} is written only in the sources the language and the host register"));
     }
@@ -939,7 +948,7 @@ fn method_sigs(name: &str, module: Sym, letter: char, methods: &[super::reader::
             super::builtins::operands(&m.name, params.len()).map_err(|e| format!("{}: {e}", super::lexer::written_name(&m.name)))?;
         }
         let last = if op { None } else { params.pop() };
-        built.push(Sig { name: m.name, module, params, last, result, pure: m.attrs.iter().any(|a| *a == "pure"), doc: format!("A method of {name}."), wheres: Vec::new(), settles: Default::default() });
+        built.push(Sig { name: m.name, module, params, last, result, pure: m.attrs.iter().any(|a| *a == "pure"), doc: format!("A method of {name}.").into(), wheres: Vec::new(), settles: Default::default() });
     }
     Ok(built)
 }
@@ -1337,7 +1346,7 @@ fn extern_method<'s>(sub: impl Fn() -> &'s str, toks: &[Tok<'_>], read: Option<&
     }
     let name = Sym::of_fmt(format_args!("({} {head}).{}", tr.name, e.name));
     let full = Full::new(Sym::of(own), name);
-    let got = Sig { name, module: full.module, params, last, result, pure: e.attrs.iter().any(|a| *a == "pure"), doc: String::new(), wheres: sorted(wheres), settles: Default::default() };
+    let got = Sig { name, module: full.module, params, last, result, pure: e.attrs.iter().any(|a| *a == "pure"), doc: super::types::no_doc(), wheres: sorted(wheres), settles: Default::default() };
     if !got.same_shape_on(trait_sig, std::slice::from_ref(head_ty)) {
         return Err(format!("{}: the method {} of ({} {head}) is declared {}", sub(), e.name, tr.name, instance(trait_sig, head_ty)));
     }
@@ -1377,8 +1386,7 @@ pub(crate) fn extern_methods_of(name: &str) -> Vec<&'static Sig> {
 }
 
 /// The declaration of the method `extern` of full name `full` a source read.
-pub(crate) fn method_sig(full: &str) -> Option<&'static Sig> {
-    let full = Full::find(full)?;
+pub(crate) fn method_sig(full: Full) -> Option<&'static Sig> {
     SIGS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|k| k.full_name() == full).copied()
 }
 

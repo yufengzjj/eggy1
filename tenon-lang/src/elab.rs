@@ -570,7 +570,7 @@ impl<'a> Elab<'a> {
     /// previous step's output where there is one.
     fn value_alone(&self, f: Pipe, ty: &Ty) -> Pipe {
         let (ps, r) = ty.params_of();
-        let holes = ps.iter().map(|t| Param { name: Sym::default(), ty: (*t).clone(), rep: Rep::One, tail: false, literal: false }).collect();
+        let holes = ps.iter().map(|t| Param { name: Sym::EMPTY, ty: (*t).clone(), rep: Rep::One, tail: false, literal: false }).collect();
         Pipe::Apply(Arc::new(Apply { head: Head::Value(f, Vec::new()), holes, takes_previous: self.has_previous, result: r.clone(), feed: Default::default() }))
     }
 
@@ -603,7 +603,7 @@ impl<'a> Elab<'a> {
         if !c.at_close() {
             return Err(format!("{shown} takes {} argument{}: it is {ty}", ps.len(), if ps.len() == 1 { "" } else { "s" }));
         }
-        let holes: Vec<Param> = ps[i..].iter().map(|t| Param { name: Sym::default(), ty: (*t).clone(), rep: Rep::One, tail: false, literal: false }).collect();
+        let holes: Vec<Param> = ps[i..].iter().map(|t| Param { name: Sym::EMPTY, ty: (*t).clone(), rep: Rep::One, tail: false, literal: false }).collect();
         let takes_previous = self.has_previous && !holes.is_empty();
         Ok(Pipe::Apply(Arc::new(Apply { head: Head::Value(f, args), holes, takes_previous, result: r.clone(), feed: Default::default() })))
     }
@@ -1533,8 +1533,8 @@ impl<'a> Elab<'a> {
     pub(crate) fn expr(&mut self, x: &Syn) -> Result<Pipe, String> {
         Ok(match &x.node {
             Node::Ops(parts) => return self.expr(&*arranged(parts)?),
-            Node::Applied { sym, prefix: false, operands } => self.infix(Sym::of(sym), operands)?,
-            Node::Applied { sym, prefix: true, operands } => self.infix(super::lexer::prefix_sym(sym), operands)?,
+            Node::Applied { sym, prefix: false, operands } => self.infix(*sym, operands)?,
+            Node::Applied { sym, prefix: true, operands } => self.infix(super::lexer::prefix_sym(*sym), operands)?,
             Node::Num(n) => Pipe::Lit(number(n)?),
             Node::Str(t) => Pipe::Lit(string(t)?),
             Node::Assign(..) => return Err(NO_ASSIGN.into()),
@@ -1886,7 +1886,7 @@ fn arranged<'t>(parts: &[super::syntax::OpPart<'t>]) -> Result<Rc<Syn<'t>>, Stri
 
 /// The fixity of the operator written `sym` where the item read stands, an error where none is
 /// declared there.
-fn fixity_of(sym: &str, prefix: bool) -> Result<super::names::Fixity, String> {
+fn fixity_of(sym: Sym, prefix: bool) -> Result<super::names::Fixity, String> {
     let kind = if prefix { "prefix" } else { "infix" };
     super::names::with(|s| s.fixity_here(sym, prefix))?.ok_or_else(|| format!("{sym} is no {kind} operator here: no visible ({kind} ...) declares it"))
 }
@@ -1901,7 +1901,7 @@ fn arrange<'t>(parts: &[super::syntax::OpPart<'t>], at: &mut usize, min: u8) -> 
         }
         OpPart::Prefix { sym, at: t, loose } => {
             if let Some(before) = loose
-                && super::names::with(|s| s.fixity_here(sym, false)).ok().flatten().is_some()
+                && super::names::with(|s| s.fixity_here(*sym, false)).ok().flatten().is_some()
             {
                 let operand = parts.get(*at + 1).map_or_else(String::new, |p| match p {
                     OpPart::Operand(x) => x.text(),
@@ -1909,15 +1909,15 @@ fn arrange<'t>(parts: &[super::syntax::OpPart<'t>], at: &mut usize, min: u8) -> 
                 });
                 return Err(format!("{before} {sym}{operand}: write {before} {sym} {operand} or {before} ({sym}{operand})"));
             }
-            let f = fixity_of(sym, true)?;
+            let f = fixity_of(*sym, true)?;
             *at += 1;
             let x = arrange(parts, at, f.level + 1)?;
-            Rc::new(Syn { node: Node::Applied { sym, prefix: true, operands: vec![x] }, at: *t })
+            Rc::new(Syn { node: Node::Applied { sym: *sym, prefix: true, operands: vec![x] }, at: *t })
         }
         OpPart::Infix { .. } => unreachable!("an infix operator after an operand"),
     };
     while let Some(OpPart::Infix { sym, at: t }) = parts.get(*at) {
-        let f = fixity_of(sym, false)?;
+        let f = fixity_of(*sym, false)?;
         if f.level < min {
             break;
         }
@@ -1929,7 +1929,7 @@ fn arrange<'t>(parts: &[super::syntax::OpPart<'t>], at: &mut usize, min: u8) -> 
         let rhs = arrange(parts, at, next)?;
         if f.assoc == Assoc::None
             && let Some(OpPart::Infix { sym: o, .. }) = parts.get(*at)
-            && fixity_of(o, false)?.level == f.level
+            && fixity_of(*o, false)?.level == f.level
         {
             let third = match parts.get(*at + 1) {
                 Some(OpPart::Operand(x)) => x.text(),
@@ -1937,7 +1937,7 @@ fn arrange<'t>(parts: &[super::syntax::OpPart<'t>], at: &mut usize, min: u8) -> 
             };
             return Err(format!("{} {sym} {} {o} {third}: {sym} does not chain; write parentheses", lhs.text(), rhs.text()));
         }
-        lhs = Rc::new(Syn { node: Node::Applied { sym, prefix: false, operands: vec![lhs, rhs] }, at: *t });
+        lhs = Rc::new(Syn { node: Node::Applied { sym: *sym, prefix: false, operands: vec![lhs, rhs] }, at: *t });
     }
     Ok(lhs)
 }

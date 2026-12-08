@@ -351,7 +351,7 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, previous: &Ty) -> Result
             Pipe::App(Fun::Builtin(b), args) => {
                 let inst = cx.instance(b.sig);
                 if b.constrained {
-                    cx.wants(&inst, args.cell.clone(), || Who::Text(b.shown()));
+                    cx.wants(&inst, args.cell.clone(), || Who::Named(super::sym::Full::new(b.module, b.name)));
                 }
                 Ok(inst.ty(&fn_type(b.sig)).into_owned())
             }
@@ -769,7 +769,7 @@ fn builtin_call<'a>(cx: &mut Infer<'a>, b: &'a BuiltinRef, args: &'a Args, previ
     let own = &args[..written.unwrap_or(args.len())];
     let inst = cx.instance(b.sig);
     if b.constrained {
-        cx.wants(&inst, args.cell.clone(), || who.unwrap_or_else(|| Who::Text(b.shown())));
+        cx.wants(&inst, args.cell.clone(), || who.unwrap_or_else(|| Who::Named(super::sym::Full::new(b.module, b.name))));
     }
     let result = inst.result().into_owned();
     let Some(want) = inst.last().map(|t| t.into_owned()) else {
@@ -1081,7 +1081,7 @@ fn wants_call(cx: &mut Infer, c: &Call, inst: &Inst, own: bool, cell: super::ast
     match own {
         true => {
             if let Some(j) = cx.own.iter().position(|o| c.def.is_full(o.full)) {
-                cx.wants_own(j, cell, &c.def.shown());
+                cx.wants_own(j, cell, c.def.full());
             }
         }
         false => cx.wants_def(inst, &c.def, cell),
@@ -1093,7 +1093,7 @@ fn wants_call(cx: &mut Infer, c: &Call, inst: &Inst, own: bool, cell: super::ast
 /// picks (`chosen`); `previous` where the function turns out to give no value.
 fn open_call<'a>(cx: &mut Infer<'a>, c: &'a Call, args: &'a Args, previous: &Ty) -> Result<Ty, String> {
     if let Some(j) = cx.own.iter().position(|o| c.def.is_full(o.full)) {
-        cx.wants_own(j, args.cell.clone(), &c.def.shown());
+        cx.wants_own(j, args.cell.clone(), c.def.full());
     }
     let on = move |cx: &mut Infer<'a>, previous: &Ty, last: Option<&'a Pipe>| {
         let (sig, _) = def_sig(cx, c);
@@ -1316,7 +1316,7 @@ fn apply<'a>(cx: &mut Infer<'a>, a: &'a Apply, previous: &Ty) -> Result<Ty, Stri
         None => None,
     };
     match (&inst, &a.head) {
-        (Some(i), Head::Call { call: Pipe::App(Fun::Builtin(b), args), .. }) if b.constrained => cx.wants(i, args.cell.clone(), || Who::Text(b.shown())),
+        (Some(i), Head::Call { call: Pipe::App(Fun::Builtin(b), args), .. }) if b.constrained => cx.wants(i, args.cell.clone(), || Who::Named(super::sym::Full::new(b.module, b.name))),
         (Some(i), Head::Call { call: Pipe::App(Fun::Def(c), args), .. }) if !c.def.inline => wants_call(cx, c, i, matches!(sig, Some((_, true))), args.cell.clone()),
         _ => {}
     }

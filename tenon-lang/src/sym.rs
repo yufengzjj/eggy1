@@ -18,6 +18,9 @@ struct Table {
     numbers: Mutex<Option<FastMap<&'static str, u32>>>,
 }
 
+/// The names every table starts with, so their numbers are constants (`Sym::EMPTY`, ...).
+const CONSTS: [&str; 14] = ["", "x", "g", "_", "case", "main", "v", "rust", "#value", "#input", "#x", "#y", "#whole", "#handed"];
+
 static TABLE: Table = Table { texts: [const { OnceLock::new() }; 24], numbers: Mutex::new(None) };
 
 #[inline]
@@ -27,10 +30,21 @@ fn place(i: u32) -> (usize, usize) {
     (c as usize, (j - (1 << (c + FIRST))) as usize)
 }
 
+/// The table of numbers as it starts: the constants.
+fn first_numbers() -> FastMap<&'static str, u32> {
+    let mut m = FastMap::with_capacity_and_hasher(4096, Default::default());
+    let chunk = TABLE.texts[0].get_or_init(|| (0..1usize << FIRST).map(|_| OnceLock::new()).collect());
+    for (n, c) in CONSTS.iter().enumerate() {
+        chunk[n].set(*c).unwrap_or_else(|_| unreachable!("the constants are set once, under the lock"));
+        m.insert(*c, n as u32);
+    }
+    m
+}
+
 /// The number of `s`, given a new one where it has none (`keep` gives the text to hold then).
 fn number(s: &str, keep: impl FnOnce() -> &'static str) -> Sym {
     let mut numbers = TABLE.numbers.lock().unwrap_or_else(|e| e.into_inner());
-    let numbers = numbers.get_or_insert_with(|| FastMap::with_capacity_and_hasher(4096, Default::default()));
+    let numbers = numbers.get_or_insert_with(first_numbers);
     if let Some(&n) = numbers.get(s) {
         return Sym(n);
     }
@@ -44,6 +58,22 @@ fn number(s: &str, keep: impl FnOnce() -> &'static str) -> Sym {
 }
 
 impl Sym {
+    /// The empty name, of no module.
+    pub const EMPTY: Sym = Sym(0);
+    pub(crate) const X: Sym = Sym(1);
+    pub(crate) const G: Sym = Sym(2);
+    pub(crate) const UNDERSCORE: Sym = Sym(3);
+    pub(crate) const CASE: Sym = Sym(4);
+    pub(crate) const MAIN: Sym = Sym(5);
+    pub(crate) const V: Sym = Sym(6);
+    pub(crate) const RUST: Sym = Sym(7);
+    pub(crate) const VALUE_LOCAL: Sym = Sym(8);
+    pub(crate) const INPUT_LOCAL: Sym = Sym(9);
+    pub(crate) const X_LOCAL: Sym = Sym(10);
+    pub(crate) const Y_LOCAL: Sym = Sym(11);
+    pub(crate) const WHOLE_LOCAL: Sym = Sym(12);
+    pub(crate) const HANDED_LOCAL: Sym = Sym(13);
+
     /// The name `s`, a text that lives for the process, which is held without a copy.
     pub fn of_static(s: &'static str) -> Sym {
         number(s, || s)
@@ -66,13 +96,16 @@ impl Sym {
 
     /// The name `s` where it is interned.
     pub fn find(s: &str) -> Option<Sym> {
-        let numbers = TABLE.numbers.lock().unwrap_or_else(|e| e.into_inner());
-        numbers.as_ref()?.get(s).map(|&n| Sym(n))
+        let mut numbers = TABLE.numbers.lock().unwrap_or_else(|e| e.into_inner());
+        numbers.get_or_insert_with(first_numbers).get(s).map(|&n| Sym(n))
     }
 
     /// Its text.
     #[inline]
     pub fn as_str(self) -> &'static str {
+        if let Some(c) = CONSTS.get(self.0 as usize) {
+            return c;
+        }
         let (c, k) = place(self.0);
         TABLE.texts[c].get().and_then(|t| t[k].get()).expect("a name interned")
     }
@@ -100,7 +133,7 @@ impl std::ops::Deref for Sym {
 
 impl Default for Sym {
     fn default() -> Sym {
-        Sym::of_static("")
+        Sym::EMPTY
     }
 }
 
@@ -190,6 +223,7 @@ impl Name {
     /// `written` interned.
     pub(crate) fn written_sym(self) -> Sym {
         match self.base.split_once('#') {
+            Some(("", _)) => Sym::EMPTY,
             Some((w, _)) => Sym::of(w),
             None => self.base,
         }
@@ -262,7 +296,7 @@ impl Full {
     pub fn of_text(f: &str) -> Full {
         match f.split_once('.') {
             Some((m, n)) => Full::new(Sym::of(m), Sym::of(n)),
-            None => Full::new(Sym::of_static(""), Sym::of(f)),
+            None => Full::new(Sym::EMPTY, Sym::of(f)),
         }
     }
 

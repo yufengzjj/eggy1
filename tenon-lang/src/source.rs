@@ -47,7 +47,7 @@ impl Program {
         let mut passes = prelude_read().0.clone();
         let module = Sym::of(module);
         passes.globals.space.own = module;
-        passes.globals.space.loaded.push((module, String::new(), "the program".into()));
+        std::sync::Arc::make_mut(&mut passes.globals.space.loaded).push((module, String::new(), "the program".into()));
         Program { passes, defs: prelude(), state: Lets::default() }
     }
 
@@ -536,7 +536,7 @@ impl Compiled {
         }
         lets.imported.push(key.clone());
         let outer = super::names::with_mut(|s| {
-            s.loaded.push((module, key.clone(), path.to_string()));
+            std::sync::Arc::make_mut(&mut s.loaded).push((module, key.clone(), path.to_string()));
             let opened = core().to_vec();
             (std::mem::replace(&mut s.own, module), std::mem::replace(&mut s.opened, opened))
         });
@@ -662,7 +662,7 @@ static PRELUDE: std::sync::LazyLock<Result<(Compiled, Defs), String>> = std::syn
     let mut globals = Parsed::default();
     globals.space.opened = core().to_vec();
     let loaded = core().iter().map(|m| (*m, m.to_string(), m.to_string()));
-    globals.space.loaded = loaded.collect();
+    globals.space.loaded = std::sync::Arc::new(loaded.collect());
     let r = super::registry::installed();
     let opened = r.sources().iter().filter(|s| r.opened().iter().any(|m| *m == s.module));
     parsing(&mut globals, || {

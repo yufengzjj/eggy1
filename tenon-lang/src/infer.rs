@@ -120,7 +120,9 @@ pub(crate) struct Wanted {
 /// What a need is of, as its errors write it: a text, or a call written with an operator.
 #[derive(Clone)]
 pub(crate) enum Who {
-    Text(String),
+    Text(std::rc::Rc<str>),
+    /// A function by its full name, written as the parse writes it when an error needs it.
+    Named(Full),
     Expr(super::ast::Pipe),
 }
 
@@ -128,6 +130,7 @@ impl std::fmt::Display for Who {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
             Who::Text(t) => f.write_str(t),
+            Who::Named(n) => f.write_str(&super::names::shown(n.module, n.name)),
             Who::Expr(p) => f.write_str(&super::ast::show_expr(p, 0)),
         }
     }
@@ -546,7 +549,7 @@ impl<'a> Infer<'a> {
         let role = super::select::made(d, Cell::new());
         let n = inst.sig.vars();
         let args = (0..n).map(|k| inst.ty(&Ty::Var(k)).into_owned()).collect();
-        self.want(Need::Def(r.wheres.clone()), args, role.args.cell.clone(), Who::Text(d.shown()));
+        self.want(Need::Def(r.wheres.clone()), args, role.args.cell.clone(), Who::Named(d.full()));
         role
     }
 
@@ -1414,9 +1417,9 @@ impl<'a> Infer<'a> {
         if wheres.peek().is_none() {
             return;
         }
-        let who = who();
+        let who = Who::Text(who().into());
         for (_, tr) in wheres {
-            self.want(Need::Trait(tr.clone()), vec![t.clone()], cell.clone(), Who::Text(who.clone()));
+            self.want(Need::Trait(tr.clone()), vec![t.clone()], cell.clone(), who.clone());
         }
     }
 
@@ -1432,14 +1435,14 @@ impl<'a> Infer<'a> {
         let n = inst.sig.vars();
         if n > 0 {
             let args = (0..n).map(|k| inst.ty(&Ty::Var(k)).into_owned()).collect();
-            self.want(Need::Def(d.wheres.clone()), args, cell, Who::Text(d.shown()));
+            self.want(Need::Def(d.wheres.clone()), args, cell, Who::Named(d.full()));
         }
     }
 
     /// Records that the call `cell` of the function at `j` of the group checked needs what its
     /// constraints need.
-    pub(crate) fn wants_own(&mut self, j: usize, cell: Cell, f: &str) {
-        self.want(Need::Own(j), Vec::new(), cell, Who::Text(f.to_string()));
+    pub(crate) fn wants_own(&mut self, j: usize, cell: Cell, f: Full) {
+        self.want(Need::Own(j), Vec::new(), cell, Who::Named(f));
     }
 
     /// The needs of the calls checked, their types with every variable not of a signature: the

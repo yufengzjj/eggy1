@@ -25,7 +25,7 @@ pub(crate) enum Node<'t> {
     Ops(Vec<OpPart<'t>>),
     /// The call of the function the operator `SYM` names, the one written before its operand
     /// where `prefix`, with its operands, as `elab` arranges `Ops`.
-    Applied { sym: &'t str, prefix: bool, operands: Vec<std::rc::Rc<Syn<'t>>> },
+    Applied { sym: Sym, prefix: bool, operands: Vec<std::rc::Rc<Syn<'t>>> },
     /// `( ... )` holding a pipeline.
     Paren(Pipeline<'t>),
     /// `(a, b, ...)`: the positions of a tuple.
@@ -41,8 +41,8 @@ pub(crate) enum OpPart<'t> {
     Operand(std::rc::Rc<Syn<'t>>),
     /// A symbol before its operand; `loose` where it stands after an operand of the same step
     /// with white space before it (`a -b`), with that operand as an error writes it.
-    Prefix { sym: &'t str, at: usize, loose: Option<String> },
-    Infix { sym: &'t str, at: usize },
+    Prefix { sym: Sym, at: usize, loose: Option<String> },
+    Infix { sym: Sym, at: usize },
 }
 
 /// The left side of an assignment.

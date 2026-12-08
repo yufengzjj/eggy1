@@ -367,7 +367,7 @@ pub(crate) fn item(item: &str, defs: &Defs, registered: bool) -> Result<Vec<Arc<
             true => c.walk(0, &mut |u, d| matches!(u, Ty::RecVar(k) if *k == d).then(|| ty.clone())),
             false => c.clone(),
         });
-        let sig = Sig { name: tag, module: own, params: Vec::new(), last: carries.clone().map(|ty| Param { name: Sym::of_static("v"), ty, rep: Rep::One, tail: false, literal: false }), result: ty.clone(), pure: true, doc: format!("The tag {t} of {written}."), wheres: Vec::new(), settles: Default::default() };
+        let sig = Sig { name: tag, module: own, params: Vec::new(), last: carries.clone().map(|ty| Param { name: Sym::V, ty, rep: Rep::One, tail: false, literal: false }), result: ty.clone(), pure: true, doc: format!("The tag {t} of {written}.").into(), wheres: Vec::new(), settles: Default::default() };
         let id = tag;
         let some = carries.is_some();
         let key = format!("tag {t} {sig:?}");
@@ -660,7 +660,7 @@ impl<'a> super::elab::Elab<'a> {
             let body = super::defs::renamed(&super::elab::seq_of(steps), renamed)?;
             self.values.truncate(values);
             self.fns.truncate(fns);
-            let name = p.tag.as_ref().map_or(Sym::of_static("_"), |(_, a, i)| a.tags[*i].name);
+            let name = p.tag.as_ref().map_or(Sym::UNDERSCORE, |(_, a, i)| a.tags[*i].name);
             params.push(Param { name, ty: on.map_or(r.clone(), |t| Ty::func(t, r.clone())), rep: Rep::One, tail: false, literal: false });
             shape.push((p.tag.as_ref().map(|(_, a, i)| a.tags[*i].name), form, p.text.clone(), binds));
             out.push(body);
@@ -671,7 +671,7 @@ impl<'a> super::elab::Elab<'a> {
             return Err(format!("the branch {} of case gives no value, where the others give one", shape[k].2));
         }
         let idle = default && missing.is_empty();
-        let x = Param { name: "x".into(), ty: alias.ty.clone(), rep: Rep::One, tail: false, literal: false };
+        let x = Param { name: Sym::X, ty: alias.ty.clone(), rep: Rep::One, tail: false, literal: false };
         let (last, result) = match nothing {
             true => {
                 params.push(x);
@@ -679,7 +679,7 @@ impl<'a> super::elab::Elab<'a> {
             }
             false => (Some(x), r),
         };
-        let sig = Sig { name: Sym::of_static("case"), module: Sym::default(), params, last, result, pure: true, doc: String::new(), wheres: Vec::new(), settles: Default::default() };
+        let sig = Sig { name: Sym::CASE, module: Sym::EMPTY, params, last, result, pure: true, doc: super::types::no_doc(), wheres: Vec::new(), settles: Default::default() };
         let key = format!("case {sig:?} {shape:?} {idle}");
         let branches = shape.into_iter().map(|(tag, form, pat, binds)| Branch { tag, form, pat, binds }).collect();
         let cases = Arc::new(Cases { branches, nothing, idle });

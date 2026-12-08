@@ -14,8 +14,7 @@ pub const PROGRAM: &str = "program";
 
 /// The name with no text, the module of a name that has none.
 pub(crate) fn none() -> Sym {
-    static E: std::sync::LazyLock<Sym> = std::sync::LazyLock::new(|| Sym::of_static(""));
-    *E
+    Sym::EMPTY
 }
 
 /// The modules every program opens: those the installed libraries open, in their order.
@@ -31,7 +30,7 @@ pub struct Space {
     pub opened: Vec<Sym>,
     /// Each module read, the key of its source (a file, or a source the host registers) and
     /// how the import wrote it.
-    pub loaded: Vec<(Sym, String, String)>,
+    pub loaded: std::sync::Arc<Vec<(Sym, String, String)>>,
     /// Each import: the module whose text writes it, then the module it reads.
     pub reads: Vec<(Sym, Sym)>,
     /// For each name a `def`, `let` or variable defines, the modules it is defined in; shared
@@ -149,7 +148,7 @@ impl Default for Space {
         Space {
             own: none(),
             opened: Vec::new(),
-            loaded: Vec::new(),
+            loaded: Default::default(),
             reads: Vec::new(),
             defined: Default::default(),
             types: Default::default(),
@@ -219,16 +218,16 @@ impl Space {
     }
 
     /// The declarations of `sym` the item read sees, written prefix where `prefix`.
-    fn seen_decls<'a>(&'a self, sym: &'a str, prefix: bool, at: Place) -> impl Iterator<Item = &'a Declared> {
+    fn seen_decls(&self, sym: Sym, prefix: bool, at: Place) -> impl Iterator<Item = &Declared> {
         self.declared.iter().filter(move |d| d.sym == sym && (d.fixity.assoc == Assoc::Prefix) == prefix && self.visible().any(|m| self.declares_here(d, m, at)))
     }
 
     /// The grouping and level of the operator written `w` (`M.SYM`: its module's declaration)
     /// where the item read stands; `None` where no declaration of it is seen there.
-    pub(crate) fn fixity_here(&self, w: &str, prefix: bool) -> Result<Option<Fixity>, String> {
-        if let Some((m, sym)) = qualified(w) {
-            if !self.is_loaded_text(m) && self.own != m {
-                return Err(super::warn::unknown(format!("no module {m}"), m, self.modules().map(Sym::as_str)));
+    pub(crate) fn fixity_here(&self, w: Sym, prefix: bool) -> Result<Option<Fixity>, String> {
+        if let Some((m, sym)) = split_sym(w) {
+            if !self.is_loaded(m) && self.own != m {
+                return Err(super::warn::unknown(format!("no module {m}"), &m, self.modules().map(Sym::as_str)));
             }
             return Ok(self.declared.iter().find(|d| d.module == m && d.sym == sym && (d.fixity.assoc == Assoc::Prefix) == prefix).map(|d| d.fixity));
         }
@@ -236,14 +235,14 @@ impl Space {
         match (seen.next(), seen.next()) {
             (Some(d), None) => Ok(Some(d.fixity)),
             (None, _) => Ok(None),
-            (Some(a), Some(b)) => Err(twice(w, a, b)),
+            (Some(a), Some(b)) => Err(twice(&w, a, b)),
         }
     }
 
     /// The grouping and level of the operator `n` of the module `m`, as printing writes its
     /// calls: the declaration of its symbol seen here, else its module's.
     pub(crate) fn fixity(&self, m: Sym, n: &str, prefix: bool) -> Option<Fixity> {
-        let sym = super::lexer::written_name(n);
+        let sym = Sym::find(super::lexer::written_name(n))?;
         self.seen_decls(sym, prefix, (usize::MAX, 0)).next().or_else(|| self.declared.iter().find(|d| d.module == m && d.sym == sym && (d.fixity.assoc == Assoc::Prefix) == prefix)).map(|d| d.fixity)
     }
 
@@ -254,7 +253,7 @@ impl Space {
         let item = self.next_item();
         for &sym in syms {
             let new = Declared { module: self.own, sym, fixity, at: self.at, item };
-            if let Some(d) = self.seen_decls(&sym, prefix, self.at).next() {
+            if let Some(d) = self.seen_decls(sym, prefix, self.at).next() {
                 return Err(twice(&sym, d, &new));
             }
             std::sync::Arc::make_mut(&mut self.declared).push(new);
@@ -268,7 +267,7 @@ impl Space {
         let at = self.at;
         for d in self.declared.iter().filter(|d| d.module == m) {
             let prefix = d.fixity.assoc == Assoc::Prefix;
-            if let Some(o) = self.seen_decls(&d.sym, prefix, at).find(|o| o.module != m) {
+            if let Some(o) = self.seen_decls(d.sym, prefix, at).find(|o| o.module != m) {
                 return Err(twice(&d.sym, o, d));
             }
         }
@@ -326,7 +325,7 @@ impl Space {
 
     /// Whether the module `m` has the name `n`: a built-in declared there, or a definition.
     pub fn has(&self, m: Sym, n: Sym) -> bool {
-        self.defined.get(&n).is_some_and(|ms| ms.contains(&m)) || self.is_loaded(m) && super::builtins::modules_of(&n).iter().any(|b| m == *b)
+        self.defined.get(&n).is_some_and(|ms| ms.contains(&m)) || self.is_loaded(m) && super::builtins::modules_of(n).contains(&m)
     }
 
     /// Records that the module `m` defines `n`.
@@ -430,9 +429,9 @@ impl Space {
     /// The modules seen here that have `n`.
     fn having(&self, n: Sym) -> impl Iterator<Item = Sym> + '_ {
         let defined = self.defined.get(&n).map_or(&[][..], Vec::as_slice);
-        let built = super::builtins::modules_of(&n);
+        let built = super::builtins::modules_of(n);
         let any = !defined.is_empty() || !built.is_empty();
-        self.visible().filter(move |m| any && (defined.contains(m) || built.iter().any(|b| *m == *b) && self.is_loaded(*m)))
+        self.visible().filter(move |m| any && (defined.contains(m) || built.contains(m) && self.is_loaded(*m)))
     }
 
     /// Whether a module seen here has `n`.
@@ -518,7 +517,7 @@ impl Space {
         {
             return Some(format!("{n} is not opened: write {m}.{n}"));
         }
-        let m = super::builtins::modules_of(n).iter().find(|m| !self.is_loaded_text(m))?;
+        let m = super::builtins::modules_of(Sym::find(n)?).iter().find(|m| !self.is_loaded(**m))?;
         Some(format!("{n} is {m}.{n}, which this program does not import: (import \"{m}\")"))
     }
 }
@@ -549,7 +548,15 @@ pub fn qualified(w: &str) -> Option<(&str, &str)> {
 
 /// The module and name of the name `w` written `M.n` (`qualified`).
 pub(crate) fn split_sym(w: Sym) -> Option<(Sym, Sym)> {
-    qualified(&w).map(|(m, n)| (Sym::of(m), Sym::of(n)))
+    thread_local! {
+        static SPLIT: std::cell::RefCell<super::hash::FastMap<Sym, Option<(Sym, Sym)>>> = Default::default();
+    }
+    if let Some(s) = SPLIT.with_borrow(|t| t.get(&w).copied()) {
+        return s;
+    }
+    let s = qualified(&w).map(|(m, n)| (Sym::of(m), Sym::of(n)));
+    SPLIT.with_borrow_mut(|t| t.insert(w, s));
+    s
 }
 
 /// `m.n` written out, for the declarations whose names are texts.

@@ -56,8 +56,8 @@ impl Compiled {
             out.extend(uses.idle_assign.iter().map(|t| format!("{name}: {} {t} is bound and never read", uses.kind_text(t))));
             out.extend(uses.reassigned.iter().map(|v| format!("{name}: {v} is assigned again before anything reads it")));
             out.extend(uses.dropping.iter().map(|v| format!("{name}: {v} does not read the previous step's output, which is dropped")));
-            let full = super::sym::Full::find(name);
-            let params = self.defs.iter().find(|d| full == Some(d.full())).map_or_else(Vec::new, |d| d.bound());
+            let n = super::sym::Sym::find(name);
+            let params = self.defs.iter().rfind(|d| Some(d.name) == n).map_or_else(Vec::new, |d| d.bound());
             let locals = uses.bound.iter().filter(|r| !params.iter().any(|p| **r == *p) && own(r));
             let mut locals: Vec<(&str, &Name)> = locals.map(|r| (r.written(), r)).collect();
             locals.sort_by(|a, b| a.0.cmp(b.0).then_with(|| a.1.to_string().cmp(&b.1.to_string())));

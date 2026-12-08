@@ -16,8 +16,8 @@ impl Lines for Given {
         self.inputs.next().unwrap_or(Input::End)
     }
 
-    fn names(&mut self, names: Vec<String>) {
-        self.names.push(names);
+    fn names(&mut self, names: &dyn Fn() -> Vec<String>) {
+        self.names.push(names());
     }
 }
 
