@@ -252,8 +252,8 @@ fn lines() -> Box<dyn Lines> {
 /// Whether the items `text` continue on the next line: a parenthesis open, or a last line
 /// that ends in `|>`.
 pub(crate) fn open(text: &str) -> bool {
-    let depth: i32 = text.lines().map(|l| crate::lexer::depth_of(crate::lexer::code_part(l))).sum();
-    let last = text.lines().map(|l| crate::lexer::code_part(l).trim()).rfind(|l| !l.is_empty());
+    let depth: i32 = text.lines().map(|l| crate::parse::lexer::depth_of(crate::parse::lexer::code_part(l))).sum();
+    let last = text.lines().map(|l| crate::parse::lexer::code_part(l).trim()).rfind(|l| !l.is_empty());
     depth > 0 || last.is_some_and(|l| l.ends_with("|>"))
 }
 

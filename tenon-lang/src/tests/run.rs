@@ -1,5 +1,5 @@
-use crate::run::*;
-use crate::source::Program;
+use crate::interp::run::*;
+use crate::parse::source::Program;
 use crate::Compiled;
 
 fn passes(source: &str) -> Compiled {

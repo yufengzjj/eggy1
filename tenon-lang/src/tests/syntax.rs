@@ -1,9 +1,9 @@
 //! The syntax trees programs read to, with std's functions and `table`'s.
 
-use crate::ast::{Fun, Holds, Lit, Pipe, Slot, op_of, show};
-use crate::lexer::{Tok, lex};
-use crate::program::Compiled;
-use crate::source::Program;
+use crate::sema::ast::{Fun, Holds, Lit, Pipe, Slot, op_of, show};
+use crate::parse::lexer::{Tok, lex};
+use crate::sema::program::Compiled;
+use crate::parse::source::Program;
 use crate::types::Ty;
 use std::sync::Arc;
 
@@ -39,18 +39,18 @@ fn word(n: u64) -> Pipe {
 /// The string literal of content `s` as the program `c` converts it.
 fn text(c: &Compiled, s: &str) -> Pipe {
     let id = c.globals.literals.iter().position(|l| &*l.text == s).expect("a literal");
-    Pipe::Lit(Lit::Conv(id, Ty::parse("text").unwrap(), crate::lexer::quoted(s).as_str().into()))
+    Pipe::Lit(Lit::Conv(id, Ty::parse("text").unwrap(), crate::parse::lexer::quoted(s).as_str().into()))
 }
 
 /// The built-in `name` applied to `args`.
 fn app(name: &str, args: Vec<Pipe>) -> Pipe {
-    let b = crate::builtins::builtin(crate::sym::Full::of_text(name)).unwrap_or_else(|| panic!("no built-in {name}"));
+    let b = crate::host::builtins::builtin(crate::sym::Full::of_text(name)).unwrap_or_else(|| panic!("no built-in {name}"));
     Pipe::App(Fun::Builtin(b), args.into())
 }
 
 /// The call of the built-in the operator `o` names with the operands `args`.
 fn op(o: &str, args: Vec<Pipe>) -> Pipe {
-    Pipe::App(Fun::Builtin(crate::names::builtin(crate::sym::Sym::of(o)).unwrap()), args.into())
+    Pipe::App(Fun::Builtin(crate::parse::names::builtin(crate::sym::Sym::of(o)).unwrap()), args.into())
 }
 
 /// The value variable `n` bound to `p`.
@@ -60,7 +60,7 @@ fn bind(n: &str, p: Pipe) -> Pipe {
 
 /// The position of the global variable `program.NAME`.
 fn global(c: &Compiled, name: &str) -> usize {
-    c.in_names(|| crate::vars::var_index(crate::sym::Sym::of(name))).unwrap_or_else(|| panic!("no variable {name}"))
+    c.in_names(|| crate::interp::vars::var_index(crate::sym::Sym::of(name))).unwrap_or_else(|| panic!("no variable {name}"))
 }
 
 /// The steps of the sequence `p`.
@@ -98,7 +98,7 @@ fn inline_calls_run_in_place_where_that_is_the_same() {
     let s = "r = distinct |> (filter (id < (else 0 (index 0 r)))) |> (k 2 distinct) |> (k lim distinct) |> (two r distinct) |> (two r (r = distinct))";
     let (c, p) = probe(defs, "[num]", s).unwrap();
     let mut shown = Vec::new();
-    crate::defs::any(&p, false, &mut |q| {
+    crate::sema::defs::any(&p, false, &mut |q| {
         if let Some((call, args)) = q.call().filter(|(call, _)| call.def.inline) {
             let direct = call.direct(args).map_or("-".into(), |d| c.in_names(|| show(d)));
             shown.push(format!("{}: {direct}", call.def.name));
@@ -150,7 +150,7 @@ fn number_pipelines_and_written_last_parameters() {
 
 /// The operator `p` is a call of, as written, and its operands.
 fn op_written(p: &Pipe) -> Option<(String, Vec<Pipe>)> {
-    op_of(p).map(|(_, n, a)| (crate::lexer::written_name(&n).to_string(), a.to_vec()))
+    op_of(p).map(|(_, n, a)| (crate::parse::lexer::written_name(&n).to_string(), a.to_vec()))
 }
 
 #[test]
@@ -180,7 +180,7 @@ fn operators_nest_by_precedence() {
     assert_eq!(o, "&&");
     assert!(matches!(op_written(&outer[0]), Some((o, _)) if o == "&&"), "a chain nests to the left");
     assert_eq!(show(&p), "(filter (id > 1 && id < 3 && id != 2))");
-    assert!(probe("", "num", "(+ 1 2)").is_err() && crate::builtins::resolve(crate::sym::Full::of_text("+")).is_none(), "an operator is written infix only");
+    assert!(probe("", "num", "(+ 1 2)").is_err() && crate::host::builtins::resolve(crate::sym::Full::of_text("+")).is_none(), "an operator is written infix only");
 }
 
 #[test]
@@ -189,7 +189,7 @@ fn numbers_and_hyphens() {
     assert_eq!(steps(&p)[1], Pipe::assign(global(&c, "k"), op("-", vec![app("count", vec![]), app("count", vec![])])));
     assert_eq!(probe("k = 0", "(table num num)", "id |> (if (k-1 > count-count) id id)").unwrap().1, probe("k = 0", "(table num num)", "id |> (if (k - 1 > count - count) id id)").unwrap().1);
     let p = read("[num]", "(if 1 empty distinct distinct)");
-    let resolve = |n: &str| crate::builtins::resolve(crate::sym::Full::of_text(n)).unwrap();
+    let resolve = |n: &str| crate::host::builtins::resolve(crate::sym::Full::of_text(n)).unwrap();
     assert_eq!(p, app("if", vec![word(1), resolve("empty"), resolve("distinct"), app("distinct", vec![])]));
 }
 
@@ -197,7 +197,7 @@ fn numbers_and_hyphens() {
 fn a_slash_between_names_divides() {
     let toks = |s| lex(s).unwrap().into_iter().map(|t| t.tok).collect::<Vec<_>>();
     assert!(toks("semi_shapes") == [Tok::Name("semi_shapes")] && toks("a/b").len() == 3, "names have no /");
-    let spaced = |before, after| crate::lexer::Spacing { before, after };
+    let spaced = |before, after| crate::parse::lexer::Spacing { before, after };
     assert_eq!(toks("a+-b")[1], Tok::Sym("+-", spaced(false, false)), "a run of symbols is one token");
     assert_eq!(toks("x |> num.+. -y")[1..], [Tok::Pipe, Tok::Sym("num.+.", spaced(true, true)), Tok::Sym("-", spaced(true, false)), Tok::Name("y")]);
 }
@@ -235,7 +235,7 @@ fn list_assignments() {
     assert_eq!(list("t = ((filter id) |> distinct)"), bound("t", "(filter id) |> distinct"));
     assert_eq!(list("t = (filter id) |> distinct"), Pipe::Seq([bound("t", "(filter id)"), list("distinct")].into()));
     let p = list("u = distinct |> t = u |> distinct");
-    assert_eq!(steps(&p)[1], bind("t", crate::elab::list(crate::sym::Sym::of("u").into())), "t = u binds u's list");
+    assert_eq!(steps(&p)[1], bind("t", crate::sema::elab::list(crate::sym::Sym::of("u").into())), "t = u binds u's list");
     assert_eq!(list("t = distinct"), bound("t", "distinct"), "distinct after a list variable is the function");
     assert_eq!(list("t = (distinct |> (filter id))"), bound("t", "distinct |> (filter id)"));
     assert_eq!(list("t = (union id distinct)"), bound("t", "(union id distinct)"));

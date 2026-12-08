@@ -3,20 +3,20 @@
 //! variables.
 
 use super::error::Error;
-use super::eval::Cx;
-use super::run::Options;
-use super::step::{Cond, Step, Tail, TailParam};
+use crate::interp::eval::Cx;
+use crate::interp::run::Options;
+use crate::host::step::{Cond, Step, Tail, TailParam};
 use super::sym::Sym;
 use std::rc::Rc;
 use std::sync::Arc;
 
-pub use super::eval::{on_new_stack, stack_low};
+pub use crate::interp::eval::{on_new_stack, stack_low};
 
 /// `f` as a program's run: its output going where `options` say, the calls no deeper than
 /// its `max_depth`.
 pub fn run<R>(options: &Options, f: impl FnOnce(&Cx) -> Result<R, Error>) -> Result<R, Error> {
-    super::eval::with_output(options.output.clone(), || {
-        super::eval::clear_failed();
+    crate::interp::eval::with_output(options.output.clone(), || {
+        crate::interp::eval::clear_failed();
         f(&Cx::new(options.max_depth))
     })
 }
@@ -318,10 +318,10 @@ pub trait Same {
     fn same(&self, o: &Self) -> bool;
 }
 
-impl<T: super::value::Foreign> Same for T {
+impl<T: crate::host::value::Foreign> Same for T {
     #[inline]
     fn same(&self, o: &T) -> bool {
-        super::value::Foreign::same(self, o)
+        crate::host::value::Foreign::same(self, o)
     }
 }
 
@@ -618,49 +618,49 @@ impl WordCell {
 
 /// The global variable `i` of compiled code holding a number in the cell `cell`, as hosts
 /// read it (`Start::global`).
-pub const fn global(i: usize, cell: &'static std::thread::LocalKey<WordCell>) -> super::registry::Global {
-    super::registry::Global::compiled(i, cell)
+pub const fn global(i: usize, cell: &'static std::thread::LocalKey<WordCell>) -> crate::host::registry::Global {
+    crate::host::registry::Global::compiled(i, cell)
 }
 
 /// The global variable `i` of compiled code of any type without function values, read as a
 /// value by `read` and bound to one by `bind` (`Start::global`).
-pub const fn global_value(i: usize, read: fn() -> super::eval::Value, bind: fn(super::eval::Value)) -> super::registry::Global {
-    super::registry::Global::compiled_value(i, read, bind)
+pub const fn global_value(i: usize, read: fn() -> crate::interp::eval::Value, bind: fn(crate::interp::eval::Value)) -> crate::host::registry::Global {
+    crate::host::registry::Global::compiled_value(i, read, bind)
 }
 
 /// A compiled value as a run in process holds it, and back: what `Global` reads and
 /// binds of a global variable of compiled code.
 pub trait Conv: Sized {
-    fn value(&self) -> super::eval::Value;
-    fn of(v: &super::eval::Value) -> Self;
+    fn value(&self) -> crate::interp::eval::Value;
+    fn of(v: &crate::interp::eval::Value) -> Self;
 }
 
 impl Conv for f64 {
-    fn value(&self) -> super::eval::Value {
-        super::eval::Value::Float(*self)
+    fn value(&self) -> crate::interp::eval::Value {
+        crate::interp::eval::Value::Float(*self)
     }
-    fn of(v: &super::eval::Value) -> f64 {
-        <f64 as super::rep::Rep>::from_value(v)
+    fn of(v: &crate::interp::eval::Value) -> f64 {
+        <f64 as crate::host::rep::Rep>::from_value(v)
     }
 }
 
 impl Conv for f32 {
-    fn value(&self) -> super::eval::Value {
-        super::rep::Rep::into_value(*self)
+    fn value(&self) -> crate::interp::eval::Value {
+        crate::host::rep::Rep::into_value(*self)
     }
-    fn of(v: &super::eval::Value) -> f32 {
-        super::rep::Rep::from_value(v)
+    fn of(v: &crate::interp::eval::Value) -> f32 {
+        crate::host::rep::Rep::from_value(v)
     }
 }
 
 macro_rules! word_convs {
     ($($t:ty),*) => {$(
         impl Conv for $t {
-            fn value(&self) -> super::eval::Value {
-                super::eval::Value::Word(Word::word(*self))
+            fn value(&self) -> crate::interp::eval::Value {
+                crate::interp::eval::Value::Word(Word::word(*self))
             }
-            fn of(v: &super::eval::Value) -> $t {
-                Word::from_word(super::rep::word(v))
+            fn of(v: &crate::interp::eval::Value) -> $t {
+                Word::from_word(crate::host::rep::word(v))
             }
         }
     )*};
@@ -669,65 +669,65 @@ macro_rules! word_convs {
 word_convs!(u64, u8, u16, u32, i8, i16, i32, i64);
 
 impl Conv for Arc<str> {
-    fn value(&self) -> super::eval::Value {
-        super::eval::Value::Str(Rc::new(self.clone()))
+    fn value(&self) -> crate::interp::eval::Value {
+        crate::interp::eval::Value::Str(Rc::new(self.clone()))
     }
-    fn of(v: &super::eval::Value) -> Arc<str> {
-        <Arc<str> as super::rep::Rep>::from_value(v)
+    fn of(v: &crate::interp::eval::Value) -> Arc<str> {
+        <Arc<str> as crate::host::rep::Rep>::from_value(v)
     }
 }
 
 impl Conv for () {
-    fn value(&self) -> super::eval::Value {
-        super::eval::Value::Nothing
+    fn value(&self) -> crate::interp::eval::Value {
+        crate::interp::eval::Value::Nothing
     }
-    fn of(_: &super::eval::Value) {}
+    fn of(_: &crate::interp::eval::Value) {}
 }
 
-impl<T: super::value::Foreign + Clone> Conv for T {
-    fn value(&self) -> super::eval::Value {
-        super::rep::Rep::into_value(self.clone())
+impl<T: crate::host::value::Foreign + Clone> Conv for T {
+    fn value(&self) -> crate::interp::eval::Value {
+        crate::host::rep::Rep::into_value(self.clone())
     }
-    fn of(v: &super::eval::Value) -> T {
-        super::rep::Rep::from_value(v)
+    fn of(v: &crate::interp::eval::Value) -> T {
+        crate::host::rep::Rep::from_value(v)
     }
 }
 
 impl<T: Conv> Conv for Vec<T> {
-    fn value(&self) -> super::eval::Value {
-        super::eval::Value::Seq(Rc::new(self.iter().map(Conv::value).collect::<Vec<_>>().into()))
+    fn value(&self) -> crate::interp::eval::Value {
+        crate::interp::eval::Value::Seq(Rc::new(self.iter().map(Conv::value).collect::<Vec<_>>().into()))
     }
-    fn of(v: &super::eval::Value) -> Vec<T> {
+    fn of(v: &crate::interp::eval::Value) -> Vec<T> {
         v.elems().iter().map(T::of).collect()
     }
 }
 
 impl<T: Conv> Conv for Option<T> {
-    fn value(&self) -> super::eval::Value {
-        super::eval::Value::opt(self.as_ref().map(Conv::value))
+    fn value(&self) -> crate::interp::eval::Value {
+        crate::interp::eval::Value::opt(self.as_ref().map(Conv::value))
     }
-    fn of(v: &super::eval::Value) -> Option<T> {
+    fn of(v: &crate::interp::eval::Value) -> Option<T> {
         v.as_some().map(T::of)
     }
 }
 
 impl<T: Conv> Conv for Rc<T> {
-    fn value(&self) -> super::eval::Value {
+    fn value(&self) -> crate::interp::eval::Value {
         (**self).value()
     }
-    fn of(v: &super::eval::Value) -> Rc<T> {
+    fn of(v: &crate::interp::eval::Value) -> Rc<T> {
         Rc::new(T::of(v))
     }
 }
 
 impl<T: Conv> Conv for Carried<T> {
-    fn value(&self) -> super::eval::Value {
+    fn value(&self) -> crate::interp::eval::Value {
         if stack_low() {
             return on_new_stack(|| self.value());
         }
         (**self).value()
     }
-    fn of(v: &super::eval::Value) -> Carried<T> {
+    fn of(v: &crate::interp::eval::Value) -> Carried<T> {
         if stack_low() {
             return on_new_stack(|| Carried::of(v));
         }
@@ -738,12 +738,12 @@ impl<T: Conv> Conv for Carried<T> {
 macro_rules! conv_tuples {
     ($(($($a:ident $k:tt),*)),*) => {$(
         impl<$($a: Conv),*> Conv for ($($a,)*) {
-            fn value(&self) -> super::eval::Value {
-                super::eval::Value::Tuple(Rc::new(vec![$(self.$k.value()),*].into()))
+            fn value(&self) -> crate::interp::eval::Value {
+                crate::interp::eval::Value::Tuple(Rc::new(vec![$(self.$k.value()),*].into()))
             }
-            fn of(v: &super::eval::Value) -> Self {
+            fn of(v: &crate::interp::eval::Value) -> Self {
                 match v {
-                    super::eval::Value::Tuple(vs) => ($($a::of(&vs[$k]),)*),
+                    crate::interp::eval::Value::Tuple(vs) => ($($a::of(&vs[$k]),)*),
                     _ => unreachable!("a tuple, which the check gives"),
                 }
             }
@@ -806,14 +806,14 @@ impl<T> Drop for Carried<T> {
 }
 
 /// The value of a sum's tag `tag` carrying `carried` (`Conv` of a compiled sum).
-pub fn sum_value(tag: Sym, carried: Option<super::eval::Value>) -> super::eval::Value {
-    super::eval::Value::Sum(tag, carried.map(|v| Rc::new(v.into())))
+pub fn sum_value(tag: Sym, carried: Option<crate::interp::eval::Value>) -> crate::interp::eval::Value {
+    crate::interp::eval::Value::Sum(tag, carried.map(|v| Rc::new(v.into())))
 }
 
 /// The tag of the value of a sum `v` and the value it carries.
-pub fn sum_parts(v: &super::eval::Value) -> (Sym, Option<&super::eval::Value>) {
+pub fn sum_parts(v: &crate::interp::eval::Value) -> (Sym, Option<&crate::interp::eval::Value>) {
     match v {
-        super::eval::Value::Sum(t, c) => (*t, c.as_deref().map(|v| &**v)),
+        crate::interp::eval::Value::Sum(t, c) => (*t, c.as_deref().map(|v| &**v)),
         _ => unreachable!("a value of a sum, which the check gives"),
     }
 }
@@ -845,30 +845,30 @@ impl<const N: usize> Tags<N> {
 /// Runs the `on_start` of each library installed, the global variables hosts read being
 /// `globals`.
 pub fn start<const N: usize>(globals: &'static Globals<N>) {
-    if super::registry::starts() {
-        super::registry::start_compiled(globals.all());
+    if crate::host::registry::starts() {
+        crate::host::registry::start_compiled(globals.all());
     }
 }
 
 /// The global variables of compiled code that hosts read, by module and name, their full names
 /// interned once per process.
 pub struct Globals<const N: usize> {
-    named: [(&'static str, &'static str, super::registry::Global); N],
-    full: std::sync::OnceLock<[(super::sym::Full, super::registry::Global); N]>,
+    named: [(&'static str, &'static str, crate::host::registry::Global); N],
+    full: std::sync::OnceLock<[(super::sym::Full, crate::host::registry::Global); N]>,
 }
 
 impl<const N: usize> Globals<N> {
-    pub const fn new(named: [(&'static str, &'static str, super::registry::Global); N]) -> Globals<N> {
+    pub const fn new(named: [(&'static str, &'static str, crate::host::registry::Global); N]) -> Globals<N> {
         Globals { named, full: std::sync::OnceLock::new() }
     }
 
     /// Each variable by its full name.
-    pub fn all(&self) -> &[(super::sym::Full, super::registry::Global)] {
+    pub fn all(&self) -> &[(super::sym::Full, crate::host::registry::Global)] {
         self.full.get_or_init(|| self.named.map(|(m, n, g)| (super::sym::Full::new(Sym::of_static(m), Sym::of_static(n)), g)))
     }
 
     /// The variable of full name `full`, as `Start::global` gives it.
-    pub fn get(&self, full: super::sym::Full) -> Option<super::registry::Global> {
+    pub fn get(&self, full: super::sym::Full) -> Option<crate::host::registry::Global> {
         match self.full.get() {
             Some(all) => all.iter().find(|(f, _)| *f == full).map(|(_, g)| *g),
             None => self.named.iter().find(|(m, n, _)| full.module() == *m && full.name() == *n).map(|(.., g)| *g),

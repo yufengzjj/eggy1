@@ -2,13 +2,13 @@
 //! tests of such types: their reading, printing, inference and errors.
 
 use crate::Value;
-use crate::builtins::shown;
+use crate::host::builtins::shown;
 use crate::error::Error;
 use crate::std::io::Show;
 use crate::std::num::Eq;
-use crate::run::{Options, run};
+use crate::interp::run::{Options, run};
 use crate::types::Ty;
-use crate::value::Foreign;
+use crate::host::value::Foreign;
 use crate::{Cx, Library, RunDict};
 use crate::typed;
 use std::rc::Rc;
@@ -181,7 +181,7 @@ fn types_with_parameters_read_and_print() {
 #[test]
 fn declarations_with_parameters() {
     super::install();
-    let get = crate::builtins::get(crate::sym::Full::of_text("table.get")).unwrap();
+    let get = crate::host::builtins::get(crate::sym::Full::of_text("table.get")).unwrap();
     assert_eq!(get.decl(), "(extern @pure (get k:a t:(table a b)) b? where a: eq)");
     let t = crate::types::foreign_types().iter().find(|t| t.name == "table").unwrap();
     assert_eq!((t.decl(), t.module.as_str()), ("(foreign (table k v) obj)".to_string(), "table"));

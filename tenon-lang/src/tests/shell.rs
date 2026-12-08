@@ -1,6 +1,6 @@
 //! The loop of `tenon repl` driven by lines given in advance, and its line editor's completion.
 
-use crate::session::Session;
+use crate::interp::session::Session;
 use crate::shell::{Input, Lines, session_loop};
 
 /// The inputs in order, then the end; the names `Tab` would complete after each item.

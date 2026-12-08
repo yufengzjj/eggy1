@@ -2,10 +2,10 @@
 //! once what holds it is dropped. Each test runs on a thread of its own, whose counts
 //! (`crate::live`) no other test changes.
 
-use crate::live::{Kind, counts};
-use crate::run::{Options, execute};
-use crate::session::Session;
-use crate::source::Program;
+use crate::interp::live::{Kind, counts};
+use crate::interp::run::{Options, execute};
+use crate::interp::session::Session;
+use crate::parse::source::Program;
 
 const PROGRAM: &str = r#"
 (def @junction (apply step x) (step x))
@@ -122,7 +122,7 @@ fn the_definitions_and_implementations_of_a_program_go_with_it() {
         p.read(program("d")).unwrap();
         let (c, _) = p.finish().unwrap();
         execute(&c, &Options::default()).unwrap();
-        let own = |d: &&std::sync::Arc<crate::defs::Def>| d.module == "program";
+        let own = |d: &&std::sync::Arc<crate::sema::defs::Def>| d.module == "program";
         let defs: Vec<_> = c.defs.iter().filter(own).map(std::sync::Arc::downgrade).collect();
         let impls: Vec<_> = c.globals.space.impls.iter().filter(|i| i.module == "program").map(std::sync::Arc::downgrade).collect();
         assert!(defs.len() >= 8 && impls.len() >= 5, "{} defs, {} impls", defs.len(), impls.len());
@@ -139,10 +139,10 @@ fn libraries_of_other_texts_are_kept_a_few_at_a_time() {
     std::fs::create_dir_all(&dir).unwrap();
     let lib = dir.join("lib.tn");
     let path = lib.display().to_string().replace('\\', "/");
-    for i in 0..3 * crate::source::LIBRARIES_KEPT {
+    for i in 0..3 * crate::parse::source::LIBRARIES_KEPT {
         std::fs::write(&lib, format!("(def (plus x) x + {i})\n")).unwrap();
         assert_eq!(compile_and_run(&format!("(import \"{path}\")\n(plus 1)")), (i + 1).to_string());
-        assert!(crate::source::libraries_kept() <= crate::source::LIBRARIES_KEPT);
+        assert!(crate::parse::source::libraries_kept() <= crate::parse::source::LIBRARIES_KEPT);
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }

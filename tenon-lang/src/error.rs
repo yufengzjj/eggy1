@@ -18,7 +18,7 @@ impl Error {
     /// Records it as the error of the run under way, for a nested run that cannot return it:
     /// every later step of the run gives it.
     pub fn fail(&self) {
-        super::eval::fail(self)
+        crate::interp::eval::fail(self)
     }
 }
 

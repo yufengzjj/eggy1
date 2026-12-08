@@ -1,9 +1,9 @@
 //! What the nodes and functions of the IR are written as, made from their source terms only
 //! where it is read (an error, `dump`, the Rust a program is compiled to).
 
-use crate::ast::{self, Pipe};
-use crate::defs::Def;
-use crate::vars::Parsed;
+use crate::sema::ast::{self, Pipe};
+use crate::sema::defs::Def;
+use crate::interp::vars::Parsed;
 use std::sync::{Arc, OnceLock};
 
 /// The text of a term, empty by default.
@@ -109,8 +109,8 @@ impl Names {
         }
         let _back = Back(ENTERED.with(|e| e.replace(me)));
         match self.lent.try_lock() {
-            Ok(mut p) => crate::vars::parsing(&mut p, f),
-            Err(_) => crate::vars::parsing(&mut self.parsed.clone(), f),
+            Ok(mut p) => crate::interp::vars::parsing(&mut p, f),
+            Err(_) => crate::interp::vars::parsing(&mut self.parsed.clone(), f),
         }
     }
 }

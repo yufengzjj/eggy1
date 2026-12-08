@@ -1,10 +1,10 @@
 use crate::Library;
-use crate::builtins::*;
+use crate::host::builtins::*;
 use crate::typed;
 use crate::types::Ty;
 
 fn get(name: &str) -> Option<SigOf> {
-    crate::builtins::get(crate::sym::Full::of_text(name))
+    crate::host::builtins::get(crate::sym::Full::of_text(name))
 }
 
 #[test]
@@ -24,7 +24,7 @@ fn declarations() {
     assert_eq!(get("union").unwrap().each(), None);
     assert!(get("assert").unwrap().gives_nothing());
     assert!(get("load").is_none() && get("main").is_none());
-    assert!(get(&crate::lexer::prefix_sym(crate::sym::Sym::of("!"))).unwrap().is_op() && get("!").is_none() && get("&&").is_none());
+    assert!(get(&crate::parse::lexer::prefix_sym(crate::sym::Sym::of("!"))).unwrap().is_op() && get("!").is_none() && get("&&").is_none());
     assert_eq!(all().iter().filter(|s| s.is_op()).map(|s| s.to_string()).collect::<Vec<_>>(), ["@prefix (! a:num) num"]);
     assert_eq!(get("num.==").unwrap().to_string(), "(== x:a y:a) num where a: eq");
     assert!(all().iter().all(|s| !s.doc.is_empty()));
@@ -239,7 +239,7 @@ fn structural_marks_that_do_not_fit() {
         ("(trait (sized a) (size_of x:a) num)\n(impl @structural (sized num) (def (size_of x) x))", "(impl (sized num)): @structural marks an implementation of a trait @equality or @display"),
         ("(type thing <p | q>)\n(impl @fast (eq thing) (def (== x y) 1))", "(impl (eq thing)): unknown attribute @fast; known: @structural"),
     ] {
-        let e = crate::run::run(source, &crate::run::Options::default()).err().map(|e| e.to_string()).unwrap_or_default();
+        let e = crate::interp::run::run(source, &crate::interp::run::Options::default()).err().map(|e| e.to_string()).unwrap_or_default();
         assert!(e.contains(msg), "{source}: {e}");
     }
 }
@@ -285,10 +285,10 @@ fn foreign_declarations_and_literals() {
 /// its module where no library opens it.
 fn sample(s: &crate::types::Sig) -> String {
     let nums = vec![Ty::parse("num").unwrap(); s.vars() as usize];
-    let ty = |p: &crate::types::Param| crate::sums::subst(&p.ty, &nums);
+    let ty = |p: &crate::types::Param| crate::types::sums::subst(&p.ty, &nums);
     let mut params: Vec<String> = s.params.iter().enumerate().map(|(i, p)| format!("a{i}:{}", ty(p))).collect();
     let args: Vec<String> = (0..params.len()).map(|i| format!("a{i}")).collect();
-    let name = crate::names::shown(s.module, s.name);
+    let name = crate::parse::names::shown(s.module, s.name);
     let call = match (s.is_op(), &args[..]) {
         (true, [a]) => format!("{name}{a}"),
         (true, [a, b]) => format!("({a} {name} {b})"),
@@ -302,7 +302,7 @@ fn sample(s: &crate::types::Sig) -> String {
         }
         None => call,
     };
-    let import = match crate::registry::installed().opened().contains(&s.module) {
+    let import = match crate::host::registry::installed().opened().contains(&s.module) {
         true => String::new(),
         false => format!("(import @qualified \"{}\")\n", s.module),
     };
@@ -317,7 +317,7 @@ fn every_builtin_parses_to_its_application() {
         let c = super::syntax::compiled(&def).unwrap_or_else(|e| panic!("{def}: {e}"));
         let d = c.defs.iter().rev().find(|d| d.is("program.probe")).unwrap();
         match &*d.pipeline {
-            crate::ast::Pipe::App(crate::ast::Fun::Builtin(b), _) => assert_eq!(b.sig.full(), s.full(), "{def}"),
+            crate::sema::ast::Pipe::App(crate::sema::ast::Fun::Builtin(b), _) => assert_eq!(b.sig.full(), s.full(), "{def}"),
             p => panic!("{def}: {p:?}"),
         }
     }

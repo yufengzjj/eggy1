@@ -203,8 +203,8 @@ fn conv(m: &mut Mono, c: &mut Conv, ty: &dyn Fn(&Ty) -> Ty, dict: &dyn Fn(&DictE
 
 /// `d` with the dictionaries of the constraints of the function it is in put in place.
 fn put_dicts(d: &DictExpr, given: &[DictExpr]) -> DictExpr {
-    if crate::eval::stack_low() {
-        return crate::eval::on_new_stack(|| put_dicts(d, given));
+    if crate::interp::eval::stack_low() {
+        return crate::interp::eval::on_new_stack(|| put_dicts(d, given));
     }
     match d {
         DictExpr::Param(k) => given.get(*k as usize).cloned().unwrap_or(DictExpr::Param(*k)),
@@ -214,8 +214,8 @@ fn put_dicts(d: &DictExpr, given: &[DictExpr]) -> DictExpr {
 }
 
 fn depth(t: &Ty) -> usize {
-    if crate::eval::stack_low() {
-        return crate::eval::on_new_stack(|| depth(t));
+    if crate::interp::eval::stack_low() {
+        return crate::interp::eval::on_new_stack(|| depth(t));
     }
     match t {
         Ty::Fn(a, b) => 1 + depth(a).max(depth(b)),
@@ -228,8 +228,8 @@ fn depth(t: &Ty) -> usize {
 
 /// `f` on each right side in `b`, in the blocks inside them too.
 pub(super) fn each_rhs_mut(b: &mut Block, f: &mut dyn FnMut(&mut Rhs)) {
-    if crate::eval::stack_low() {
-        return crate::eval::on_new_stack(|| each_rhs_mut(b, f));
+    if crate::interp::eval::stack_low() {
+        return crate::interp::eval::on_new_stack(|| each_rhs_mut(b, f));
     }
     for s in &mut b.stmts {
         if let StmtKind::Let(_, r) | StmtKind::Do(r) = &mut s.kind {

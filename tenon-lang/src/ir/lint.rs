@@ -66,8 +66,8 @@ impl Reads {
     }
 
     fn block(&mut self, b: &Block, parent: Option<(usize, usize)>) {
-        if crate::eval::stack_low() {
-            return crate::eval::on_new_stack(|| self.block(b, parent));
+        if crate::interp::eval::stack_low() {
+            return crate::interp::eval::on_new_stack(|| self.block(b, parent));
         }
         let id = std::ptr::from_ref(b) as usize;
         if let Some(p) = parent {
@@ -261,8 +261,8 @@ impl Lint<'_> {
     }
 
     fn block(&self, b: &Block, defined: &mut Defined, loops: &mut bool, scope: Scope) -> R {
-        if crate::eval::stack_low() {
-            return crate::eval::on_new_stack(|| self.block(b, defined, loops, scope));
+        if crate::interp::eval::stack_low() {
+            return crate::interp::eval::on_new_stack(|| self.block(b, defined, loops, scope));
         }
         for (i, s) in b.stmts.iter().enumerate() {
             if let Some(n) = s.keep {
@@ -353,7 +353,7 @@ impl Lint<'_> {
                 }
                 self.builtin(b)?
             }
-            Rhs::Same(..) => Some(crate::traits::core(crate::traits::Core::Eq).ok_or("== without a trait @equality")?.methods[0].sig.result.clone()),
+            Rhs::Same(..) => Some(crate::types::traits::core(crate::types::traits::Core::Eq).ok_or("== without a trait @equality")?.methods[0].sig.result.clone()),
             Rhs::Method(m) => self.method(m)?,
             Rhs::Case(c) => {
                 if self.atom_ty(&c.on).sum().is_none() {
@@ -409,7 +409,7 @@ impl Lint<'_> {
     /// its result.
     fn builtin(&self, b: &BuiltinCall) -> Result<Option<Ty>, String> {
         let Some(id) = b.callee.id else { return Ok(None) };
-        let sig = crate::registry::installed().builtins()[id].sig;
+        let sig = crate::host::registry::installed().builtins()[id].sig;
         if b.types.len() != sig.vars() as usize {
             return Err(format!("{} takes {} types, given {}", b.callee.name, sig.vars(), b.types.len()));
         }
@@ -628,8 +628,8 @@ enum Scope {
 }
 
 fn concrete_dict(d: &DictExpr) -> R {
-    if crate::eval::stack_low() {
-        return crate::eval::on_new_stack(|| concrete_dict(d));
+    if crate::interp::eval::stack_low() {
+        return crate::interp::eval::on_new_stack(|| concrete_dict(d));
     }
     match d {
         DictExpr::Param(_) => Err("a dictionary parameter after mono".into()),
@@ -639,8 +639,8 @@ fn concrete_dict(d: &DictExpr) -> R {
 
 /// Whether `a` and `b` agree; before `mono` a variable past the signature's agrees with any type.
 fn agree(a: &Ty, b: &Ty, mono: bool) -> bool {
-    if crate::eval::stack_low() {
-        return crate::eval::on_new_stack(|| agree(a, b, mono));
+    if crate::interp::eval::stack_low() {
+        return crate::interp::eval::on_new_stack(|| agree(a, b, mono));
     }
     match (a, b) {
         (Ty::Var(k), _) | (_, Ty::Var(k)) if !mono && *k >= FREE - 64 => true,
@@ -668,8 +668,8 @@ fn agree(a: &Ty, b: &Ty, mono: bool) -> bool {
 }
 
 fn contains_rec(t: &Ty) -> bool {
-    if crate::eval::stack_low() {
-        return crate::eval::on_new_stack(|| contains_rec(t));
+    if crate::interp::eval::stack_low() {
+        return crate::interp::eval::on_new_stack(|| contains_rec(t));
     }
     match t {
         Ty::RecVar(_) | Ty::Rec(_) => true,

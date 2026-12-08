@@ -218,8 +218,8 @@ impl Name {
     /// The name as the program writes it: its base up to a `#` (`#given`, a name the language
     /// makes, is written empty), or the operand it names.
     pub(crate) fn written(self) -> std::borrow::Cow<'static, str> {
-        if let Some((_, o)) = super::ast::operand(self) {
-            return super::ast::show_expr(&o, super::ast::ATOM).into();
+        if let Some((_, o)) = crate::sema::ast::operand(self) {
+            return crate::sema::ast::show_expr(&o, crate::sema::ast::ATOM).into();
         }
         let b = self.base.as_str();
         b.split('#').next().unwrap_or(b).into()

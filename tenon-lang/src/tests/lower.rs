@@ -1,4 +1,4 @@
-use crate::source::Program;
+use crate::parse::source::Program;
 
 #[test]
 fn lowering_one_function_at_a_time_gives_the_program_lowered_whole() {

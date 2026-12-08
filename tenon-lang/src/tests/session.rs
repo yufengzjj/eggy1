@@ -1,5 +1,5 @@
-use crate::session::Session;
-use crate::source::Program;
+use crate::interp::session::Session;
+use crate::parse::source::Program;
 
 fn session() -> Session {
     let mut s = Session::new(vec![crate::std::library(), super::table::library()]).unwrap_or_else(|e| panic!("{e}"));
@@ -84,11 +84,11 @@ fn the_check_records_the_type_each_node_gives() {
     let mut p = Program::new();
     p.read("(def (pair x y) (x, y))\n(def (first2 t:(num, text)) 1)\n(first2 (pair 1 \"t\"))").unwrap();
     let (c, _) = p.finish().unwrap();
-    let ty = |p: &crate::ast::Pipe| p.cell().and_then(|c| c.ty()).map(|t| t.to_string());
+    let ty = |p: &crate::sema::ast::Pipe| p.cell().and_then(|c| c.ty()).map(|t| t.to_string());
     let body = c.defs.iter().find(|d| d.name == "pair").unwrap().body.clone();
     assert_eq!(ty(&body).as_deref(), Some("(a, b)"), "in the variables of the signature");
     let last = &*c.program.last().unwrap().pipe;
-    let crate::ast::Pipe::App(_, args) = last else { panic!("a call") };
+    let crate::sema::ast::Pipe::App(_, args) = last else { panic!("a call") };
     assert_eq!(ty(last).as_deref(), Some("num"));
     assert_eq!(ty(&args[0]).as_deref(), Some("(num, text)"), "concrete where the call is");
 }

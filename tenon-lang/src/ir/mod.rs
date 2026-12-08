@@ -14,7 +14,7 @@ mod own;
 pub(crate) mod rules;
 mod text;
 
-pub use crate::rep::Shape;
+pub use crate::host::rep::Shape;
 pub use crate::types::{Hint, Rep as ParamRep, Sum, Ty};
 pub use dump::{dump, dump_with, ty_text};
 pub use lint::lint;
@@ -200,8 +200,8 @@ pub struct Block {
 
 impl Clone for Block {
     fn clone(&self) -> Block {
-        if crate::eval::stack_low() {
-            return crate::eval::on_new_stack(|| self.clone());
+        if crate::interp::eval::stack_low() {
+            return crate::interp::eval::on_new_stack(|| self.clone());
         }
         Block { stmts: self.stmts.clone(), ret: self.ret.clone() }
     }
@@ -210,7 +210,7 @@ impl Clone for Block {
 impl Drop for Block {
     fn drop(&mut self) {
         if !self.stmts.is_empty() {
-            crate::eval::drop_deep(&mut self.stmts, Vec::new);
+            crate::interp::eval::drop_deep(&mut self.stmts, Vec::new);
         }
     }
 }
@@ -391,7 +391,7 @@ pub struct Closure {
 #[derive(Clone, Debug)]
 pub struct Native {
     pub callee: Callee,
-    pub junction: Option<Arc<crate::defs::Def>>,
+    pub junction: Option<Arc<crate::sema::defs::Def>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

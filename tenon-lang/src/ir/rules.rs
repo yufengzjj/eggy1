@@ -2,9 +2,9 @@
 //! what a call of a `def` that is not `@inline` is given, tail calls and the scopes of global
 //! variables.
 
-use crate::ast::{Args, Facts, Fun, Head, Holds, Pipe, Slot};
-use crate::builtins::{BuiltinRef, Impl};
-use crate::defs::Def;
+use crate::sema::ast::{Args, Facts, Fun, Head, Holds, Pipe, Slot};
+use crate::host::builtins::{BuiltinRef, Impl};
+use crate::sema::defs::Def;
 use crate::types::{Param, Ty};
 
 /// How an argument of a parameter of a type is read: as a value, a tuple or a function.
@@ -40,7 +40,7 @@ pub(crate) struct DefFrame {
 
 impl DefFrame {
     pub(crate) fn of(d: &Def) -> DefFrame {
-        let fns = d.params.iter().any(|p| matches!(p.ty, Ty::Fn(..))) || crate::defs::any(&d.body, false, &mut |q| matches!(q, Pipe::Var(Slot::Param(..))));
+        let fns = d.params.iter().any(|p| matches!(p.ty, Ty::Fn(..))) || crate::sema::defs::any(&d.body, false, &mut |q| matches!(q, Pipe::Var(Slot::Param(..))));
         let fills = !d.step() && d.params.last().is_some_and(|p| !p.ty.is_value());
         let fns_last = d.params.last().is_some_and(|p| matches!(p.ty, Ty::Fn(..)));
         // A sequence scopes itself where it needs to (`Fb::seq`).
@@ -59,11 +59,11 @@ impl DefFrame {
 /// as it is, giving a value, not run in place.
 pub(crate) fn tail_builtin(b: &BuiltinRef, args: &Args) -> bool {
     let plain = args.cell.joint().is_none_or(|j| j.plain);
-    if !plain || b.sig.gives_nothing() || crate::eval::same_call(b, args) {
+    if !plain || b.sig.gives_nothing() || crate::interp::eval::same_call(b, args) {
         return false;
     }
-    let written = crate::flow::written_last_at(b, args).is_some();
-    if !written && crate::eval::compares_structurally(b, args) {
+    let written = crate::sema::flow::written_last_at(b, args).is_some();
+    if !written && crate::interp::eval::compares_structurally(b, args) {
         return false;
     }
     matches!(b.imp, Impl::Case(_)) || b.sig.params.iter().any(|p| p.tail)
@@ -71,8 +71,8 @@ pub(crate) fn tail_builtin(b: &BuiltinRef, args: &Args) -> bool {
 
 /// Whether `p` may call `d` in tail position.
 pub(crate) fn calls_itself(p: &Pipe, d: &Def) -> bool {
-    if crate::eval::stack_low() {
-        return crate::eval::on_new_stack(|| calls_itself(p, d));
+    if crate::interp::eval::stack_low() {
+        return crate::interp::eval::on_new_stack(|| calls_itself(p, d));
     }
     match p {
         Pipe::Seq(ps) => ps.last().is_some_and(|q| calls_itself(q, d)),
@@ -140,8 +140,8 @@ impl Holes<'_> {
 // A junction or conversion runs as a call of a `def`, which scopes its own body, or of a
 // built-in given the site as a step: only the site's arguments may bind here.
 fn binds_in(p: &Pipe, inside: &Inside, holes: &Holes, found: &mut Facts<bool>) -> bool {
-    if crate::eval::stack_low() {
-        return crate::eval::on_new_stack(|| binds_in(p, inside, holes, found));
+    if crate::interp::eval::stack_low() {
+        return crate::interp::eval::on_new_stack(|| binds_in(p, inside, holes, found));
     }
     let alone = inside.0.is_none() && holes.0.is_none();
     if alone && let Some(b) = found.get(p) {

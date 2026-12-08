@@ -12,11 +12,11 @@ pub mod num;
 pub mod pipe;
 pub mod time;
 
-use super::eval::Value;
-use super::registry::Library;
-use super::rep::Carrier;
-use super::rep::RunDict;
-use super::step::{RunCond, RunStep};
+use crate::Value;
+use crate::Library;
+use crate::Carrier;
+use crate::RunDict;
+use crate::{RunCond, RunStep};
 use std::sync::Arc;
 
 /// The sources of the language's modules, which every program opens, in the order they are
@@ -36,7 +36,7 @@ pub(crate) const SOURCES: [(&str, &str); 7] = [
 /// The function `$f` of std's Rust with its path, for `Library::typed`.
 macro_rules! named {
     ($($f:tt)*) => {
-        super::registry::Named { f: $($f)*, path: concat!("tenon_lang::std::", stringify!($($f)*)) }
+        crate::Named { f: $($f)*, path: concat!("tenon_lang::std::", stringify!($($f)*)) }
     };
 }
 

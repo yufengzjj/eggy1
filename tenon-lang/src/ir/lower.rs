@@ -2,15 +2,15 @@
 //! junction, a conversion and a function value run decided here once, as statements on atoms.
 
 use super::*;
-use crate::ast::{self, Cell, Fun, Head, Holds, Pipe, RoleCall, Slot};
-use crate::builtins::{BuiltinRef, Impl};
-use crate::traits::{Core, Method};
+use crate::sema::ast::{self, Cell, Fun, Head, Holds, Pipe, RoleCall, Slot};
+use crate::host::builtins::{BuiltinRef, Impl};
+use crate::types::traits::{Core, Method};
 use super::rules::{self, ArgKind};
-use crate::defs::Def;
+use crate::sema::defs::Def;
 use crate::error::Error;
 use crate::hash::FastMap;
-use crate::program::Compiled;
-use crate::run::Gives;
+use crate::sema::program::Compiled;
+use crate::interp::run::Gives;
 use crate::types::Rep;
 use std::sync::Arc;
 use crate::sym::Name;
@@ -57,14 +57,14 @@ pub(crate) struct State {
     /// The same for each argument of a call, by the call's serial and the argument's place.
     closed_args: FastMap<(u64, usize, usize), bool>,
     /// The nodes `fun::closed` found to read no variable of their run.
-    alone: crate::ast::Facts<()>,
+    alone: crate::sema::ast::Facts<()>,
     names: Arc<text::Names>,
     main: Option<FnDef>,
     /// The position in `vars` of each global, by `GlobalId`.
     global_vars: Vec<usize>,
     /// The implementation of each `ImplId`, and the traits dictionaries name, by full name.
-    impl_defs: Vec<Arc<crate::traits::ImplDef>>,
-    traits: FastMap<Full, Arc<crate::traits::Trait>>,
+    impl_defs: Vec<Arc<crate::types::traits::ImplDef>>,
+    traits: FastMap<Full, Arc<crate::types::traits::Trait>>,
 }
 
 impl State {
@@ -105,8 +105,8 @@ impl State {
             return *g;
         }
         let id = self.globals.len() as GlobalId;
-        let ty = crate::vars::type_of(i).unwrap_or(Ty::Nothing);
-        let v = crate::vars::var(i);
+        let ty = crate::interp::vars::type_of(i).unwrap_or(Ty::Nothing);
+        let v = crate::interp::vars::var(i);
         self.globals.push(Global { name: v.full(), ty });
         self.global_ids.insert(i, id);
         self.global_vars.push(i);
@@ -119,7 +119,7 @@ impl State {
     }
 
     /// The implementation `i` stands for.
-    pub(crate) fn impl_def(&self, i: ImplId) -> &Arc<crate::traits::ImplDef> {
+    pub(crate) fn impl_def(&self, i: ImplId) -> &Arc<crate::types::traits::ImplDef> {
         &self.impl_defs[i as usize]
     }
 
@@ -129,7 +129,7 @@ impl State {
     }
 
     /// The trait of the full name `tr` a dictionary names.
-    pub(crate) fn trait_named(&self, tr: Full) -> Option<&Arc<crate::traits::Trait>> {
+    pub(crate) fn trait_named(&self, tr: Full) -> Option<&Arc<crate::types::traits::Trait>> {
         self.traits.get(&tr)
     }
 }
@@ -293,7 +293,7 @@ impl Compiled {
 
     /// `k` on the function of the method `m` of `imp`, a `def`, the dictionaries a call passes
     /// it (`MethodImpl::Def`) and what lowering has made so far.
-    pub(crate) fn with_method<T>(&self, imp: &Arc<crate::traits::ImplDef>, m: usize, k: impl FnOnce(FnId, &[DictExpr], &State) -> T) -> Result<T, Error> {
+    pub(crate) fn with_method<T>(&self, imp: &Arc<crate::types::traits::ImplDef>, m: usize, k: impl FnOnce(FnId, &[DictExpr], &State) -> T) -> Result<T, Error> {
         self.with_lowering(|lw| {
             let i = lw.impl_id(imp);
             match &lw.st.impls[i as usize].methods[m] {
@@ -415,7 +415,7 @@ impl<'c> Lowering<'c> {
     /// The function value of the function `d` without parameters, as an argument naming it is.
     fn value_of(&mut self, d: &Arc<Def>) -> R<FnDef> {
         let mut fb = Fb::new(self, Sym::MAIN, 0, Span::default());
-        let p = crate::defs::Call::bare(d);
+        let p = crate::sema::defs::Call::bare(d);
         let ty = Ty::function(&[d.in_ty().clone()], d.sig.result.clone());
         let v = fb.captured(&p, Some(ty.clone()), None)?;
         let id = fb.id_rule(&p, 0, 0);
@@ -440,7 +440,7 @@ pub(crate) struct Left {
 impl<'a, 'c> Fb<'a, 'c> {
     /// The top-level steps `tops`, each fed the value its sequence's steps before gave
     /// (`values`), which it updates.
-    fn tops(&mut self, tops: &[crate::run::Top], values: &mut [Option<Atom>]) -> R<()> {
+    fn tops(&mut self, tops: &[crate::interp::run::Top], values: &mut [Option<Atom>]) -> R<()> {
         let fb = self;
         for t in tops {
             fb.top_seq = t.seq;
@@ -463,7 +463,7 @@ impl<'a, 'c> Fb<'a, 'c> {
                         }
                         p => fb.step(p, x, false)?,
                     };
-                    (had || crate::eval::step_kind(&t.pipe) != crate::eval::StepKind::Nothing).then_some(v)
+                    (had || crate::interp::eval::step_kind(&t.pipe) != crate::interp::eval::StepKind::Nothing).then_some(v)
                 }
             };
             values[t.seq] = v;
@@ -518,12 +518,12 @@ impl<'c> Lowering<'c> {
             Pipe::App(_, args) => match self.st.closed.get(&(args.cell.serial(), args.as_ptr() as usize)) {
                 Some(b) => *b,
                 None => {
-                    let b = crate::fun::closed(q, &mut self.st.alone);
+                    let b = crate::host::fun::closed(q, &mut self.st.alone);
                     self.st.closed.insert((args.cell.serial(), args.as_ptr() as usize), b);
                     b
                 }
             },
-            q => crate::fun::closed(q, &mut self.st.alone),
+            q => crate::host::fun::closed(q, &mut self.st.alone),
         }
     }
 
@@ -534,7 +534,7 @@ impl<'c> Lowering<'c> {
             q => match self.st.closed_args.get(&(serial, i, std::ptr::from_ref(q) as usize)) {
                 Some(b) => *b,
                 None => {
-                    let b = crate::fun::closed(q, &mut self.st.alone);
+                    let b = crate::host::fun::closed(q, &mut self.st.alone);
                     self.st.closed_args.insert((serial, i, std::ptr::from_ref(q) as usize), b);
                     b
                 }
@@ -543,7 +543,7 @@ impl<'c> Lowering<'c> {
     }
 
     /// What a call of the built-in `b` runs, made once per built-in.
-    fn callee(&mut self, b: &crate::builtins::Builtin) -> Callee {
+    fn callee(&mut self, b: &crate::host::builtins::Builtin) -> Callee {
         self.st.callees.entry(std::ptr::from_ref(b) as usize).or_insert_with(|| callee(b)).clone()
     }
 
@@ -556,7 +556,7 @@ impl<'c> Lowering<'c> {
         k
     }
 
-    fn impl_id(&mut self, imp: &Arc<crate::traits::ImplDef>) -> ImplId {
+    fn impl_id(&mut self, imp: &Arc<crate::types::traits::ImplDef>) -> ImplId {
         let k = Arc::as_ptr(imp) as usize;
         if let Some(i) = self.st.impl_ids.get(&k) {
             return *i;
@@ -589,9 +589,9 @@ impl<'c> Lowering<'c> {
         id
     }
 
-    fn dict(&mut self, d: &crate::traits::Dict) -> DictExpr {
-        if crate::eval::stack_low() {
-            return crate::eval::on_new_stack(|| self.dict(d));
+    fn dict(&mut self, d: &crate::types::traits::Dict) -> DictExpr {
+        if crate::interp::eval::stack_low() {
+            return crate::interp::eval::on_new_stack(|| self.dict(d));
         }
         let (t, imp, subs) = d.parts();
         let tr = t.full_name();
@@ -603,11 +603,11 @@ impl<'c> Lowering<'c> {
         }
     }
 
-    fn dict_src(&mut self, s: &crate::traits::DictSrc) -> DictExpr {
-        if crate::eval::stack_low() {
-            return crate::eval::on_new_stack(|| self.dict_src(s));
+    fn dict_src(&mut self, s: &crate::types::traits::DictSrc) -> DictExpr {
+        if crate::interp::eval::stack_low() {
+            return crate::interp::eval::on_new_stack(|| self.dict_src(s));
         }
-        use crate::traits::DictSrc;
+        use crate::types::traits::DictSrc;
         match s {
             DictSrc::Built(d) => self.dict(d),
             DictSrc::Slot(k) => DictExpr::Param(*k),
@@ -652,7 +652,7 @@ enum PFrame {
     /// after its arguments, and the value its arguments read.
     Inline {
         def: Arc<Def>,
-        args: crate::ast::Args,
+        args: crate::sema::ast::Args,
         caller: usize,
         closures: Vec<Option<LocalId>>,
         vals: Option<Vec<Atom>>,
@@ -703,8 +703,8 @@ struct Fb<'a, 'c> {
     /// function argument written there is never bare (`IdRule::IfBare`).
     framed: bool,
     /// `rules::may_bind` of the nodes asked so far.
-    binds: crate::ast::Facts<bool>,
-    reuse: crate::check::Reuse,
+    binds: crate::sema::ast::Facts<bool>,
+    reuse: crate::sema::check::Reuse,
 }
 
 impl<'a, 'c> Fb<'a, 'c> {
@@ -954,11 +954,11 @@ impl<'a, 'c> Fb<'a, 'c> {
     // Steps.
 
     fn step(&mut self, p: &Pipe, x: Atom, tail: bool) -> R<Atom> {
-        if crate::eval::stack_low() {
-            return crate::eval::on_new_stack(|| self.step(p, x, tail));
+        if crate::interp::eval::stack_low() {
+            return crate::interp::eval::on_new_stack(|| self.step(p, x, tail));
         }
         let tail = tail && self.tail.is_some();
-        if crate::eval::flows_not(p) {
+        if crate::interp::eval::flows_not(p) {
             return self.unfilled(p);
         }
         match p {
@@ -981,7 +981,7 @@ impl<'a, 'c> Fb<'a, 'c> {
                     _ => Ok(g),
                 }
             }
-            Pipe::App(Fun::Builtin(b), args) if crate::eval::same_call(b, args) => self.same(b, args, &x),
+            Pipe::App(Fun::Builtin(b), args) if crate::interp::eval::same_call(b, args) => self.same(b, args, &x),
             Pipe::App(Fun::Builtin(b), args) => {
                 let r = self.builtin(b, args, x.clone(), None, tail)?;
                 Ok(if b.sig.gives_nothing() { x } else { r })
@@ -1103,18 +1103,18 @@ impl<'a, 'c> Fb<'a, 'c> {
     // Expressions.
 
     fn expr(&mut self, e: &Pipe, x: Atom, tail: bool) -> R<Atom> {
-        if crate::eval::stack_low() {
-            return crate::eval::on_new_stack(|| self.expr(e, x, tail));
+        if crate::interp::eval::stack_low() {
+            return crate::interp::eval::on_new_stack(|| self.expr(e, x, tail));
         }
         let tail = tail && self.tail.is_some();
-        if crate::eval::flows_not(e) {
+        if crate::interp::eval::flows_not(e) {
             return self.unfilled(e);
         }
         match e {
             Pipe::Lit(_) | Pipe::Var(Slot::Global(_) | Slot::Local(..) | Slot::Given(_)) | Pipe::Name(_) | Pipe::Apply(_) => self.step(e, x, false),
             Pipe::Tuple(..) => self.tuple(e, x, false),
             Pipe::FnValue(_) => self.closure(e, None),
-            Pipe::App(Fun::Builtin(b), args) if crate::eval::same_call(b, args) => self.step(e, x, false),
+            Pipe::App(Fun::Builtin(b), args) if crate::interp::eval::same_call(b, args) => self.step(e, x, false),
             Pipe::App(Fun::Builtin(b), args) if !b.sig.gives_nothing() => self.builtin(b, args, x, None, tail),
             Pipe::App(Fun::Def(c), args) if c.def.inline && !c.def.sig.gives_nothing() => self.inline(c, args, x, None, tail, false),
             Pipe::App(Fun::Def(c), args) if !c.def.inline && !c.def.sig.gives_nothing() => self.def_call(c, args, x, None, tail),
@@ -1127,11 +1127,11 @@ impl<'a, 'c> Fb<'a, 'c> {
     // Tuples and function values given as values.
 
     fn tuple(&mut self, p: &Pipe, x: Atom, tail: bool) -> R<Atom> {
-        if crate::eval::stack_low() {
-            return crate::eval::on_new_stack(|| self.tuple(p, x, tail));
+        if crate::interp::eval::stack_low() {
+            return crate::interp::eval::on_new_stack(|| self.tuple(p, x, tail));
         }
         let tail = tail && self.tail.is_some();
-        if crate::eval::flows_not(p) {
+        if crate::interp::eval::flows_not(p) {
             return self.unfilled(p);
         }
         match p {
@@ -1156,7 +1156,7 @@ impl<'a, 'c> Fb<'a, 'c> {
             Pipe::Var(Slot::Given(k)) => self.given(*k),
             Pipe::Apply(a) => self.apply(a, x),
             Pipe::App(Fun::Def(c), args) if c.def.inline => self.inline(c, args, x, None, tail, false),
-            Pipe::App(Fun::Def(c), args) if crate::eval::written_at(&c.def, args).is_some() => self.def_call(c, args, x, None, tail),
+            Pipe::App(Fun::Def(c), args) if crate::interp::eval::written_at(&c.def, args).is_some() => self.def_call(c, args, x, None, tail),
             Pipe::App(Fun::Def(c), args) => self.tuple_def(c, args, x, None, tail),
             Pipe::Seq(_) => self.step(p, x, tail),
             p => self.expr(p, x, tail),
@@ -1170,7 +1170,7 @@ impl<'a, 'c> Fb<'a, 'c> {
             Pipe::Var(Slot::Given(k)) => self.given(*k),
             Pipe::Var(Slot::Param(i, ..)) => self.param_value(*i),
             Pipe::Apply(a) if matches!(a.head, Head::Call { .. }) && !a.takes_previous => self.lambda(a, ty, None),
-            p if crate::elab::gives_fn(p).is_some() => self.tuple(p, Atom::Nothing, false),
+            p if crate::sema::elab::gives_fn(p).is_some() => self.tuple(p, Atom::Nothing, false),
             Pipe::FnValue(q) => {
                 let t = ty.cloned().or_else(|| q.cell().and_then(|c| c.ty()));
                 self.captured(q, t, None)
@@ -1316,7 +1316,7 @@ impl<'a, 'c> Fb<'a, 'c> {
     // Built-ins.
 
     /// A comparison `==` the check made structural.
-    fn same(&mut self, b: &BuiltinRef, args: &crate::ast::Args, x: &Atom) -> R<Atom> {
+    fn same(&mut self, b: &BuiltinRef, args: &crate::sema::ast::Args, x: &Atom) -> R<Atom> {
         let span = self.span(&Pipe::App(Fun::Builtin(b.clone()), args.clone()));
         let a = self.expr(&args[0], x.clone(), false)?;
         let c = self.expr(&args[1], x.clone(), false)?;
@@ -1325,11 +1325,11 @@ impl<'a, 'c> Fb<'a, 'c> {
 
     /// A call of a built-in fed `x`, its arguments reading `handed` where given (`Built::fed`);
     /// in tail position, as `Built::tail` makes it.
-    fn builtin(&mut self, b: &BuiltinRef, args: &crate::ast::Args, x: Atom, handed: Option<Atom>, tail: bool) -> R<Atom> {
+    fn builtin(&mut self, b: &BuiltinRef, args: &crate::sema::ast::Args, x: Atom, handed: Option<Atom>, tail: bool) -> R<Atom> {
         let tail = tail && rules::tail_builtin(b, args);
         let span = self.span(&Pipe::App(Fun::Builtin(b.clone()), args.clone()));
-        let written = crate::flow::written_last_at(b, args).filter(|_| !b.sig.gives_nothing());
-        let same = written.is_none() && crate::eval::compares_structurally(b, args);
+        let written = crate::sema::flow::written_last_at(b, args).filter(|_| !b.sig.gives_nothing());
+        let same = written.is_none() && crate::interp::eval::compares_structurally(b, args);
         let cell = args.cell.clone();
         let Some(k) = written else {
             let b = b.clone();
@@ -1349,7 +1349,7 @@ impl<'a, 'c> Fb<'a, 'c> {
     /// The built-in `b` run on `y`, the value of its last parameter, its first `n` arguments
     /// evaluated on `read` (`Built::on`).
     #[allow(clippy::too_many_arguments)]
-    fn builtin_on(&mut self, b: &BuiltinRef, args: &crate::ast::Args, n: usize, read: Atom, y: Atom, tail: bool, span: Option<Span>) -> R<Atom> {
+    fn builtin_on(&mut self, b: &BuiltinRef, args: &crate::sema::ast::Args, n: usize, read: Atom, y: Atom, tail: bool, span: Option<Span>) -> R<Atom> {
         let dicts = self.lw.dicts(&args.cell);
         if let Impl::Case(c) = &b.imp {
             return self.case(b, c, args, y, tail, span);
@@ -1358,7 +1358,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         let each = sig.each();
         let mut s = vec![None; sig.vars() as usize];
         let mut vals: Vec<Option<Atom>> = Vec::new();
-        let kept = crate::eval::kept_args(b, args, b.values_end(n), &self.lw.c.defs, &mut self.reuse);
+        let kept = crate::interp::eval::kept_args(b, args, b.values_end(n), &self.lw.c.defs, &mut self.reuse);
         for i in 0..n {
             let a = &args[i];
             let p = sig.param(i).ok_or_else(|| format!("{} takes no argument {i}", b.name))?;
@@ -1445,7 +1445,7 @@ impl<'a, 'c> Fb<'a, 'c> {
 
     /// The closure argument `i` of the call `args` is, for a function parameter of type `t`
     /// (`fun::Fun::new`, `Call::run`).
-    fn fn_arg(&mut self, args: &crate::ast::Args, i: usize, t: &Ty, tail: bool) -> R<Atom> {
+    fn fn_arg(&mut self, args: &crate::sema::ast::Args, i: usize, t: &Ty, tail: bool) -> R<Atom> {
         let q = &args[i];
         // A function parameter of an `@inline` call passed on is its argument's closure, as the
         // body with the argument put in place passes it; in a tail position the call is the
@@ -1475,7 +1475,7 @@ impl<'a, 'c> Fb<'a, 'c> {
     /// The closure argument `i` of the call `args` of a function named by an operator, for a
     /// function parameter: it reads the step's value `on` itself, whatever it is given
     /// (`tenon-lang/docs/evaluation.md` 5).
-    fn reading(&mut self, args: &crate::ast::Args, i: usize, t: &Ty, on: Atom) -> R<Atom> {
+    fn reading(&mut self, args: &crate::sema::ast::Args, i: usize, t: &Ty, on: Atom) -> R<Atom> {
         let q = &args[i];
         let id = self.id_rule(q, args.cell.serial(), i);
         let out = args.cell.wrap_arc(i);
@@ -1494,7 +1494,7 @@ impl<'a, 'c> Fb<'a, 'c> {
             if let Some(on) = &on {
                 return fb.expr(q, on.clone(), false);
             }
-            if ins.len() == 1 && !crate::eval::flows_not(q) && !matches!(q, Pipe::Apply(a) if !a.takes_previous && matches!(a.gives(), Ty::Fn(..))) {
+            if ins.len() == 1 && !crate::interp::eval::flows_not(q) && !matches!(q, Pipe::Apply(a) if !a.takes_previous && matches!(a.gives(), Ty::Fn(..))) {
                 let r = t.params_of().1.clone();
                 let cell = match q {
                     Pipe::App(_, args) => Some(&args.cell),
@@ -1587,12 +1587,12 @@ impl<'a, 'c> Fb<'a, 'c> {
             None => q,
         };
         let Pipe::App(Fun::Builtin(b), args) = p else { return None };
-        let fits = crate::flow::written_last_at(b, args).is_none() && !self.reuse.previous.beside(args, &b.sig.params) && b.as_static().is_some();
+        let fits = crate::sema::flow::written_last_at(b, args).is_none() && !self.reuse.previous.beside(args, &b.sig.params) && b.as_static().is_some();
         fits.then(|| Native { callee: self.lw.callee(b), junction: args.cell.joint().and_then(|j| j.junction.as_ref()).map(|r| r.def.clone()) })
     }
 
     fn node_rule(&mut self, q: &Pipe, serial: u64, i: usize) -> IdRule {
-        match crate::fun::node(q, Some((serial, i))) {
+        match crate::host::fun::node(q, Some((serial, i))) {
             None => IdRule::None,
             Some(n) if self.lw.closed_arg(q, serial, i) => IdRule::Fixed(self.lw.key(n)),
             Some(_) if self.framed => IdRule::None,
@@ -1601,7 +1601,7 @@ impl<'a, 'c> Fb<'a, 'c> {
     }
 
     /// The `case` `c` on `y` (`How::Case`).
-    fn case(&mut self, b: &BuiltinRef, c: &crate::sums::Cases, args: &crate::ast::Args, y: Atom, tail: bool, span: Option<Span>) -> R<Atom> {
+    fn case(&mut self, b: &BuiltinRef, c: &crate::types::sums::Cases, args: &crate::sema::ast::Args, y: Atom, tail: bool, span: Option<Span>) -> R<Atom> {
         let n = c.branches.len();
         let on = match c.nothing && args.len() > n {
             true => {
@@ -1620,14 +1620,14 @@ impl<'a, 'c> Fb<'a, 'c> {
         for (i, br) in c.branches.iter().enumerate() {
             let tag = br.tag;
             let (bind, x) = match br.form {
-                crate::sums::Form::Carried => {
+                crate::types::sums::Form::Carried => {
                     let name = tag.unwrap_or_default();
                     let ct = sum.tag(name).flatten().map(|t| unfold(t, &st)).ok_or_else(|| format!("tag {name} carries no value"))?;
                     let l = self.local(Sym::of_fmt(format_args!("#{name}")), ct, LocalKind::Temp);
                     (Some(l), Atom::Local(l))
                 }
-                crate::sums::Form::Bare => (None, Atom::Nothing),
-                crate::sums::Form::Whole => {
+                crate::types::sums::Form::Bare => (None, Atom::Nothing),
+                crate::types::sums::Form::Whole => {
                     let l = self.local(Sym::WHOLE_LOCAL, st.clone(), LocalKind::Temp);
                     (Some(l), Atom::Local(l))
                 }
@@ -1637,9 +1637,9 @@ impl<'a, 'c> Fb<'a, 'c> {
                 result.get_or_insert_with(|| self.ty(&body.ret));
             }
             let form = match br.form {
-                crate::sums::Form::Carried => Form::Carried,
-                crate::sums::Form::Bare => Form::Bare,
-                crate::sums::Form::Whole => Form::Whole,
+                crate::types::sums::Form::Carried => Form::Carried,
+                crate::types::sums::Form::Bare => Form::Bare,
+                crate::types::sums::Form::Whole => Form::Whole,
             };
             arms.push(Arm { tag, bind, form, body });
         }
@@ -1690,12 +1690,12 @@ impl<'a, 'c> Fb<'a, 'c> {
 
     /// A call of `c.def` fed `x`, its arguments reading `handed` where given; in tail position,
     /// a call of the function being lowered is made in place of its body's run.
-    fn def_call(&mut self, c: &Arc<crate::defs::Call>, args: &crate::ast::Args, x: Atom, handed: Option<Atom>, tail: bool) -> R<Atom> {
+    fn def_call(&mut self, c: &Arc<crate::sema::defs::Call>, args: &crate::sema::ast::Args, x: Atom, handed: Option<Atom>, tail: bool) -> R<Atom> {
         let d = self.lw.target(&c.def);
         let me = tail && args.cell.joint().is_none_or(|j| j.plain) && self.is_self(&c.def);
         let span = self.span(&Pipe::App(Fun::Def(c.clone()), args.clone()));
         let cell = args.cell.clone();
-        let Some(k) = crate::eval::written_at(&c.def, args) else {
+        let Some(k) = crate::interp::eval::written_at(&c.def, args) else {
             return self.feed(&cell, x, None, &mut |fb, read, y| fb.run_def(&d, args, args.len(), None, y, read.or(handed.clone()), me, span.clone()));
         };
         let l = self.expr(&args[k], x.clone(), false)?;
@@ -1738,10 +1738,10 @@ impl<'a, 'c> Fb<'a, 'c> {
     /// The values of the first `k` arguments of `args` for the value parameters of `params`,
     /// evaluated on `v` and made by their conversions; nothing in the places of the others
     /// (`eval::arg_values`).
-    fn arg_values(&mut self, params: &[crate::types::Param], args: &crate::ast::Args, k: usize, v: Atom) -> R<Vec<Atom>> {
+    fn arg_values(&mut self, params: &[crate::types::Param], args: &crate::sema::ast::Args, k: usize, v: Atom) -> R<Vec<Atom>> {
         let mut out = Vec::new();
         for i in 0..k {
-            out.push(match crate::eval::value_param(params, i) {
+            out.push(match crate::interp::eval::value_param(params, i) {
                 Some(t) => {
                     let a = self.arg(&args[i], t, v.clone())?;
                     match args.cell.wrap(i) {
@@ -1757,7 +1757,7 @@ impl<'a, 'c> Fb<'a, 'c> {
 
     /// The call of `d` with the first `n` arguments of `args` on `x`.
     #[allow(clippy::too_many_arguments)]
-    fn run_def(&mut self, d: &Arc<Def>, args: &crate::ast::Args, n: usize, vals: Option<Vec<Atom>>, x: Atom, read: Option<Atom>, me: bool, span: Option<Span>) -> R<Atom> {
+    fn run_def(&mut self, d: &Arc<Def>, args: &crate::sema::ast::Args, n: usize, vals: Option<Vec<Atom>>, x: Atom, read: Option<Atom>, me: bool, span: Option<Span>) -> R<Atom> {
         let frame = d.frame();
         let fills = n + 1 == d.params.len() && frame.fills;
         let (x, fed, read) = match fills {
@@ -1823,7 +1823,7 @@ impl<'a, 'c> Fb<'a, 'c> {
     /// The arguments of a call of `d` with `args`: those given, the closures of the function
     /// arguments made with the types the others tell; the types its variables stand for, and
     /// what it gives.
-    fn call_args(&mut self, d: &Def, args: &crate::ast::Args, out: Vec<Option<Atom>>, input: &Atom, _hint: Option<Ty>) -> R<(Vec<Atom>, Vec<Ty>, Ty)> {
+    fn call_args(&mut self, d: &Def, args: &crate::sema::ast::Args, out: Vec<Option<Atom>>, input: &Atom, _hint: Option<Ty>) -> R<(Vec<Atom>, Vec<Ty>, Ty)> {
         let mut s = vec![None; d.sig.vars() as usize];
         for (p, v) in d.params.iter().zip(&out) {
             if let Some(v) = v {
@@ -1852,14 +1852,14 @@ impl<'a, 'c> Fb<'a, 'c> {
     }
 
     /// Whether a call of `d` with `args` passes each function parameter on as it is (`Tail::through`).
-    fn through(&self, d: &Def, args: &crate::ast::Args, n: usize) -> bool {
+    fn through(&self, d: &Def, args: &crate::sema::ast::Args, n: usize) -> bool {
         let in_inline = matches!(self.params.get(self.active), Some(PFrame::Inline { .. }));
         !in_inline && rules::passes_through(d, args, n)
     }
 
     /// A call of a function that gives a tuple or a function value read as a value
     ///.
-    fn tuple_def(&mut self, c: &Arc<crate::defs::Call>, args: &crate::ast::Args, x: Atom, handed: Option<Atom>, tail: bool) -> R<Atom> {
+    fn tuple_def(&mut self, c: &Arc<crate::sema::defs::Call>, args: &crate::sema::ast::Args, x: Atom, handed: Option<Atom>, tail: bool) -> R<Atom> {
         let d = self.lw.target(&c.def);
         let me = tail && self.is_self(&c.def);
         let span = self.span(&Pipe::App(Fun::Def(c.clone()), args.clone()));
@@ -1965,7 +1965,7 @@ impl<'a, 'c> Fb<'a, 'c> {
 
     /// The value of the value parameter `i` of an `@inline` call run in a frame (`Run::value_param`).
     #[allow(clippy::too_many_arguments)]
-    fn inline_value(&mut self, i: usize, def: &Def, args: &crate::ast::Args, caller: usize, vals: Option<&[Atom]>, extra: Option<&Atom>, read: Atom) -> R<Atom> {
+    fn inline_value(&mut self, i: usize, def: &Def, args: &crate::sema::ast::Args, caller: usize, vals: Option<&[Atom]>, extra: Option<&Atom>, read: Atom) -> R<Atom> {
         if let Some(v) = vals.and_then(|vs| vs.get(i)) {
             return Ok(v.clone());
         }
@@ -2031,18 +2031,18 @@ impl<'a, 'c> Fb<'a, 'c> {
 
     /// A call of the `@inline` function `c.def` fed `x`, its arguments reading `handed`; `step`:
     /// a step of it passes on `x` where it gives nothing.
-    fn inline(&mut self, c: &Arc<crate::defs::Call>, args: &crate::ast::Args, x: Atom, handed: Option<Atom>, tail: bool, step: bool) -> R<Atom> {
+    fn inline(&mut self, c: &Arc<crate::sema::defs::Call>, args: &crate::sema::ast::Args, x: Atom, handed: Option<Atom>, tail: bool, step: bool) -> R<Atom> {
         let d = c.def.clone();
         let nothing = d.sig.gives_nothing();
         let plain = args.cell.joint().is_none_or(|j| j.plain);
         let tail = tail && plain;
         let cell = args.cell.clone();
-        let written = crate::eval::written_at(&d, args);
+        let written = crate::interp::eval::written_at(&d, args);
         let r = match written {
             None => self.feed(&cell, x.clone(), None, &mut |fb, read, y| fb.whole(c, args, args.len(), Some(&args[..]), y, read.or(handed.clone()), None, tail)),
             Some(k) => {
-                let infix = crate::eval::infix(&d);
-                let done = crate::eval::values_done(&d.sig.params, &args[..k]);
+                let infix = crate::interp::eval::infix(&d);
+                let done = crate::interp::eval::values_done(&d.sig.params, &args[..k]);
                 let written = |fb: &mut Self, v: Atom, read: Atom, fed: bool| -> R<Atom> {
                     let l = fb.expr(&args[k], v, false)?;
                     let direct = done.then_some(&args[..k]);
@@ -2070,7 +2070,7 @@ impl<'a, 'c> Fb<'a, 'c> {
     /// The body of the call `c` with its first `n` arguments of `args` on `x`: with the arguments in place where `direct` gives them and that runs as the
     /// call, else in a frame.
     #[allow(clippy::too_many_arguments)]
-    fn whole(&mut self, c: &Arc<crate::defs::Call>, args: &crate::ast::Args, n: usize, direct: Option<&[Pipe]>, x: Atom, read: Option<Atom>, vals: Option<Vec<Atom>>, tail: bool) -> R<Atom> {
+    fn whole(&mut self, c: &Arc<crate::sema::defs::Call>, args: &crate::sema::ast::Args, n: usize, direct: Option<&[Pipe]>, x: Atom, read: Option<Atom>, vals: Option<Vec<Atom>>, tail: bool) -> R<Atom> {
         let d = c.def.clone();
         if n + 1 == d.params.len() && !d.step() {
             let all = vec![ast::given_value(); n + 1];
@@ -2086,7 +2086,7 @@ impl<'a, 'c> Fb<'a, 'c> {
 
     /// The body of the call `c` run in a frame of its arguments.
     #[allow(clippy::too_many_arguments)]
-    fn frame_body(&mut self, c: &Arc<crate::defs::Call>, args: &crate::ast::Args, n: usize, _direct: Option<&[Pipe]>, x: Atom, read: Option<Atom>, vals: Option<Vec<Atom>>, extra: Option<Atom>, tail: bool) -> R<Atom> {
+    fn frame_body(&mut self, c: &Arc<crate::sema::defs::Call>, args: &crate::sema::ast::Args, n: usize, _direct: Option<&[Pipe]>, x: Atom, read: Option<Atom>, vals: Option<Vec<Atom>>, extra: Option<Atom>, tail: bool) -> R<Atom> {
         let d = c.def.clone();
         let caller = self.active;
         let mut closures = Vec::new();
@@ -2096,7 +2096,7 @@ impl<'a, 'c> Fb<'a, 'c> {
                     let active = self.active;
                     self.active = caller;
                     let t = &c.params()[i].ty;
-                    let r = match crate::eval::infix(&d) {
+                    let r = match crate::interp::eval::infix(&d) {
                         true => self.reading(args, i, t, x.clone()),
                         false => self.fn_arg(args, i, t, false),
                     };
@@ -2108,7 +2108,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         }
         let site_args = match n == args.len() {
             true => args.clone(),
-            false => crate::ast::Args::with_cell(args[..n].to_vec(), args.cell.clone()),
+            false => crate::sema::ast::Args::with_cell(args[..n].to_vec(), args.cell.clone()),
         };
         let frame = PFrame::Inline { def: d.clone(), args: site_args, caller, closures, vals, extra, read, tail };
         self.params.push(frame);
@@ -2276,7 +2276,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         self.copies.push(Level::default());
         let framed = std::mem::replace(&mut self.framed, false);
         let params: Vec<LocalId> = a.holes.iter().zip(&tys).map(|(p, t)| self.local(p.name, t.clone(), LocalKind::ClosureParam)).collect();
-        let reads = !crate::eval::flows_not(call) && matches!(call, Pipe::App(_, args) if args.cell.reads_handed());
+        let reads = !crate::interp::eval::flows_not(call) && matches!(call, Pipe::App(_, args) if args.cell.reads_handed());
         let handed = reads.then(|| {
             let t = handed.unwrap_or_else(|| tys.last().cloned().unwrap_or(Ty::Nothing));
             self.local(Sym::HANDED_LOCAL, t, LocalKind::ClosureParam)
@@ -2305,12 +2305,12 @@ impl<'a, 'c> Fb<'a, 'c> {
     fn handed(&mut self, call: &Pipe, values: bool, set: Atom, handed: Option<Atom>) -> R<Atom> {
         let reads = handed.is_some();
         match call {
-            Pipe::App(Fun::Builtin(b), args) if reads && !crate::eval::same_call(b, args) => {
+            Pipe::App(Fun::Builtin(b), args) if reads && !crate::interp::eval::same_call(b, args) => {
                 let r = self.builtin(b, args, set.clone(), handed, false)?;
                 Ok(if b.sig.gives_nothing() { set } else { r })
             }
             Pipe::App(Fun::Def(c), args) if reads && c.def.inline => self.inline(c, args, set, handed, false, !values),
-            Pipe::App(Fun::Def(c), args) if reads && (!values || crate::eval::written_at(&c.def, args).is_some()) => {
+            Pipe::App(Fun::Def(c), args) if reads && (!values || crate::interp::eval::written_at(&c.def, args).is_some()) => {
                 let r = self.def_call(c, args, set.clone(), handed, false)?;
                 Ok(if c.def.sig.gives_nothing() { set } else { r })
             }
@@ -2358,7 +2358,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         self.framed = framed;
         let body = body?;
         let (out, rt) = self.closure_out(out, &body.ret)?;
-        let id = match crate::fun::node(p, None) {
+        let id = match crate::host::fun::node(p, None) {
             None => IdRule::None,
             Some(n) if self.lw.closed(p) => IdRule::Fixed(self.lw.key(n)),
             Some(n) => IdRule::IfBare(self.lw.key(n)),
@@ -2371,7 +2371,7 @@ impl<'a, 'c> Fb<'a, 'c> {
 }
 
 /// The full name of the built-in `b`; its name alone for one of no module (a `case`).
-fn full_name(b: &crate::builtins::Builtin) -> Full {
+fn full_name(b: &crate::host::builtins::Builtin) -> Full {
     Full::new(b.module, b.name)
 }
 
@@ -2380,7 +2380,7 @@ fn full_name(b: &crate::builtins::Builtin) -> Full {
 /// `args` (`std::vec::Vec<a>` with `u64` is `std::vec::Vec<u64>`).
 pub fn foreign_path(t: &Ty, args: &[String]) -> Option<String> {
     let Ty::Foreign(e, _) = t else { return None };
-    let path = crate::registry::installed().paths().foreign(e.name())?;
+    let path = crate::host::registry::installed().paths().foreign(e.name())?;
     let params = &e.ty().params;
     if params.len() != args.len() {
         return None;
@@ -2405,12 +2405,12 @@ pub fn foreign_path(t: &Ty, args: &[String]) -> Option<String> {
 /// The Rust path the `extern` item of full name `full` declares, a method of an implementation
 /// too.
 pub fn extern_path(full: Full) -> Option<Sym> {
-    crate::registry::installed().paths().named(full)
+    crate::host::registry::installed().paths().named(full)
 }
 
 /// The registered trait of full name `full`.
-fn registered_trait(full: Full) -> Option<&'static Arc<crate::traits::Trait>> {
-    crate::traits::registered().iter().find(|t| t.full_name() == full)
+fn registered_trait(full: Full) -> Option<&'static Arc<crate::types::traits::Trait>> {
+    crate::types::traits::registered().iter().find(|t| t.full_name() == full)
 }
 
 /// The Rust trait the registered trait of full name `full` declares (`@rust PATH`), with each
@@ -2422,7 +2422,7 @@ pub fn rust_trait(full: Full) -> Option<RustTrait> {
     Some(RustTrait { path: r.path, methods: methods.collect() })
 }
 
-fn role(t: &crate::traits::Trait) -> Option<Role> {
+fn role(t: &crate::types::traits::Trait) -> Option<Role> {
     Some(match t.core? {
         Core::Eq => Role::Eq,
         Core::Ord => Role::Ord,
@@ -2437,12 +2437,12 @@ pub fn role_of(full: Full) -> Option<Role> {
 
 /// The full name of the registered trait of the role `r`.
 pub fn role_trait(r: Role) -> Option<Full> {
-    crate::traits::registered().iter().find(|t| role(t) == Some(r)).map(|t| t.full_name())
+    crate::types::traits::registered().iter().find(|t| role(t) == Some(r)).map(|t| t.full_name())
 }
 
 /// The declaration of the `extern` method of an implementation of full name `full`.
 pub fn extern_decl(full: Full) -> Option<&'static crate::types::Sig> {
-    crate::traits::method_sig(full)
+    crate::types::traits::method_sig(full)
 }
 
 /// The `extern` methods of the implementations of the trait of full name `full` the sources
@@ -2452,13 +2452,13 @@ pub fn extern_methods(full: Full, m: usize) -> Vec<(Full, Ty)> {
     let Some(t) = registered_trait(full) else { return Vec::new() };
     let Some(name) = t.methods.get(m).map(|b| b.name) else { return Vec::new() };
     let of = |s: &crate::types::Sig| s.name.rsplit_once(").").is_some_and(|(_, n)| name == n);
-    crate::traits::extern_methods_of(&t.name).into_iter().filter(|s| of(s)).filter_map(|s| Some((s.full_name(), s.params.first().or(s.last.as_ref())?.ty.clone()))).collect()
+    crate::types::traits::extern_methods_of(&t.name).into_iter().filter(|s| of(s)).filter_map(|s| Some((s.full_name(), s.params.first().or(s.last.as_ref())?.ty.clone()))).collect()
 }
 
 /// The tags of `X?`, the `@postfix` alias, in order, each with whether it carries a value;
 /// `None` where no installed source declares one.
 pub fn opt_tags() -> Option<[(Sym, bool); 2]> {
-    let p = crate::sums::postfix()?;
+    let p = crate::types::sums::postfix()?;
     let (v, e) = ((p.value, true), (p.empty, false));
     Some(match p.value_at {
         0 => [v, e],
@@ -2469,13 +2469,13 @@ pub fn opt_tags() -> Option<[(Sym, bool); 2]> {
 /// The parameters and result of the typed host function the `extern` method of an implementation
 /// of full name `full` runs, where the process has one.
 pub fn extern_sig(full: Full) -> Option<HostSig> {
-    match crate::registry::installed().code(full)? {
+    match crate::host::registry::installed().code(full)? {
         Impl::Native(f) => f.typed().map(host_sig),
         _ => None,
     }
 }
 
-fn host_sig(t: &crate::builtins::Typed) -> HostSig {
+fn host_sig(t: &crate::host::builtins::Typed) -> HostSig {
     HostSig {
         params: t.params.iter().enumerate().map(|(i, s)| HostParam { shape: s.clone(), borrowed: i < 32 && t.borrowed >> i & 1 != 0 }).collect(),
         result: t.result.clone(),
@@ -2485,7 +2485,7 @@ fn host_sig(t: &crate::builtins::Typed) -> HostSig {
 }
 
 /// What a call of the built-in `b` runs.
-pub fn callee(b: &crate::builtins::Builtin) -> Callee {
+pub fn callee(b: &crate::host::builtins::Builtin) -> Callee {
     let kind = match &b.imp {
         Impl::Declared => ImplKind::Declared,
         Impl::Native(f) => ImplKind::Native { constrained: b.constrained, tail: f.choose().is_some() },
@@ -2493,17 +2493,17 @@ pub fn callee(b: &crate::builtins::Builtin) -> Callee {
     };
     let host = match b.typed() {
         Some(t) => Some(HostFn {
-            path: crate::registry::installed().paths().of(b.sig).unwrap_or_else(|| Sym::of(&crate::registry::plain_path(t.path))),
+            path: crate::host::registry::installed().paths().of(b.sig).unwrap_or_else(|| Sym::of(&crate::host::registry::plain_path(t.path))),
             sig: Some(host_sig(t)),
         }),
-        None => crate::registry::installed().paths().of(b.sig).map(|path| HostFn { path, sig: None }),
+        None => crate::host::registry::installed().paths().of(b.sig).map(|path| HostFn { path, sig: None }),
     };
     Callee(Arc::new(CalleeInfo { name: full_name(b), id: (b.id != usize::MAX).then_some(b.id), kind, host }))
 }
 
 /// The tag `b` makes a value of, where it is a tag's constructor.
 fn tag_of_ctor(b: &BuiltinRef) -> Option<Sym> {
-    let c = crate::sums::ctor_of(Full::new(b.module, b.name))?;
+    let c = crate::types::sums::ctor_of(Full::new(b.module, b.name))?;
     (c == *b).then_some(b.name)
 }
 
@@ -2551,7 +2551,7 @@ fn atom_ty(a: &Atom, locals: &[Local], literals: &[ast::Literal]) -> Ty {
 
 /// The literals of the parse of `c`, as the program converts them.
 fn literals(c: &Compiled) -> Vec<LitDef> {
-    let callee_of = |f: crate::sym::Full| callee(&crate::builtins::builtin(f).expect("a literal's function is a built-in"));
+    let callee_of = |f: crate::sym::Full| callee(&crate::host::builtins::builtin(f).expect("a literal's function is a built-in"));
     c.globals.literals.iter().map(|l| LitDef { text: l.text.clone(), callee: callee_of(l.callee), ty: l.ty.clone() }).collect()
 }
 
@@ -2566,8 +2566,8 @@ pub(super) fn unfold(t: &Ty, whole: &Ty) -> Ty {
 /// Matches the type `p` of a signature against `a`, writing into `s` what its variables stand
 /// for; a variable bound keeps its first type.
 pub(super) fn match_ty(p: &Ty, a: &Ty, s: &mut [Option<Ty>]) {
-    if crate::eval::stack_low() {
-        return crate::eval::on_new_stack(|| match_ty(p, a, s));
+    if crate::interp::eval::stack_low() {
+        return crate::interp::eval::on_new_stack(|| match_ty(p, a, s));
     }
     match (p, a) {
         (Ty::Var(k), _) if (*k as usize) < s.len() => {

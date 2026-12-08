@@ -30,7 +30,7 @@ fn written(p: &Program, own: Option<&str>) -> String {
     }
     if own.is_none() {
         for (i, l) in p.literals.iter().enumerate() {
-            let _ = writeln!(out, "literal lit{i}: {} = {}({})", ty_text(&l.ty), l.callee.name, crate::lexer::quoted(&l.text));
+            let _ = writeln!(out, "literal lit{i}: {} = {}({})", ty_text(&l.ty), l.callee.name, crate::parse::lexer::quoted(&l.text));
         }
     }
     for (i, m) in p.impls.iter().enumerate() {
@@ -115,8 +115,8 @@ fn function(out: &mut String, id: &str, f: &FnDef, p: &Program, own: Option<&str
 }
 
 fn block(out: &mut String, b: &Block, f: &FnDef, p: &Program, depth: usize) {
-    if crate::eval::stack_low() {
-        return crate::eval::on_new_stack(|| block(out, b, f, p, depth));
+    if crate::interp::eval::stack_low() {
+        return crate::interp::eval::on_new_stack(|| block(out, b, f, p, depth));
     }
     for s in &b.stmts {
         stmt(out, s, f, p, depth);
@@ -316,8 +316,8 @@ fn dicts(ds: &[DictExpr]) -> String {
 }
 
 fn dict(d: &DictExpr) -> String {
-    if crate::eval::stack_low() {
-        return crate::eval::on_new_stack(|| dict(d));
+    if crate::interp::eval::stack_low() {
+        return crate::interp::eval::on_new_stack(|| dict(d));
     }
     match d {
         DictExpr::Impl { imp, subs, .. } if subs.is_empty() => format!("i{imp}"),
@@ -355,8 +355,8 @@ fn var_text(k: u32) -> String {
 
 /// `t` written out with full names, the same in any process.
 pub fn ty_text(t: &Ty) -> String {
-    if crate::eval::stack_low() {
-        return crate::eval::on_new_stack(|| ty_text(t));
+    if crate::interp::eval::stack_low() {
+        return crate::interp::eval::on_new_stack(|| ty_text(t));
     }
     match t {
         Ty::Foreign(_, args) if t.is_list() => format!("[{}]", args.first().map_or_else(String::new, ty_text)),
