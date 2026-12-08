@@ -22,7 +22,7 @@ pub struct Alias {
     pub ty: Ty,
     pub tags: Vec<TagDef>,
     /// The item that defines it, and its place among the aliases of the process.
-    pub item: String,
+    pub item: super::source::Written,
     pub seq: u64,
     /// The full name of the function its `@default` names, which the hint for a value of it
     /// where what it holds is needed writes: `(else D X)`.
@@ -170,7 +170,7 @@ fn holds(pat: &Ty, t: &Ty, x: &mut Option<Ty>) -> bool {
 
 /// The items of the aliases the module `m` defines, in the order they were read.
 pub fn items_of(m: Sym) -> Vec<String> {
-    let mut all: Vec<(u64, String)> = super::names::with(|s| s.aliases.values().filter(|a| a.module == m).map(|a| (a.seq, a.item.clone())).collect());
+    let mut all: Vec<(u64, String)> = super::names::with(|s| s.aliases.values().filter(|a| a.module == m).map(|a| (a.seq, super::source::shown(a.item.as_str()))).collect());
     all.sort();
     all.into_iter().map(|(_, i)| i).collect()
 }
@@ -358,13 +358,13 @@ pub(crate) fn item(item: &str, defs: &Defs, registered: bool) -> Result<Vec<Arc<
         return Err(format!("type {name} is defined twice in module {own}"));
     }
     let (ty, recursive) = Ty::parse_alias(&body, &name, &letters).map_err(|e| match e.split_once("; known:") {
-        Some((a, b)) if e.starts_with("unknown type") => format!("{a} in {item}; known:{b}"),
-        None if e.starts_with("unknown type") => format!("{e} in {item}"),
+        Some((a, b)) if e.starts_with("unknown type") => format!("{a} in {}; known:{b}", super::source::shown(item)),
+        None if e.starts_with("unknown type") => format!("{e} in {}", super::source::shown(item)),
         _ => e,
     })?;
     let sum = match ty {
         Ty::Sum(s) => s,
-        _ if recursive => return Err(format!("{name} refers to itself outside a sum: {item}")),
+        _ if recursive => return Err(format!("{name} refers to itself outside a sum: {}", super::source::shown(item))),
         t => return Err(format!("a type alias names a sum <...>; {t} is no sum")),
     };
     match postfix() {
@@ -383,7 +383,7 @@ pub(crate) fn item(item: &str, defs: &Defs, registered: bool) -> Result<Vec<Arc<
     let mut derived = Vec::with_capacity(sum.tags.len());
     for (t, c) in sum.tags.iter() {
         if c.as_ref().is_some_and(Ty::has_fn) {
-            return Err(format!("tag {t} carries a function, which a tag does not carry yet: {item}"));
+            return Err(format!("tag {t} carries a function, which a tag does not carry yet: {}", super::source::shown(item)));
         }
         let tag = Sym::of(t);
         let tag_full = Full::new(own, tag);
@@ -414,7 +414,7 @@ pub(crate) fn item(item: &str, defs: &Defs, registered: bool) -> Result<Vec<Arc<
     }
     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let alias = Arc::new(Alias { name: full.name, module: own, params: letters.clone(), ty: ty.clone(), tags, item: item.trim().to_string(), seq, default });
+    let alias = Arc::new(Alias { name: full.name, module: own, params: letters.clone(), ty: ty.clone(), tags, item: super::source::written(item), seq, default });
     super::names::parsed_mut(|p| p.space.add_alias(own, alias));
     let mut made = Vec::new();
     for (i, w) in derives.iter().enumerate() {

@@ -1,7 +1,7 @@
 //! The tree of Tenon and how it is printed back as source.
 
 use super::defs::Call;
-use super::sym::{Name, Sym};
+use super::sym::{Full, Name, Sym};
 use super::types::{Param, Ty};
 use super::vars::var;
 use std::fmt;
@@ -57,12 +57,12 @@ pub enum Pipe {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Lit {
     /// An integer without a suffix, of the type `(literal integer TYPE)` binds, carried as a word.
-    Word(u64, Ty, Arc<str>),
+    Word(u64, Ty, super::source::Written),
     /// A float without a suffix, of the type `(literal float TYPE)` binds, carried as `float`.
-    Float(f64, Ty, Arc<str>),
+    Float(f64, Ty, super::source::Written),
     /// A number with a suffix, or a string: the number of the literal the program converts
     /// when it starts (`Literal`).
-    Conv(usize, Ty, Arc<str>),
+    Conv(usize, Ty, super::source::Written),
 }
 
 impl Lit {
@@ -74,17 +74,17 @@ impl Lit {
 
     pub fn written(&self) -> &str {
         match self {
-            Lit::Word(_, _, w) | Lit::Float(_, _, w) | Lit::Conv(_, _, w) => w,
+            Lit::Word(_, _, w) | Lit::Float(_, _, w) | Lit::Conv(_, _, w) => w.as_str(),
         }
     }
 }
 
-/// A literal a program converts when it starts: the text the function `callee` (a full name)
-/// reads, a number's digits or a string's content, and the type it gives.
+/// A literal a program converts when it starts: the text the function `callee` reads, a
+/// number's digits or a string's content, and the type it gives.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Literal {
     pub text: Arc<str>,
-    pub callee: Arc<str>,
+    pub callee: Full,
     pub ty: Ty,
 }
 

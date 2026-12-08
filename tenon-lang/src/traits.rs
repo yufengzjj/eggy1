@@ -8,6 +8,7 @@ use super::error::Error;
 use super::lexer::Tok;
 use super::rep::Carrier;
 use super::eval::{Run, Last, Steps, Value};
+use super::source::{Written, shown};
 use super::sym::{Full, Sym};
 use super::types::{Param, Rep, Sig, Ty};
 use std::rc::Rc;
@@ -23,7 +24,7 @@ pub struct Trait {
     pub module: Sym,
     pub letter: char,
     pub methods: Vec<super::builtins::BuiltinRef>,
-    pub item: String,
+    pub item: Written,
     pub seq: u64,
     /// The role its attribute gives it (`Core::of`).
     pub core: Option<Core>,
@@ -172,7 +173,7 @@ pub struct ImplDef {
     pub head: Ty,
     pub letters: Vec<char>,
     pub(crate) methods: Vec<Method>,
-    pub item: String,
+    pub item: Written,
     pub seq: u64,
     /// The constraints on the letters the methods need, settled with the source it is in.
     context: WhereCell,
@@ -233,7 +234,7 @@ impl ImplDef {
 
 impl std::fmt::Debug for ImplDef {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        write!(f, "{} in {}", self.item, self.module)
+        write!(f, "{} in {}", shown(self.item.as_str()), self.module)
     }
 }
 
@@ -811,8 +812,8 @@ pub fn lookup(w: Sym) -> Result<Option<Arc<Trait>>, String> {
 /// implementations `@derive` makes are written by the alias.
 pub fn items_of(m: &str) -> Vec<String> {
     let mut all: Vec<(u64, String)> = super::names::with(|s| {
-        let traits = s.traits.values().filter(|t| t.module == m).map(|t| (t.seq, without_rust(&t.item)));
-        traits.chain(s.impls.iter().filter(|i| i.module == m && !i.derived).map(|i| (i.seq, without_rust(&i.item)))).collect()
+        let traits = s.traits.values().filter(|t| t.module == m).map(|t| (t.seq, without_rust(&shown(t.item.as_str()))));
+        traits.chain(s.impls.iter().filter(|i| i.module == m && !i.derived).map(|i| (i.seq, without_rust(&shown(i.item.as_str()))))).collect()
     });
     all.sort();
     all.into_iter().map(|(_, i)| i).collect()
@@ -932,7 +933,7 @@ fn method_sigs(name: &str, module: Sym, letter: char, methods: &[super::reader::
             None => return Err(format!("{}: a method gives a value: write its type after ({} ...)", m.name, m.name)),
         };
         if let Some(c) = vars.get(1) {
-            return Err(format!("unknown type {c} in {item}"));
+            return Err(format!("unknown type {c} in {}", shown(item)));
         }
         if op {
             super::builtins::operands(&m.name, params.len()).map_err(|e| format!("{}: {e}", super::lexer::written_name(&m.name)))?;
@@ -946,7 +947,7 @@ fn method_sigs(name: &str, module: Sym, letter: char, methods: &[super::reader::
 /// The trait `name` of the module `module` with the methods `sigs`; `core` for the language's.
 fn made(name: Sym, module: Sym, letter: char, sigs: Vec<Sig>, item: &str, core: Option<Core>, rust: Option<RustTrait>) -> Arc<Trait> {
     let seq = next_seq();
-    let light = Arc::new(Trait { name, module, letter, methods: Vec::new(), item: item.trim().to_string(), seq, core, rust: rust.clone() });
+    let light = Arc::new(Trait { name, module, letter, methods: Vec::new(), item: super::source::written(item), seq, core, rust: rust.clone() });
     let methods: Vec<super::builtins::BuiltinRef> = sigs
         .into_iter()
         .enumerate()
@@ -956,7 +957,7 @@ fn made(name: Sym, module: Sym, letter: char, sigs: Vec<Sig>, item: &str, core: 
             super::builtins::made(key, sig, || Impl::Method(k), true)
         })
         .collect();
-    Arc::new(Trait { methods, name, module, letter, item: item.trim().to_string(), seq, core, rust })
+    Arc::new(Trait { methods, name, module, letter, item: light.item.clone(), seq, core, rust })
 }
 
 /// The traits the sources the language and the host register declare, made once, before their
@@ -1046,8 +1047,8 @@ pub(crate) fn core_for(c: Core, what: &(impl std::fmt::Display + ?Sized)) -> Res
 
 fn known_in(e: String, item: &str) -> String {
     match e.split_once("; known:") {
-        Some((a, b)) if e.starts_with("unknown type") => format!("{a} in {item}; known:{b}"),
-        None if e.starts_with("unknown type") => format!("{e} in {item}"),
+        Some((a, b)) if e.starts_with("unknown type") => format!("{a} in {}; known:{b}", shown(item)),
+        None if e.starts_with("unknown type") => format!("{e} in {}", shown(item)),
         _ => e,
     }
 }
@@ -1055,14 +1056,17 @@ fn known_in(e: String, item: &str) -> String {
 /// The item `(impl (TRAIT TYPE) ...)` up to the end of its head `(TRAIT TYPE)`, which
 /// `reader::impl_head` reads.
 pub(crate) fn impl_head_part(item: &str) -> &str {
-    let mut depth = 0;
-    for (i, c) in item.bytes().enumerate() {
-        match c {
-            b'(' => depth += 1,
-            b')' if depth == 2 => return &item[..=i],
-            b')' => depth -= 1,
-            _ => {}
+    let (mut depth, mut at) = (0, 0);
+    for line in item.split_inclusive('\n') {
+        for (i, c) in super::lexer::code_part(line).bytes().enumerate() {
+            match c {
+                b'(' => depth += 1,
+                b')' if depth == 2 => return &item[..=at + i],
+                b')' => depth -= 1,
+                _ => {}
+            }
         }
+        at += line.len();
     }
     item
 }
@@ -1070,8 +1074,12 @@ pub(crate) fn impl_head_part(item: &str) -> &str {
 /// The items inside the parentheses of `item` after its first `skip` items, as written.
 pub(crate) fn inner_items(item: &str, skip: usize) -> Vec<&str> {
     let (mut out, mut depth, mut start, mut seen) = (Vec::new(), 0i32, 0, 0);
-    let (mut in_str, mut esc) = (false, false);
+    let (mut in_str, mut esc, mut comment) = (false, false, false);
     for (i, c) in item.bytes().enumerate() {
+        if comment {
+            comment = c != b'\n';
+            continue;
+        }
         if in_str {
             match c {
                 _ if esc => esc = false,
@@ -1083,6 +1091,7 @@ pub(crate) fn inner_items(item: &str, skip: usize) -> Vec<&str> {
         }
         match c {
             b'"' => in_str = true,
+            b'#' => comment = true,
             b'(' => {
                 if depth == 1 {
                     start = i;
@@ -1220,7 +1229,7 @@ pub(crate) fn impl_item(item: &str, toks: Option<&[Tok<'_>]>, defs: &super::defs
             Some(p) => std::borrow::Cow::Borrowed(p[j]),
             None => std::borrow::Cow::Owned(super::lexer::lex(text(j))?),
         };
-        let found = || format!("expected (def (METHOD PARAM ...) BODY) in {}, found {}", shown(), text(j));
+        let found = || format!("expected (def (METHOD PARAM ...) BODY) in {}, found {}", shown(), super::source::shown(text(j)));
         let name = match stoks.get(1) {
             Some(Tok::Name(k)) if *k == "def" || *k == "extern" => {
                 let i = super::reader::after_attrs(&stoks, 2);
@@ -1280,7 +1289,7 @@ pub(crate) fn impl_item(item: &str, toks: Option<&[Tok<'_>]>, defs: &super::defs
         out.push((def.clone(), Owner { what, wheres: def.wheres.clone(), obs: d.obs, before: None }));
         methods.push(Method::Def { def, vars, call });
     }
-    let imp = Arc::new(ImplDef { tr, module: own, head, letters, methods, item: item.trim().to_string(), seq, context: WhereCell::default(), derived: false, marked, structural: OnceLock::new(), _count: super::live::Counted::new(super::live::Kind::ImplDef) });
+    let imp = Arc::new(ImplDef { tr, module: own, head, letters, methods, item: super::source::written(item), seq, context: WhereCell::default(), derived: false, marked, structural: OnceLock::new(), _count: super::live::Counted::new(super::live::Kind::ImplDef) });
     super::names::parsed_mut(|p| p.space.add_impl(imp.clone()));
     Ok(Read { imp, defs: out })
 }
@@ -1320,7 +1329,7 @@ fn extern_method<'s>(sub: impl Fn() -> &'s str, toks: &[Tok<'_>], read: Option<&
     let last = if super::lexer::is_operator_name(&e.name) { None } else { params.pop() };
     let mut wheres = Vec::new();
     for (v, ts) in &e.wheres {
-        let Some(k) = vars.iter().position(|c| v.len() == 1 && v.starts_with(*c)) else { return Err(format!("unknown type {v} in {}", sub())) };
+        let Some(k) = vars.iter().position(|c| v.len() == 1 && v.starts_with(*c)) else { return Err(format!("unknown type {v} in {}", super::source::shown(sub()))) };
         for t in ts {
             let t = lookup(*t)?.ok_or_else(|| format!("unknown trait {t}"))?;
             wheres.push((k as u32, t));
@@ -1408,7 +1417,7 @@ pub(crate) fn derive(w: &str, alias: &str, head: &Ty, letters: &[char], tags: Ve
         head: head.clone(),
         letters: letters.to_vec(),
         methods: tr.methods.iter().map(|_| Method::Derived { tags: tags.clone(), recipes: OnceLock::new() }).collect(),
-        item: format!("(impl ({} {alias}))", tr.shown()),
+        item: format!("(impl ({} {alias}))", tr.shown()).as_str().into(),
         seq: next_seq(),
         context: WhereCell::default(),
         derived: true,

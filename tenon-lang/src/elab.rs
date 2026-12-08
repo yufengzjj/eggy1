@@ -1662,36 +1662,37 @@ impl<'a> Elab<'a> {
 
 /// The literal the number `n` is, as the `(literal integer ...)` and `(literal float ...)` items
 /// seen here bind it; one with a suffix that its function refuses is an error here.
-fn number(n: &super::lexer::Number) -> Result<Lit, String> {
+fn number(n: &super::lexer::Number<'_>) -> Result<Lit, String> {
     use super::names::{Binds, LitKind};
-    let kind = n.suffix().map_or(LitKind::Number(n.form), |x| LitKind::Suffix(n.form, x));
-    let bound = super::names::with(|s| s.literal_binding(kind, &n.written).map(|b| b.map(|b| b.binds.clone())))?;
-    match (bound, n.value, n.float()) {
-        (Some(Binds::Numbers(_, ty)), Some(v), _) => Ok(Lit::Word(super::registry::in_width(&ty, v), ty, n.written.as_ref().into())),
-        (Some(Binds::Numbers(_, ty)), _, Some(x)) => Ok(Lit::Float(x, ty, n.written.as_ref().into())),
+    let form = n.form();
+    let kind = n.suffix().map_or(LitKind::Number(form), |x| LitKind::Suffix(form, x));
+    let bound = super::names::with(|s| s.literal_binding(kind, n.written).map(|b| b.map(|b| b.binds.clone())))?;
+    match (bound, n.value(), n.float()) {
+        (Some(Binds::Numbers(_, ty)), Some(v), _) => Ok(Lit::Word(super::registry::in_width(&ty, v), ty, super::source::written(n.written))),
+        (Some(Binds::Numbers(_, ty)), _, Some(x)) => Ok(Lit::Float(x, ty, super::source::written(n.written))),
         (Some(Binds::Suffix(_, _, f, ty)), ..) => match super::exec::convert_now(f, n.digits()) {
             Some(Err(e)) => Err(format!("{}: {}", n.written, e.message())),
-            _ => Ok(converted(n.digits(), f, ty, &n.written)),
+            _ => Ok(converted(n.digits(), f, ty, n.written)),
         },
         (_, None, None) => Err(format!("unknown literal suffix {} in {}", n.suffix().unwrap_or_default(), n.written)),
-        _ => Err(format!("no (literal {} ...) is visible: {} has no type", n.form.word(), n.written)),
+        _ => Err(format!("no (literal {} ...) is visible: {} has no type", form.word(), n.written)),
     }
 }
 
-/// The literal the string of content `t` is, as the `(literal string ...)` item seen here binds it.
-fn string(t: &str) -> Result<Lit, String> {
-    let written = super::lexer::quoted(t);
-    match super::names::with(|s| s.literal_binding(super::names::LitKind::Str, &written).map(|b| b.map(|b| b.binds.clone())))? {
-        Some(super::names::Binds::Strings(ty, f)) => Ok(converted(t, f, ty, &written)),
-        _ => Err(format!("no (literal string ...) is visible: {written} has no type")),
+/// The literal the string written `w` (quotes included) is, as the `(literal string ...)` item
+/// seen here binds it.
+fn string(w: &str) -> Result<Lit, String> {
+    match super::names::with(|s| s.literal_binding(super::names::LitKind::Str, w).map(|b| b.map(|b| b.binds.clone())))? {
+        Some(super::names::Binds::Strings(ty, f)) => Ok(converted(&super::lexer::string_text(w), f, ty, w)),
+        _ => Err(format!("no (literal string ...) is visible: {w} has no type")),
     }
 }
 
 /// The literal written `written` that the function `f` converts from `text` to a value of `ty`
 /// when the program starts.
 fn converted(text: &str, f: Full, ty: super::types::Ty, written: &str) -> Lit {
-    let id = super::vars::literal_id(super::ast::Literal { text: text.into(), callee: f.to_string().into(), ty: ty.clone() });
-    Lit::Conv(id, ty, written.into())
+    let id = super::vars::literal_id(text, f, &ty);
+    Lit::Conv(id, ty, super::source::written(written))
 }
 
 /// The type of the value `p` gives where its writing gives it: a literal of the type declared

@@ -301,7 +301,7 @@ pub(crate) fn fixity_item(toks: &[Tok<'_>]) -> Result<(super::names::Fixity, Vec
         },
     };
     let level = match r.next().as_deref() {
-        Some(Tok::Num(n)) if n.value.is_some_and(|v| v <= 9) => n.value.unwrap_or(0) as u8,
+        Some(Tok::Num(n)) if n.value().is_some_and(|v| v <= 9) => n.value().unwrap_or(0) as u8,
         _ => {
             r.at -= 1;
             return Err(bad(&r));
@@ -857,7 +857,7 @@ impl<'t> Reader<'t> {
     fn atom(&mut self) -> Result<Syn<'t>, String> {
         let at = self.at;
         let node = match self.toks.get(self.at) {
-            Some(Tok::Num(n)) => Node::Num(n),
+            Some(Tok::Num(n)) => Node::Num(*n),
             Some(Tok::Str(s)) => Node::Str(s),
             Some(Tok::Name(n)) if *n == "where" => return Err("a program writes no constraints: the check gives them".into()),
             Some(Tok::Name(n)) => Node::Name(self.sym_at(self.at, n)),
@@ -1170,7 +1170,7 @@ impl<'t> Reader<'t> {
                 self.bump();
                 (kind, Sym::of(&name))
             }
-            _ => return Err(format!("expected (def (NAME ...) body): {s}")),
+            _ => return Err(format!("expected (def (NAME ...) body): {}", super::source::shown(s))),
         };
         Ok(Head { kind, role, name, params, types })
     }
@@ -1337,9 +1337,9 @@ mod tests {
             if ["(extern", "(rust", "(foreign", "(type", "(trait", "(impl", "(infix", "(prefix", "(literal"].iter().any(|h| it.starts_with(h)) {
                 continue;
             }
-            let toks = lex(&it).unwrap();
+            let toks = lex(it).unwrap();
             if it.starts_with("(def") {
-                let d = definition(&toks, &it).unwrap();
+                let d = definition(&toks, it).unwrap();
                 PARAMS.with(|p| *p.borrow_mut() = d.head.params.iter().map(|p| p.to_string()).collect());
                 let body = d.body.as_ref().map_or_else(|| steps(std::iter::empty()), written);
                 last.insert(crate::names::defined(d.head.name).unwrap().to_string(), body);
@@ -1347,7 +1347,7 @@ mod tests {
             } else if !it.starts_with("(import") {
                 let p = statement(&toks).unwrap();
                 // A whole item `NAME = VALUE` defines `NAME`, and a later one replaces it in place.
-                if top_assignment(&it).is_none() || p.stages.len() > 1 {
+                if top_assignment(it).is_none() || p.stages.len() > 1 {
                     tops.extend(p.stages.iter().map(|s| call(s.items.iter().map(item).collect())));
                 }
             }

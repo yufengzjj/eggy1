@@ -169,14 +169,14 @@ pub(crate) fn literals(p: &Compiled) -> Result<Rc<[Value]>, Error> {
     }
     let env = Run::new(p, super::run::DEFAULT_MAX_DEPTH, Rc::from([]));
     ls.iter()
-        .map(|l| convert(&env, super::sym::Full::find(&l.callee), &l.text).unwrap_or_else(|| Err(Error::new(format!("{} has no code to convert {}", l.callee, crate::lexer::quoted(&l.text))))))
+        .map(|l| convert(&env, l.callee, &l.text).unwrap_or_else(|| Err(Error::new(format!("{} has no code to convert {}", l.callee, crate::lexer::quoted(&l.text))))))
         .collect()
 }
 
 /// The value the function `callee` converts the literal `text` to; `None` where its code is not
 /// installed.
-fn convert(env: &Run, callee: Option<super::sym::Full>, text: &str) -> Option<Result<Value, Error>> {
-    match callee.and_then(super::builtins::builtin).map(|b| b.imp.clone()) {
+fn convert(env: &Run, callee: super::sym::Full, text: &str) -> Option<Result<Value, Error>> {
+    match super::builtins::builtin(callee).map(|b| b.imp.clone()) {
         Some(super::builtins::Impl::Native(f)) => Some(f.call(&Call::of_ir(&NoFns, &[], env), Last::Own(Value::Str(Rc::new(text.into()))))),
         _ => None,
     }
@@ -185,7 +185,7 @@ fn convert(env: &Run, callee: Option<super::sym::Full>, text: &str) -> Option<Re
 /// `convert` while a program is read, so that a literal the function refuses is an error there.
 pub(crate) fn convert_now(callee: super::sym::Full, text: &str) -> Option<Result<Value, Error>> {
     let p = Compiled::default();
-    convert(&Run::new(&p, super::run::DEFAULT_MAX_DEPTH, Rc::from([])), Some(callee), text)
+    convert(&Run::new(&p, super::run::DEFAULT_MAX_DEPTH, Rc::from([])), callee, text)
 }
 
 /// The method `m` of the implementation `imp`, a `def`, on the values `vals` (function values

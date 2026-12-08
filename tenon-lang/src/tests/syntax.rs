@@ -33,13 +33,13 @@ fn read(input: &str, s: &str) -> Pipe {
 
 /// The integer literal `n`, written in decimal.
 fn word(n: u64) -> Pipe {
-    Pipe::Lit(Lit::Word(n, Ty::parse("num").unwrap(), n.to_string().into()))
+    Pipe::Lit(Lit::Word(n, Ty::parse("num").unwrap(), n.to_string().as_str().into()))
 }
 
 /// The string literal of content `s` as the program `c` converts it.
 fn text(c: &Compiled, s: &str) -> Pipe {
     let id = c.globals.literals.iter().position(|l| &*l.text == s).expect("a literal");
-    Pipe::Lit(Lit::Conv(id, Ty::parse("text").unwrap(), crate::lexer::quoted(s).into()))
+    Pipe::Lit(Lit::Conv(id, Ty::parse("text").unwrap(), crate::lexer::quoted(s).as_str().into()))
 }
 
 /// The built-in `name` applied to `args`.

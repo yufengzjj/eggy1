@@ -5,7 +5,7 @@ use crate::ast::{Holds, Pipe, Slot};
 use crate::check::holds_fn;
 use crate::eval::{StepKind, Value, clear_failed, step_kind, with_output};
 use crate::run::{DEFAULT_MAX_DEPTH, Gives, Top, written};
-use crate::source::{Program, items_of, top_assignment};
+use crate::source::{Program, items_of, shown, top_assignment};
 use crate::types::Ty;
 use crate::vars::{parsing, with_values};
 use crate::{Error, Library, install};
@@ -75,7 +75,7 @@ impl Session {
         match r {
             Ok(reply) => {
                 if self.prog.passes.defaults > before.passes.defaults {
-                    self.library = items_of(text).ok().and_then(|is| is.into_iter().map(|(_, i)| i).find(|i| i.starts_with("(import")));
+                    self.library = items_of(text).ok().and_then(|is| is.into_iter().map(|(_, i)| i).find(|i| i.starts_with("(import")).map(shown));
                 }
                 self.history += &replayed(fed);
                 Ok(reply)
@@ -163,7 +163,7 @@ impl Session {
         let [(_, item)] = &items[..] else { return Err(Error::new(format!("expected one expression: {expr}"))) };
         let form = ["(def", "(import", "(type", "(trait", "(impl", "(extern", "(foreign", "(rust"].iter().any(|f| item.starts_with(f));
         if form || top_assignment(item).is_some() {
-            return Err(Error::new(format!("{item} is an item, not an expression")));
+            return Err(Error::new(format!("{} is an item, not an expression", shown(item))));
         }
         let mut p = self.prog.snapshot();
         p.forget_previous();
@@ -176,7 +176,7 @@ impl Session {
         let ty = match last {
             Some(Top { pipe: Pipe::Var(Slot::Local(_, Holds::Fn(f, _))), gives: Gives::Fn, .. }) => f.clone(),
             Some(t) => t.pipe.cell().and_then(|c| c.ty()).or(checked.value).unwrap_or(Ty::Nothing),
-            None => return Err(Error::new(format!("{item} gives no value"))),
+            None => return Err(Error::new(format!("{} gives no value", shown(item)))),
         };
         Ok(c.in_names(|| ty.to_string()))
     }

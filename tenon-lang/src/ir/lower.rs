@@ -2504,8 +2504,8 @@ fn atom_ty(a: &Atom, locals: &[Local], literals: &[ast::Literal]) -> Ty {
 
 /// The literals of the parse of `c`, as the program converts them.
 fn literals(c: &Compiled) -> Vec<LitDef> {
-    let callee_of = |f: &str| callee(&crate::sym::Full::find(f).and_then(crate::builtins::builtin).expect("a literal's function is a built-in"));
-    c.globals.literals.iter().map(|l| LitDef { text: l.text.clone(), callee: callee_of(&l.callee), ty: l.ty.clone() }).collect()
+    let callee_of = |f: crate::sym::Full| callee(&crate::builtins::builtin(f).expect("a literal's function is a built-in"));
+    c.globals.literals.iter().map(|l| LitDef { text: l.text.clone(), callee: callee_of(l.callee), ty: l.ty.clone() }).collect()
 }
 
 /// The type a tag of the sum `whole` carries, a reference to the recursive sum made `whole`.

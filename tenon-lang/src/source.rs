@@ -59,7 +59,8 @@ impl Program {
     /// The top-level items of `text` added in order; it imports files relative to the current
     /// directory.
     pub fn read(&mut self, text: &str) -> Result<(), Error> {
-        self.parsing(|p, defs, state| p.apply_source(text, defs, state, false)).map_err(Error::new)
+        let text: Text = std::sync::Arc::new(std::borrow::Cow::Owned(text.to_string()));
+        self.parsing(|p, defs, state| p.apply_source(&text, defs, state, false)).map_err(Error::new)
     }
 
     fn parsing(&mut self, f: impl FnOnce(&mut Compiled, &mut Defs, &mut Lets) -> Result<(), String>) -> Result<(), String> {
@@ -138,7 +139,7 @@ impl Compiled {
             return Err(NO_EXTERN.into());
         }
         if !item.starts_with("(def") {
-            return Err(format!("expected (def ...) or NAME = VALUE: {item}"));
+            return Err(format!("expected (def ...) or NAME = VALUE: {}", shown(item)));
         }
         let d = super::defs::definition(item, toks, defs, &mut lets.used, true)?;
         self.define(d, false, defs, lets).map(|_| ())
@@ -202,11 +203,11 @@ impl Compiled {
     /// (`flow::check_defs`), which picks how what depends on the types left open is read; then
     /// the bodies call the functions as defined (`defs::Settled`). An error gives the item it
     /// is for.
-    fn forms(&mut self, group: &[usize], items: &[(usize, String)], lexed: &[Lexed<'_>], text_at: usize, defs: &mut Defs, lets: &mut Lets) -> Result<(), (usize, String)> {
+    fn forms(&mut self, group: &[usize], items: &[(usize, &str)], lexed: &[Lexed<'_>], text_at: usize, defs: &mut Defs, lets: &mut Lets) -> Result<(), (usize, String)> {
         let toks = |k: usize| lexed[k].as_deref().map_err(|e| (k, e.clone()));
         let (mut read, mut inline) = (Vec::with_capacity(group.len()), Vec::new());
         for &k in group {
-            let item = super::reader::definition(toks(k)?, &items[k].1).map_err(|e| (k, e))?;
+            let item = super::reader::definition(toks(k)?, items[k].1).map_err(|e| (k, e))?;
             let name = super::defs::role_defined(item.head.name, item.head.role.is_some(), defs);
             let name = name.map_err(|e| (k, e))?;
             if item.head.kind == DefKind::Inline {
@@ -228,7 +229,7 @@ impl Compiled {
         }
         for (k, ..) in &inline {
             super::names::read_at((text_at, *k));
-            self.item(&items[*k].1, lexed[*k].as_deref().ok(), defs, lets).map_err(|e| (*k, e))?;
+            self.item(items[*k].1, lexed[*k].as_deref().ok(), defs, lets).map_err(|e| (*k, e))?;
         }
         let mut used = Vec::new();
         let mut reads = Vec::with_capacity(read.len());
@@ -276,7 +277,7 @@ impl Compiled {
     /// first an item meets; the items after it that do not use a failed one are read all the
     /// same, their errors aside, and the constraints settled as far as they hold, so that the
     /// signatures it writes have theirs (`types::settled_text`).
-    pub(crate) fn apply_source(&mut self, text: &str, defs: &mut Defs, lets: &mut Lets, lines: bool) -> Result<(), String> {
+    pub(crate) fn apply_source(&mut self, text: &Text, defs: &mut Defs, lets: &mut Lets, lines: bool) -> Result<(), String> {
         super::types::deferring(|| {
             let outer = (std::mem::take(&mut lets.owners), std::mem::take(&mut lets.impls));
             let r = self.apply_items(text, defs, lets, lines);
@@ -295,15 +296,16 @@ impl Compiled {
         })
     }
 
-    fn apply_items(&mut self, text: &str, defs: &mut Defs, lets: &mut Lets, lines: bool) -> Result<(), String> {
+    fn apply_items(&mut self, text: &Text, defs: &mut Defs, lets: &mut Lets, lines: bool) -> Result<(), String> {
+        let _reading = Reading::of(text);
         let items = items_of(text)?;
         let registered = lets.registered();
         let own = super::names::own();
         let lexed: Vec<Lexed<'_>> = items
             .iter()
-            .map(|(line, s)| match registered {
+            .map(|&(line, s)| match registered {
                 true if declared_only(s) => Ok(std::borrow::Cow::Borrowed(&[][..])),
-                true if let Some(t) = head(s).filter(|h| *h == "impl").and_then(|_| super::registry::impl_tokens(&own, *line, s)) => Ok(std::borrow::Cow::Borrowed(t)),
+                true if let Some(t) = head(s).filter(|h| *h == "impl").and_then(|_| super::registry::impl_tokens(&own, line, s)) => Ok(std::borrow::Cow::Borrowed(t)),
                 _ => lex(s).map(std::borrow::Cow::Owned),
             })
             .collect();
@@ -317,7 +319,7 @@ impl Compiled {
         r
     }
 
-    fn apply_ordered(&mut self, items: &[(usize, String)], lexed: &[Lexed<'_>], text_at: usize, defs: &mut Defs, lets: &mut Lets) -> Result<(), (usize, String)> {
+    fn apply_ordered(&mut self, items: &[(usize, &str)], lexed: &[Lexed<'_>], text_at: usize, defs: &mut Defs, lets: &mut Lets) -> Result<(), (usize, String)> {
         let (groups, new, deps) = order(items, lexed, defs)?;
         // After the imports the text starts with, which may be libraries (`import`).
         let mut new = Some(new);
@@ -341,7 +343,7 @@ impl Compiled {
                 false => {
                     let k = group[0];
                     super::names::read_at((text_at, k));
-                    self.item(&items[k].1, lexed[k].as_deref().ok(), defs, lets).map_err(|e| (k, e))
+                    self.item(items[k].1, lexed[k].as_deref().ok(), defs, lets).map_err(|e| (k, e))
                 }
                 true => self.forms(&group, items, lexed, text_at, defs, lets),
             };
@@ -405,7 +407,7 @@ impl Compiled {
         let default = lets.in_library();
         let Some((name, val)) = top_assignment(item) else { return self.statement(item, toks, defs, lets) };
         let name = Sym::of(name);
-        let f = super::names::defined(name).map_err(|e| format!("{item}: {e}"))?;
+        let f = super::names::defined(name).map_err(|e| format!("{}: {e}", shown(item)))?;
         // A name another module seen here has is defined anew in this one, not assigned there.
         let elsewhere = super::names::qualified(&name).is_some() || super::names::with(|s| s.sees(name));
         if !(parsed_defines(f) || elsewhere) {
@@ -423,10 +425,10 @@ impl Compiled {
             }
         }
         if lets.top.has_value(name) && super::names::qualified(&name).is_none() {
-            return Err(format!("{item}: {name} is a local variable of the statements before; NAME = VALUE defines a global variable"));
+            return Err(format!("{}: {name} is a local variable of the statements before; NAME = VALUE defines a global variable", shown(item)));
         }
         let mut used = Vec::new();
-        let r = self.assign_top(f, val, default, &lets.top, defs, &mut used).map_err(|e| format!("{item}: {e}"));
+        let r = self.assign_top(f, val, default, &lets.top, defs, &mut used).map_err(|e| format!("{}: {e}", shown(item)));
         lets.used.extend(used);
         r
     }
@@ -453,10 +455,10 @@ impl Compiled {
     fn import_item(&mut self, item: &str, defs: &mut Defs, lets: &mut Lets) -> Result<(), String> {
         let toks = lex(item)?;
         match toks.as_slice() {
-            [Tok::Open, Tok::Name(_), Tok::Str(path), Tok::Close] => self.import(path, false, defs, lets),
-            [Tok::Open, Tok::Name(_), Tok::At, Tok::Name(q), Tok::Str(path), Tok::Close] if *q == "qualified" => self.import(path, true, defs, lets),
+            [Tok::Open, Tok::Name(_), Tok::Str(path), Tok::Close] => self.import(&super::lexer::string_text(path), false, defs, lets),
+            [Tok::Open, Tok::Name(_), Tok::At, Tok::Name(q), Tok::Str(path), Tok::Close] if *q == "qualified" => self.import(&super::lexer::string_text(path), true, defs, lets),
             [Tok::Open, Tok::Name(_), Tok::At, Tok::Name(q), ..] => Err(format!("unknown attribute @{q} of import; known: @qualified")),
-            _ => Err(format!("expected (import \"PATH\") or (import @qualified \"PATH\"): {item}")),
+            _ => Err(format!("expected (import \"PATH\") or (import @qualified \"PATH\"): {}", shown(item))),
         }
     }
 
@@ -472,9 +474,9 @@ impl Compiled {
         let (key, text, dir, module, registered) = if file.is_file() {
             let text = std::fs::read_to_string(&file).map_err(|e| format!("import \"{path}\": {e}"))?;
             let key = std::fs::canonicalize(&file).map_or_else(|_| file.display().to_string(), |f| f.display().to_string());
-            (key, std::borrow::Cow::Owned(text), file.parent().map(std::path::Path::to_path_buf), Sym::of(&module_of(&file)?), false)
+            (key, std::sync::Arc::new(std::borrow::Cow::Owned(text)), file.parent().map(std::path::Path::to_path_buf), Sym::of(&module_of(&file)?), false)
         } else if let Some(text) = importable(path) {
-            (path.to_string(), std::borrow::Cow::Borrowed(text), None, Sym::of(path), true)
+            (path.to_string(), std::sync::Arc::new(std::borrow::Cow::Borrowed(text)), None, Sym::of(path), true)
         } else {
             return Err(format!("import \"{path}\": no file {} and no source named {path}", file.display()));
         };
@@ -515,7 +517,7 @@ impl Compiled {
         let own = super::names::own();
         let (pre, pre_defs) = prelude_read();
         let library = lets.importing.is_empty() && self.program.len() == pre.program.len() && self.defs.len() == pre.defs.len() && defs.len() == pre_defs.len() && PARSED.with(|g| g.borrow().as_ref().is_none_or(|g| g.vars.len() == pre.globals.vars.len()));
-        let cached = (key.clone(), text.to_string(), own, qualified);
+        let cached = (key.clone(), text.clone(), own, qualified);
         if library {
             let mut all = LIBRARIES.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(i) = all.iter().position(|l| l.0 == cached) {
@@ -643,7 +645,7 @@ impl Compiled {
 
 /// What each library a program started with gave (`Compiled::import`): the file and its
 /// text, the passes, names, imports, names used and globals.
-type Library = ((String, String, Sym, bool), Compiled, Defs, Vec<String>, Vec<Sym>, Parsed);
+type Library = ((String, Text, Sym, bool), Compiled, Defs, Vec<String>, Vec<Sym>, Parsed);
 /// The ones used last, the last last.
 static LIBRARIES: std::sync::Mutex<Vec<Library>> = std::sync::Mutex::new(Vec::new());
 pub(crate) const LIBRARIES_KEPT: usize = 8;
@@ -670,7 +672,7 @@ static PRELUDE: std::sync::LazyLock<Result<(Compiled, Defs), String>> = std::syn
             passes.seqs.push(Sym::of_static(m));
             lets.top = TopNames::start(passes.seqs.len());
             let seq = passes.seqs.len();
-            let r = passes.apply_source(text, &mut defs, &mut lets, true).and_then(|_| passes.check_module(seq, &defs));
+            let r = passes.apply_source(&std::sync::Arc::new(std::borrow::Cow::Borrowed(text)), &mut defs, &mut lets, true).and_then(|_| passes.check_module(seq, &defs));
             r.map_err(|e| format!("the source of {m}: {e}"))?;
             lets.importing.pop();
         }
@@ -706,39 +708,123 @@ fn module_of(path: &std::path::Path) -> Result<String, String> {
 /// The items of a program's text and the lines they start at: forms `(def ...)` and
 /// `(import "PATH")`, `NAME = VALUE` items and statements, each ending at the end of a line
 /// outside parentheses that does not end in `|>` and is not followed by a line that starts with
-/// `|>`; `#` starts a comment to the end of the line.
-pub(crate) fn items_of(text: &str) -> Result<Vec<(usize, String)>, String> {
-    let (mut form, mut depth, mut start) = (String::new(), 0i32, 0);
-    let mut items: Vec<(usize, String)> = Vec::new();
+/// `|>`; `#` starts a comment to the end of the line. Each is the part of `text` from its first
+/// code to its last, comments between kept (`shown` writes it without them).
+pub(crate) fn items_of(text: &str) -> Result<Vec<(usize, &str)>, String> {
+    let (mut open, mut depth, mut start, mut from, mut to) = (false, 0i32, 0, 0, 0);
+    let mut items: Vec<(usize, &str)> = Vec::new();
+    let at = |l: &str| l.as_ptr() as usize - text.as_ptr() as usize;
     let codes: Vec<(&str, i32)> = text.lines().map(code_depth).collect();
     // The code of the next line with any, which continues an item when it starts with `|>`.
     let next_code = |n: usize| codes[n + 1..].iter().map(|c| c.0.trim()).find(|c| !c.is_empty());
     for (n, &(code, d)) in codes.iter().enumerate() {
         let code = code.trim_end();
-        if depth == 0 && code.trim().is_empty() && form.is_empty() {
+        if depth == 0 && code.trim().is_empty() && !open {
             continue;
         }
-        if depth == 0 && form.is_empty() {
-            start = n + 1;
+        if !open {
+            (open, start, from) = (true, n + 1, at(code.trim_start()));
         }
         depth += d;
-        if form.is_empty() {
-            form.push_str(code.trim());
-        } else {
-            form.push('\n');
-            form.push_str(code);
-        }
-        if depth > 0 || form.ends_with("|>") || next_code(n).is_some_and(|c| c.starts_with("|>")) {
+        to = at(code) + code.len();
+        if depth > 0 || code.ends_with("|>") || next_code(n).is_some_and(|c| c.starts_with("|>")) {
             continue;
         }
-        items.push((start, std::mem::take(&mut form)));
-        depth = 0;
+        items.push((start, &text[from..to]));
+        (open, depth) = (false, 0);
     }
-    if !form.is_empty() {
-        lex(&form)?;
-        return Err(format!("line {start}: unclosed form: {form}"));
+    if open {
+        lex(&text[from..to])?;
+        return Err(format!("line {start}: unclosed form: {}", shown(&text[from..to])));
     }
     Ok(items)
+}
+
+/// The item `item` (`items_of`) as messages and listings write it: each line without its
+/// comment and the white space at its end, the first without the white space at its start.
+pub(crate) fn shown(item: &str) -> String {
+    let mut out = String::with_capacity(item.len());
+    for (k, l) in item.split('\n').enumerate() {
+        let code = super::lexer::code_part(l).trim_end();
+        match k {
+            0 => out.push_str(code.trim_start()),
+            _ => {
+                out.push('\n');
+                out.push_str(code);
+            }
+        }
+    }
+    out
+}
+
+/// A source text read, kept once: the written forms of its literals are parts of it.
+pub(crate) type Text = std::sync::Arc<std::borrow::Cow<'static, str>>;
+
+thread_local! {
+    static READING: std::cell::RefCell<Option<Text>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The source text being read, while it is held; the one read before it after.
+struct Reading(Option<Text>);
+
+impl Reading {
+    fn of(text: &Text) -> Reading {
+        Reading(READING.replace(Some(text.clone())))
+    }
+}
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        READING.set(self.0.take());
+    }
+}
+
+/// A part of a source text read, which it keeps: a literal as written, an item.
+#[derive(Clone)]
+pub struct Written {
+    text: Text,
+    at: u32,
+    end: u32,
+}
+
+impl Written {
+    /// The part `at..end` of `text`.
+    fn of(text: Text, at: usize, end: usize) -> Written {
+        Written { text, at: at as u32, end: end as u32 }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.text[self.at as usize..self.end as usize]
+    }
+}
+
+impl From<&str> for Written {
+    fn from(w: &str) -> Written {
+        Written::of(std::sync::Arc::new(std::borrow::Cow::Owned(w.to_string())), 0, w.len())
+    }
+}
+
+impl PartialEq for Written {
+    fn eq(&self, other: &Written) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl std::fmt::Debug for Written {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(self.as_str(), f)
+    }
+}
+
+/// The text `w`: a part of the source text being read where it is one, else a copy.
+pub(crate) fn written(w: &str) -> Written {
+    READING.with_borrow(|r| {
+        let inside = r.as_ref().and_then(|t| (w.as_ptr() as usize).checked_sub(t.as_ptr() as usize).filter(|at| at + w.len() <= t.len()).map(|at| (t, at)));
+        match inside {
+            Some((t, at)) => Written::of(t.clone(), at, at + w.len()),
+            None => w.into(),
+        }
+    })
 }
 
 /// The names the prelude defines.
@@ -802,7 +888,7 @@ enum Defines {
 /// after it, an item that uses one before a later definition of it read first. Where items
 /// other than functions use each other, an error for one of them.
 #[allow(clippy::type_complexity)]
-fn order(items: &[(usize, String)], lexed: &[Lexed<'_>], defs: &Defs) -> Result<(Vec<(Vec<usize>, bool)>, Vec<Full>, Vec<Vec<usize>>), (usize, String)> {
+fn order(items: &[(usize, &str)], lexed: &[Lexed<'_>], defs: &Defs) -> Result<(Vec<(Vec<usize>, bool)>, Vec<Full>, Vec<Vec<usize>>), (usize, String)> {
     let n = items.len();
     let own = super::names::own();
     let mut kinds = Vec::with_capacity(n);

@@ -10,12 +10,12 @@ pub(crate) enum Tok<'s> {
     CloseList,
     /// `|>`, which separates the steps of a pipeline.
     Pipe,
-    Num(Box<Number>),
+    Num(Number<'s>),
     Name(&'s str),
     /// Names joined by `::`, a Rust path, which only a registered source writes.
     Path(&'s str),
-    /// A string literal, its escapes read.
-    Str(Box<str>),
+    /// A string literal as written, its quotes included (`string_text` reads its escapes).
+    Str(&'s str),
     /// A run of symbol characters that is none of the reserved ones: an operator's name, with
     /// its module where written `M.SYM`.
     Sym(&'s str, Spacing),
@@ -33,11 +33,9 @@ pub(crate) enum Tok<'s> {
 /// `.`, decimal digits and maybe an exponent `e`/`E`, a sign and decimal digits, a float; then
 /// maybe a suffix, a name that `_` may set apart; its value where it is an integer without a
 /// suffix.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Number {
-    pub(crate) written: Box<str>,
-    pub(crate) value: Option<u64>,
-    pub(crate) form: NumForm,
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Number<'s> {
+    pub(crate) written: &'s str,
 }
 
 /// Whether a number is written as an integer or as a float.
@@ -57,21 +55,36 @@ impl NumForm {
     }
 }
 
-impl Number {
+impl<'s> Number<'s> {
     /// The digits, `0x` included, as the function that converts a literal with a suffix reads them.
-    pub(crate) fn digits(&self) -> &str {
-        &self.written[..digits_len(&self.written)]
+    pub(crate) fn digits(&self) -> &'s str {
+        &self.written[..digits_len(self.written)]
     }
 
     /// The suffix, without the `_` that may set it apart.
-    pub(crate) fn suffix(&self) -> Option<&str> {
-        let rest = &self.written[digits_len(&self.written)..];
+    pub(crate) fn suffix(&self) -> Option<&'s str> {
+        let rest = &self.written[digits_len(self.written)..];
         (!rest.is_empty()).then(|| rest.strip_prefix('_').unwrap_or(rest))
+    }
+
+    pub(crate) fn form(&self) -> NumForm {
+        digits_form(self.written).1
+    }
+
+    /// The value of an integer without a suffix, which the lexer checked fits.
+    pub(crate) fn value(&self) -> Option<u64> {
+        match (self.form(), self.suffix()) {
+            (NumForm::Integer, None) => match self.written.strip_prefix("0x") {
+                Some(h) => u64::from_str_radix(h, 16).ok(),
+                None => self.written.parse().ok(),
+            },
+            _ => None,
+        }
     }
 
     /// The value of a float without a suffix, Rust's correctly rounded reading of its digits.
     pub(crate) fn float(&self) -> Option<f64> {
-        match (self.form, self.suffix()) {
+        match (self.form(), self.suffix()) {
             (NumForm::Float, None) => self.written.parse().ok(),
             _ => None,
         }
@@ -103,28 +116,26 @@ fn digits_len(s: &str) -> usize {
 }
 
 /// The number at the start of `s` and the bytes it takes.
-fn number_at(s: &str) -> Result<(Number, usize), String> {
+fn number_at(s: &str) -> Result<(Number<'_>, usize), String> {
     let (digits, form) = digits_form(s);
     let len = digits + s[digits..].bytes().take_while(|c| name_char(*c as char)).count();
-    let written = &s[..len];
+    let n = Number { written: &s[..len] };
+    let written = n.written;
     if digits == 2 && s.starts_with("0x") {
         return Err(format!("{written}: 0x is followed by hex digits"));
     }
     let rest = &s[digits..len];
     if rest.is_empty() && form == NumForm::Float {
-        let n = Number { written: written.into(), value: None, form };
         return match n.float().is_some_and(f64::is_finite) {
             true => Ok((n, len)),
             false => Err(format!("number too large: {written}; a float without a suffix is at most 1.7976931348623157e308")),
         };
     }
     if rest.is_empty() {
-        let value = match written.strip_prefix("0x") {
-            Some(h) => u64::from_str_radix(h, 16),
-            None => written.parse(),
+        return match n.value() {
+            Some(_) => Ok((n, len)),
+            None => Err(format!("number too large: {written}; a number past 18446744073709551615 has the suffix of a wider type")),
         };
-        let value = value.map_err(|_| format!("number too large: {written}; a number past 18446744073709551615 has the suffix of a wider type"))?;
-        return Ok((Number { written: written.into(), value: Some(value), form }, len));
     }
     let suffix = rest.strip_prefix('_').unwrap_or(rest);
     if !rest.starts_with('_') && rest.starts_with(|c: char| c.is_ascii_hexdigit()) {
@@ -133,7 +144,7 @@ fn number_at(s: &str) -> Result<(Number, usize), String> {
     if !super::names::is_part(suffix) {
         return Err(format!("{written}: a suffix is a name after the digits, and _ does not group digits"));
     }
-    Ok((Number { written: written.into(), value: None, form }, len))
+    Ok((n, len))
 }
 
 /// Whether white space (or the start or end of the text) stands right before and right after a
@@ -234,8 +245,8 @@ pub(crate) fn lex(s: &str) -> Result<Vec<Tok<'_>>, String> {
                 continue;
             }
             b'"' => {
-                let (text, len) = string_at(&s[i..])?;
-                (Tok::Str(text.into()), len)
+                let len = string_len(&s[i..])?;
+                (Tok::Str(&s[i..i + len]), len)
             }
             b'(' => (Tok::Open, 1),
             b')' => (Tok::Close, 1),
@@ -248,7 +259,7 @@ pub(crate) fn lex(s: &str) -> Result<Vec<Tok<'_>>, String> {
             }
             c if c.is_ascii_digit() => {
                 let (n, len) = number_at(&s[i..])?;
-                (Tok::Num(Box::new(n)), len)
+                (Tok::Num(n), len)
             }
             c if name_start(c as char) => {
                 let len = name_len(&s[i..])?;
@@ -265,7 +276,7 @@ pub(crate) fn lex(s: &str) -> Result<Vec<Tok<'_>>, String> {
                     _ => (Tok::Name(&s[i..i + len]), len),
                 }
             }
-            _ if s.contains("(extern") => return Err(NO_EXTERN.into()),
+            _ if s.split('\n').any(|l| code_part(l).contains("(extern")) => return Err(NO_EXTERN.into()),
             _ => return Err(format!("unexpected character {:?} in pipeline", s[i..].chars().next().unwrap())),
         };
         out.push(tok);
@@ -312,25 +323,40 @@ fn name_len(s: &str) -> Result<usize, String> {
     Ok(len)
 }
 
-/// The string literal at the start of `s`, a `"`, and the bytes it takes: `\"` and `\\` are
-/// the only escapes, and it ends on its line.
-fn string_at(s: &str) -> Result<(String, usize), String> {
-    let mut text = String::new();
+/// The bytes the string literal at the start of `s`, a `"`, takes: `\"` and `\\` are the only
+/// escapes, and it ends on its line.
+fn string_len(s: &str) -> Result<usize, String> {
     let mut cs = s.char_indices().skip(1);
     loop {
         match cs.next() {
-            None | Some((_, '\n')) => return Err(format!("unclosed string: {}", s.lines().next().unwrap_or(s))),
-            Some((k, '"')) => return Ok((text, k + 1)),
+            None | Some((_, '\n')) => return Err(format!("unclosed string: {}", s.lines().next().unwrap_or(s).trim_end())),
+            Some((k, '"')) => return Ok(k + 1),
             Some((_, '\\')) => match cs.next() {
-                Some((_, c @ ('"' | '\\'))) => text.push(c),
+                Some((_, '"' | '\\')) => {}
                 c => return Err(format!("unknown escape \\{} in a string: only \\\" and \\\\ are read", c.map_or(String::new(), |(_, c)| c.to_string()))),
             },
-            Some((_, c)) => text.push(c),
+            Some(_) => {}
         }
     }
 }
 
-/// `s` written as a string literal that `string_at` reads back.
+/// The text of the string literal `written` (`Tok::Str`), its escapes read.
+pub(crate) fn string_text(written: &str) -> std::borrow::Cow<'_, str> {
+    let inner = &written[1..written.len() - 1];
+    match inner.contains('\\') {
+        false => std::borrow::Cow::Borrowed(inner),
+        true => {
+            let mut text = String::with_capacity(inner.len());
+            let mut cs = inner.chars();
+            while let Some(c) = cs.next() {
+                text.push(if c == '\\' { cs.next().unwrap_or(c) } else { c });
+            }
+            std::borrow::Cow::Owned(text)
+        }
+    }
+}
+
+/// `s` written as a string literal that `string_text` reads back.
 pub fn quoted(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
@@ -408,8 +434,7 @@ pub(crate) fn show_tok(t: Option<&Tok>) -> String {
             Tok::CloseList => "]".into(),
             Tok::Pipe => "|>".into(),
             Tok::Num(n) => n.written.to_string(),
-            Tok::Name(n) | Tok::Path(n) | Tok::Sym(n, _) => n.to_string(),
-            Tok::Str(t) => quoted(t),
+            Tok::Name(n) | Tok::Path(n) | Tok::Sym(n, _) | Tok::Str(n) => n.to_string(),
             Tok::Assign => "=".into(),
             Tok::At => "@".into(),
             Tok::Colon => ":".into(),

@@ -738,7 +738,7 @@ fn role_sig(
         let (n, t) = (&p.name, &p.ty);
         return Err(format!("{what}: its first parameter {n} is the step, a function; here {t}"));
     }
-    let lines: Vec<&str> = s.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let lines: Vec<&str> = s.lines().map(|l| super::lexer::code_part(l).trim()).filter(|l| !l.is_empty()).collect();
     let text = lines.join(" ").into();
     let mut d = d;
     let obs = std::mem::take(&mut d.obs);

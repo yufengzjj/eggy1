@@ -16,7 +16,8 @@ pub(crate) struct Syn<'t> {
 
 #[derive(Clone, Debug)]
 pub(crate) enum Node<'t> {
-    Num(&'t super::lexer::Number),
+    Num(super::lexer::Number<'t>),
+    /// A string literal as written, its quotes included.
     Str(&'t str),
     Name(Sym),
     /// Operands and operators written in a row (`a + b * -c`), as read: no precedence yet,
@@ -124,7 +125,7 @@ impl<'t> Syn<'t> {
         match &self.node {
             Node::Name(n) => n.to_string(),
             Node::Num(n) => n.written.to_string(),
-            Node::Str(t) => super::lexer::quoted(t),
+            Node::Str(t) => t.to_string(),
             Node::Applied { sym, operands, .. } => match &operands[..] {
                 [a] => format!("{sym}{}", a.text()),
                 xs => xs.iter().map(|x| x.text()).collect::<Vec<_>>().join(&format!(" {sym} ")),

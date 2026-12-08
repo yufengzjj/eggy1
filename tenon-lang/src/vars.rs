@@ -51,13 +51,14 @@ pub struct Parsed {
     pub(crate) literals: std::sync::Arc<Vec<super::ast::Literal>>,
 }
 
-/// The number of the literal `l` in the parse under way, which it records where it is new.
-pub(crate) fn literal_id(l: super::ast::Literal) -> usize {
-    super::names::parsed_mut(|p| match p.literals.iter().position(|x| *x == l) {
+/// The number of the literal `callee` converts from `text` to a value of `ty` in the parse under
+/// way, which it records where it is new.
+pub(crate) fn literal_id(text: &str, callee: Full, ty: &Ty) -> usize {
+    super::names::parsed_mut(|p| match p.literals.iter().position(|x| x.callee == callee && *x.text == *text && x.ty == *ty) {
         Some(i) => i,
         None => {
             let ls = std::sync::Arc::make_mut(&mut p.literals);
-            ls.push(l);
+            ls.push(super::ast::Literal { text: text.into(), callee, ty: ty.clone() });
             ls.len() - 1
         }
     })
