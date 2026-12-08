@@ -9,6 +9,7 @@ use crate::host::call::{Call, IrArgs};
 use crate::error::Error;
 use super::eval::{Closure, Last, Run, Value, failed, no_word_of, scoped};
 use crate::hash::FastMap;
+use crate::ir::walk::{self, Scoped, Unbound};
 use crate::ir::{self, Atom, Block, ClosureKind, Conv, DictExpr, FnDef, FnId, Form, IdRule, LocalId, LocalKind, ParamKind, Rhs, StmtKind, Tail, Ty};
 use crate::sema::defs::Def;
 use crate::sema::program::Compiled;
@@ -1574,7 +1575,7 @@ struct Cc<'f> {
     inline: Vec<Option<&'f ir::Closure>>,
     /// Whether the code of the run made so far has bound a local variable (`IdRule::IfBare`).
     bound: bool,
-    reads: Reads,
+    reads: Unbound,
     /// The block each temporary was bound in, by the number `seq` gives each block it makes.
     blk: Vec<u32>,
     blocks: u32,
@@ -1599,7 +1600,7 @@ impl<'f> Cc<'f> {
         branches(&f.body, &uses, &named, &mut branch);
         let mut cells = vec![false; n];
         mark_cells(&f.body, false, &branch, &mut cells);
-        Cc { f, st, uses, cells, byref: false, slot: vec![None; n], sizes: Vec::new(), fnp: vec![None; n], statics: vec![None; n], branch, branches: vec![None; n], inline: vec![None; n], bound: false, reads: Reads::new(n), blk: vec![u32::MAX; n], blocks: 0, depth: 0, nest: vec![0; n] }
+        Cc { f, st, uses, cells, byref: false, slot: vec![None; n], sizes: Vec::new(), fnp: vec![None; n], statics: vec![None; n], branch, branches: vec![None; n], inline: vec![None; n], bound: false, reads: Unbound::new(n), blk: vec![u32::MAX; n], blocks: 0, depth: 0, nest: vec![0; n] }
     }
 
     fn function(mut self) -> R<FnCode> {
@@ -1920,7 +1921,7 @@ impl<'f> Cc<'f> {
                     }
                     break;
                 }
-                if c.captures.iter().any(|(o, _)| stmt_binds(later, *o)) {
+                if c.captures.iter().any(|(o, _)| walk::any_bound(later, &mut |l| l == *o)) {
                     break;
                 }
             }
@@ -1952,7 +1953,7 @@ impl<'f> Cc<'f> {
                     }
                 },
                 Rhs::Closure(c) if c.kind == ClosureKind::ByRef => {}
-                r => rhs_atoms(r, &mut add),
+                r => walk::atoms(r, &mut add),
             },
             StmtKind::SetGlobal(_, a) | StmtKind::Unpack(_, a) => add(a),
         }
@@ -2565,7 +2566,7 @@ impl<'f> Cc<'f> {
             self.reads.stmt(st);
             let reads = self.reads.take();
             if reads.iter().any(|l| given.contains(l)) {
-                given.extend(stmt_defines(st));
+                given.extend(walk::defines(st));
             } else if !matches!(&st.kind, StmtKind::Let(l, _) if self.statics[*l as usize].is_some() || self.branches[*l as usize].is_some()) {
                 before.push(st);
             }
@@ -2581,7 +2582,7 @@ impl<'f> Cc<'f> {
         while k < before.len() {
             match before[k].keep.map(|n| n as usize) {
                 Some(n) if contiguous(before.get(k..k + n)).is_some_and(|g| matches!(g[n - 1].kind, StmtKind::Let(..))) => {
-                    grouped.extend(stmt_defines(before[k + n - 1]));
+                    grouped.extend(walk::defines(before[k + n - 1]));
                     covered += n;
                     k += n;
                 }
@@ -3133,8 +3134,8 @@ fn count(b: &Block, uses: &mut [u32]) {
     for s in &b.stmts {
         match &s.kind {
             StmtKind::Let(_, r) | StmtKind::Do(r) => {
-                rhs_atoms(r, &mut |a| add(a, uses));
-                for blk in rhs_blocks(r) {
+                walk::atoms(r, &mut |a| add(a, uses));
+                for blk in walk::blocks(r) {
                     count(blk, uses);
                 }
             }
@@ -3144,161 +3145,11 @@ fn count(b: &Block, uses: &mut [u32]) {
     add(&b.ret, uses);
 }
 
-/// The atoms `r` reads itself, not those of its blocks, in the order it reads them.
-fn rhs_atoms(r: &Rhs, f: &mut dyn FnMut(&Atom)) {
-    match r {
-        Rhs::Atom(a) | Rhs::Freeze(a) | Rhs::Then(a, _) | Rhs::Convert(_, a) => f(a),
-        Rhs::Global(_) | Rhs::Scope(_) | Rhs::Define(..) => {}
-        Rhs::Call(c) => {
-            c.args.iter().for_each(&mut *f);
-            f(&c.input);
-        }
-        Rhs::Builtin(c) => c.args.iter().chain(&c.last).for_each(f),
-        Rhs::Tuple(xs) => xs.iter().for_each(f),
-        Rhs::Same(a, b) => {
-            f(a);
-            f(b);
-        }
-        Rhs::Method(m) => m.args.iter().chain(&m.last).for_each(f),
-        Rhs::Case(c) => f(&c.on),
-        Rhs::Tag(t) => t.value.iter().for_each(f),
-        Rhs::Closure(c) => c.captures.iter().for_each(|(o, _)| f(&Atom::Local(*o))),
-        Rhs::Apply(a) => {
-            f(&a.f);
-            a.args.iter().chain(&a.last).chain(&a.handed).for_each(f);
-        }
-    }
-}
-
-fn rhs_blocks(r: &Rhs) -> impl Iterator<Item = &Block> {
-    let (one, arms): (Option<&Block>, &[ir::Arm]) = match r {
-        Rhs::Case(c) => (None, &c.arms),
-        Rhs::Closure(c) => (Some(&c.body), &[]),
-        Rhs::Scope(b) | Rhs::Define(_, b) => (Some(b), &[]),
-        _ => (None, &[]),
-    };
-    one.into_iter().chain(arms.iter().map(|a| &a.body))
-}
-
-/// Whether the statement `s` binds the local `l`, inside its blocks too.
-fn stmt_binds(s: &ir::Stmt, l: LocalId) -> bool {
-    match &s.kind {
-        StmtKind::Let(x, r) => *x == l || rhs_binds(r, l),
-        StmtKind::Do(r) => rhs_binds(r, l),
-        StmtKind::Unpack(ls, _) => ls.contains(&Some(l)),
-        StmtKind::SetGlobal(..) => false,
-    }
-}
-
-fn rhs_binds(r: &Rhs, l: LocalId) -> bool {
-    let arms = matches!(r, Rhs::Case(c) if c.arms.iter().any(|a| a.bind == Some(l)));
-    arms || rhs_blocks(r).any(|b| b.stmts.iter().any(|s| stmt_binds(s, l)))
-}
-
-/// The locals a block or statement reads that it does not bind (`generate`'s `free_locals`),
-/// each found once: what is bound counted per local, undone by a log as scopes close.
-struct Reads {
-    bound: Vec<u32>,
-    log: Vec<LocalId>,
-    seen: Vec<bool>,
-    used: Vec<LocalId>,
-}
-
-impl Reads {
-    fn new(n: usize) -> Reads {
-        Reads { bound: vec![0; n], log: Vec::new(), seen: vec![false; n], used: Vec::new() }
-    }
-
-    /// What was read since the last `take`, every local unbound again.
-    fn take(&mut self) -> Vec<LocalId> {
-        self.back(0);
-        for &l in &self.used {
-            self.seen[l as usize] = false;
-        }
-        std::mem::take(&mut self.used)
-    }
-
-    fn bind(&mut self, l: LocalId) {
-        self.bound[l as usize] += 1;
-        self.log.push(l);
-    }
-
-    fn back(&mut self, mark: usize) {
-        while self.log.len() > mark {
-            let l = self.log.pop().expect("a bound local");
-            self.bound[l as usize] -= 1;
-        }
-    }
-
-    fn read(&mut self, a: &Atom) {
-        if let Atom::Local(l) = a
-            && self.bound[*l as usize] == 0
-            && !self.seen[*l as usize]
-        {
-            self.seen[*l as usize] = true;
-            self.used.push(*l);
-        }
-    }
-
-    fn block(&mut self, b: &Block) {
-        if crate::interp::eval::stack_low() {
-            return crate::interp::eval::on_new_stack(|| self.block(b));
-        }
-        for s in &b.stmts {
-            self.stmt(s);
-        }
-        self.read(&b.ret);
-    }
-
-    /// The statement `s`, the locals it binds bound after it.
-    fn stmt(&mut self, s: &ir::Stmt) {
-        match &s.kind {
-            StmtKind::Let(_, r) | StmtKind::Do(r) => {
-                rhs_atoms(r, &mut |a| self.read(a));
-                let mark = self.log.len();
-                match r {
-                    Rhs::Closure(c) => {
-                        c.params.iter().copied().chain(c.handed).chain(c.captures.iter().map(|(_, i)| *i)).for_each(|l| self.bind(l));
-                        self.block(&c.body);
-                        self.back(mark);
-                    }
-                    Rhs::Case(c) => {
-                        for a in &c.arms {
-                            a.bind.into_iter().for_each(|l| self.bind(l));
-                            self.block(&a.body);
-                            self.back(mark);
-                        }
-                    }
-                    Rhs::Scope(blk) | Rhs::Define(_, blk) => self.block(blk),
-                    _ => {}
-                }
-                if let StmtKind::Let(l, _) = &s.kind {
-                    self.bind(*l);
-                }
-            }
-            StmtKind::SetGlobal(_, a) => self.read(a),
-            StmtKind::Unpack(ls, a) => {
-                self.read(a);
-                ls.iter().flatten().for_each(|l| self.bind(*l));
-            }
-        }
-    }
-}
-
 /// `stmts`, where they follow each other in their block.
 fn contiguous<'s, 'f>(stmts: Option<&'s [&'f ir::Stmt]>) -> Option<&'s [&'f ir::Stmt]> {
     let stmts = stmts?;
     let first: *const ir::Stmt = *stmts.first()?;
     stmts.iter().enumerate().all(|(k, s)| std::ptr::eq(*s, first.wrapping_add(k))).then_some(stmts)
-}
-
-/// The locals the statement `s` binds for the statements after it.
-fn stmt_defines(s: &ir::Stmt) -> Vec<LocalId> {
-    match &s.kind {
-        StmtKind::Let(l, _) => vec![*l],
-        StmtKind::Unpack(ls, _) => ls.iter().flatten().copied().collect(),
-        _ => Vec::new(),
-    }
 }
 
 /// Whether the block `b` gives the value of a call of the built-in `id`: directly, through a
@@ -3361,7 +3212,7 @@ fn mark_rhs_cells(r: &Rhs, inside: bool, branch: &[bool], cells: &mut [bool]) {
     match r {
         Rhs::Closure(c) => {
             if inside {
-                c.params.iter().chain(&c.handed).chain(c.captures.iter().map(|(_, i)| i)).for_each(|l| cells[*l as usize] = true);
+                walk::closure_binds(c).for_each(|l| cells[l as usize] = true);
             }
             mark_cells(&c.body, inside, branch, cells);
         }
@@ -3373,7 +3224,7 @@ fn mark_rhs_cells(r: &Rhs, inside: bool, branch: &[bool], cells: &mut [bool]) {
                 mark_cells(&a.body, inside, branch, cells);
             }
         }
-        r => rhs_blocks(r).for_each(|b| mark_cells(b, inside, branch, cells)),
+        r => walk::blocks(r).for_each(|b| mark_cells(b, inside, branch, cells)),
     }
 }
 
@@ -3389,7 +3240,7 @@ fn same_ids(b: &Block, named: &mut [bool]) {
             {
                 named[l as usize] = true;
             }
-            rhs_blocks(r).for_each(|b| same_ids(b, named));
+            walk::blocks(r).for_each(|b| same_ids(b, named));
         }
     }
 }
@@ -3424,7 +3275,7 @@ fn branches(b: &Block, uses: &[u32], named: &[bool], out: &mut [bool]) {
             out[*l as usize] = true;
         }
         if let StmtKind::Let(_, r) | StmtKind::Do(r) = &s.kind {
-            rhs_blocks(r).for_each(|b| branches(b, uses, named, out));
+            walk::blocks(r).for_each(|b| branches(b, uses, named, out));
         }
     }
 }

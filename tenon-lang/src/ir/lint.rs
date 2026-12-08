@@ -82,11 +82,8 @@ impl Reads {
             match &s.kind {
                 StmtKind::SetGlobal(_, a) | StmtKind::Unpack(_, a) => read(a),
                 StmtKind::Let(_, r) | StmtKind::Do(r) => {
-                    super::own::rhs_atoms(r, &mut read);
-                    if let Rhs::Closure(c) = r {
-                        c.captures.iter().for_each(|(o, _)| read(&Atom::Local(*o)));
-                    }
-                    for inner in super::own::inner_blocks(r) {
+                    walk::atoms(r, &mut read);
+                    for inner in walk::blocks(r) {
                         self.block(inner, Some((id, i)));
                     }
                 }
@@ -336,7 +333,7 @@ impl Lint<'_> {
     /// Checks `r`; gives its type where it has one to compare.
     fn rhs(&self, r: &Rhs, defined: &mut Defined, loops: &mut bool, scope: Scope) -> Result<Option<Ty>, String> {
         let mut err = Ok(());
-        super::own::rhs_atoms(r, &mut |a| {
+        walk::operands(r, &mut |a| {
             if err.is_ok() {
                 err = self.use_atom(a, defined);
             }

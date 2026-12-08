@@ -3,6 +3,7 @@
 //! inference does; and in each statement the locals read there for the last time, which it may
 //! move instead of copying.
 
+use super::walk::{Scoped, closure_binds};
 use super::*;
 use std::collections::BTreeSet;
 
@@ -69,7 +70,7 @@ fn aliases(b: &Block, out: &mut Vec<(LocalId, LocalId)>) {
             out.push((*x, *y));
         }
         if let StmtKind::Let(_, r) | StmtKind::Do(r) = &s.kind {
-            for inner in inner_blocks(r) {
+            for inner in walk::blocks(r) {
                 aliases(inner, out);
             }
         }
@@ -167,8 +168,8 @@ pub(super) struct Free {
 
 impl Free {
     pub(super) fn of(b: &Block) -> Free {
-        let mut w = FreeWalk { at: 0, bound: Default::default(), free: Free { of: Default::default(), by_ref: Vec::new() } };
-        w.block(b, &mut Vec::new());
+        let mut w = FreeWalk { at: 0, bound: Default::default(), reads: Vec::new(), free: Free { of: Default::default(), by_ref: Vec::new() } };
+        w.block(b);
         w.free
     }
 
@@ -178,101 +179,46 @@ impl Free {
 }
 
 /// `Free::of`: each binding numbered in the order of the walk, so that a closure's body binds a
-/// local where the local's last binding so far is numbered after the body's start.
+/// local where the local's last binding so far is numbered after the body's start; `reads` what
+/// the closure being walked reads.
 struct FreeWalk {
     at: u32,
     bound: crate::hash::FastMap<LocalId, u32>,
+    reads: Vec<LocalId>,
     free: Free,
 }
 
-impl FreeWalk {
+impl Scoped for FreeWalk {
+    fn read(&mut self, a: &Atom) {
+        if let Atom::Local(l) = a {
+            self.reads.push(*l);
+        }
+    }
+
     fn bind(&mut self, l: LocalId) {
         self.at += 1;
         self.bound.insert(l, self.at);
     }
 
-    fn block(&mut self, b: &Block, reads: &mut Vec<LocalId>) {
-        if crate::interp::eval::stack_low() {
-            return crate::interp::eval::on_new_stack(|| self.block(b, reads));
+    fn closure(&mut self, at: Option<LocalId>, c: &Closure) {
+        if let Some(l) = at
+            && c.kind == ClosureKind::ByRef
+        {
+            self.free.by_ref.push((l, std::ptr::from_ref::<Closure>(c) as usize));
         }
-        let read = |a: &Atom, reads: &mut Vec<LocalId>| {
-            if let Atom::Local(l) = a {
-                reads.push(*l);
-            }
-        };
-        for s in &b.stmts {
-            match &s.kind {
-                StmtKind::SetGlobal(_, a) => read(a, reads),
-                StmtKind::Unpack(ls, a) => {
-                    read(a, reads);
-                    ls.iter().flatten().for_each(|l| self.bind(*l));
-                }
-                StmtKind::Let(_, r) | StmtKind::Do(r) => {
-                    rhs_atoms(r, &mut |a| read(a, reads));
-                    match r {
-                        Rhs::Case(c) => {
-                            for a in &c.arms {
-                                a.bind.iter().for_each(|l| self.bind(*l));
-                                self.block(&a.body, reads);
-                            }
-                        }
-                        Rhs::Scope(b) | Rhs::Define(_, b) => self.block(b, reads),
-                        Rhs::Closure(c) => {
-                            if let StmtKind::Let(l, _) = &s.kind
-                                && c.kind == ClosureKind::ByRef
-                            {
-                                self.free.by_ref.push((*l, std::ptr::from_ref::<Closure>(c) as usize));
-                            }
-                            reads.extend(c.captures.iter().map(|(o, _)| *o));
-                            self.closure(c, reads);
-                        }
-                        _ => {}
-                    }
-                    if let StmtKind::Let(l, _) = &s.kind {
-                        self.bind(*l);
-                    }
-                }
-            }
-        }
-        read(&b.ret, reads);
-    }
-
-    fn closure(&mut self, c: &Closure, reads: &mut Vec<LocalId>) {
-        c.params.iter().chain(&c.handed).chain(c.captures.iter().map(|(_, i)| i)).for_each(|l| self.bind(*l));
+        closure_binds(c).for_each(|l| self.bind(l));
         let start = self.at;
-        let mut inner = Vec::new();
-        self.block(&c.body, &mut inner);
+        let outer = std::mem::take(&mut self.reads);
+        self.block(&c.body);
+        let inner = std::mem::replace(&mut self.reads, outer);
         let free: BTreeSet<LocalId> = inner.into_iter().filter(|l| self.bound.get(l).is_none_or(|at| *at <= start) && !c.params.contains(l) && c.handed != Some(*l)).collect();
-        reads.extend(free.iter().copied());
+        self.reads.extend(free.iter().copied());
         self.free.of.insert(std::ptr::from_ref(c) as usize, free);
     }
-}
 
-pub(super) fn inner_blocks(r: &Rhs) -> Vec<&Block> {
-    match r {
-        Rhs::Case(c) => c.arms.iter().map(|a| &a.body).collect(),
-        Rhs::Closure(c) => vec![&c.body],
-        Rhs::Scope(b) | Rhs::Define(_, b) => vec![b],
-        _ => Vec::new(),
-    }
-}
-
-/// `f` on each atom `r` reads directly, not in its blocks.
-pub(super) fn rhs_atoms(r: &Rhs, f: &mut dyn FnMut(&Atom)) {
-    match r {
-        Rhs::Atom(a) | Rhs::Freeze(a) | Rhs::Then(a, _) | Rhs::Convert(_, a) => f(a),
-        Rhs::Call(c) => c.args.iter().chain(std::iter::once(&c.input)).for_each(f),
-        Rhs::Builtin(c) => c.args.iter().chain(&c.last).for_each(f),
-        Rhs::Method(m) => m.args.iter().chain(&m.last).for_each(f),
-        Rhs::Tuple(xs) => xs.iter().for_each(f),
-        Rhs::Same(a, b) => {
-            f(a);
-            f(b);
-        }
-        Rhs::Case(c) => f(&c.on),
-        Rhs::Tag(t) => t.value.iter().for_each(f),
-        Rhs::Apply(a) => std::iter::once(&a.f).chain(&a.args).chain(&a.last).chain(&a.handed).for_each(f),
-        Rhs::Global(_) | Rhs::Closure(_) | Rhs::Scope(_) | Rhs::Define(..) => {}
+    fn arm(&mut self, a: &Arm) {
+        a.bind.iter().for_each(|l| self.bind(*l));
+        self.block(&a.body);
     }
 }
 
@@ -343,7 +289,7 @@ fn block_moves(b: &mut Block, after: &BTreeSet<LocalId>, movable: &[bool], refs:
     for s in b.stmts.iter_mut().rev() {
         let mut direct = BTreeSet::new();
         if let StmtKind::Let(_, r) | StmtKind::Do(r) = &s.kind {
-            rhs_atoms(r, &mut |a| {
+            walk::operands(r, &mut |a| {
                 if let Atom::Local(l) = a {
                     direct.insert(*l);
                 }

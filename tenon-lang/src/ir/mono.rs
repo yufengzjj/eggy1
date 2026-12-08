@@ -93,7 +93,7 @@ impl Mono<'_> {
         let mut err = None;
         let mut body = std::mem::take(&mut f.body);
         let locals = &f.locals;
-        each_rhs_mut(&mut body, &mut |r| {
+        walk::each_rhs_mut(&mut body, &mut |r| {
             if err.is_some() {
                 return;
             }
@@ -223,23 +223,5 @@ fn depth(t: &Ty) -> usize {
         Ty::Tuple(ts) | Ty::Foreign(_, ts) => 1 + ts.iter().map(depth).max().unwrap_or(0),
         Ty::Sum(s) | Ty::Rec(s) => 1 + s.hint.0.as_ref().map_or(0, |h| h.1.iter().map(depth).max().unwrap_or(0)),
         _ => 0,
-    }
-}
-
-/// `f` on each right side in `b`, in the blocks inside them too.
-pub(super) fn each_rhs_mut(b: &mut Block, f: &mut dyn FnMut(&mut Rhs)) {
-    if crate::interp::eval::stack_low() {
-        return crate::interp::eval::on_new_stack(|| each_rhs_mut(b, f));
-    }
-    for s in &mut b.stmts {
-        if let StmtKind::Let(_, r) | StmtKind::Do(r) = &mut s.kind {
-            f(r);
-            match r {
-                Rhs::Case(c) => c.arms.iter_mut().for_each(|a| each_rhs_mut(&mut a.body, f)),
-                Rhs::Closure(c) => each_rhs_mut(&mut c.body, f),
-                Rhs::Scope(b) | Rhs::Define(_, b) => each_rhs_mut(b, f),
-                _ => {}
-            }
-        }
     }
 }

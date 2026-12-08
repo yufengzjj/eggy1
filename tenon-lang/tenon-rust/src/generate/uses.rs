@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use tenon_lang::ir::walk::{self, atoms};
 use tenon_lang::ir::*;
 use super::calls::declared;
 
@@ -98,11 +99,11 @@ impl UseWalk<'_> {
                         }
                     }
                     r => {
-                        rhs_atoms(r, &mut |a| add(a, Use::Other, here));
+                        atoms(r, &mut |a| add(a, Use::Other, here));
                         if let Rhs::Case(c) = r {
                             c.arms.iter().filter_map(|a| a.bind).for_each(|l| self.bind(l));
                         }
-                        for blk in rhs_blocks(r) {
+                        for blk in walk::blocks(r) {
                             self.block(blk, here);
                         }
                     }
@@ -129,7 +130,7 @@ pub(super) fn all_blocks<'f>(b: &'f Block, out: &mut Vec<&'f Block>) {
     out.push(b);
     for s in &b.stmts {
         if let StmtKind::Let(_, r) | StmtKind::Do(r) = &s.kind {
-            for blk in rhs_blocks(r) {
+            for blk in walk::blocks(r) {
                 all_blocks(blk, out);
             }
         }
@@ -146,45 +147,10 @@ pub(super) fn walk_closures<'f>(b: &'f Block, out: &mut Vec<(LocalId, &'f Closur
             out.push((*l, c));
         }
         if let StmtKind::Let(_, r) | StmtKind::Do(r) = &s.kind {
-            for blk in rhs_blocks(r) {
+            for blk in walk::blocks(r) {
                 walk_closures(blk, out);
             }
         }
-    }
-}
-
-/// The atoms `r` reads itself, not those of its blocks.
-fn rhs_atoms(r: &Rhs, f: &mut dyn FnMut(&Atom)) {
-    match r {
-        Rhs::Atom(a) | Rhs::Freeze(a) | Rhs::Then(a, _) | Rhs::Convert(_, a) => f(a),
-        Rhs::Global(_) | Rhs::Scope(_) | Rhs::Define(..) => {}
-        Rhs::Call(c) => {
-            c.args.iter().for_each(&mut *f);
-            f(&c.input);
-        }
-        Rhs::Builtin(c) => c.args.iter().chain(&c.last).for_each(f),
-        Rhs::Tuple(xs) => xs.iter().for_each(f),
-        Rhs::Same(a, b) => {
-            f(a);
-            f(b);
-        }
-        Rhs::Method(m) => m.args.iter().chain(&m.last).for_each(f),
-        Rhs::Case(c) => f(&c.on),
-        Rhs::Tag(t) => t.value.iter().for_each(f),
-        Rhs::Closure(c) => c.captures.iter().for_each(|(o, _)| f(&Atom::Local(*o))),
-        Rhs::Apply(a) => {
-            f(&a.f);
-            a.args.iter().chain(&a.last).chain(&a.handed).for_each(f);
-        }
-    }
-}
-
-fn rhs_blocks(r: &Rhs) -> Vec<&Block> {
-    match r {
-        Rhs::Case(c) => c.arms.iter().map(|a| &a.body).collect(),
-        Rhs::Closure(c) => vec![&c.body],
-        Rhs::Scope(b) | Rhs::Define(_, b) => vec![b],
-        _ => Vec::new(),
     }
 }
 
@@ -196,7 +162,7 @@ pub(super) fn count_atoms(s: &Stmt, out: &mut HashMap<LocalId, u32>) {
         }
     };
     match &s.kind {
-        StmtKind::Let(_, r) | StmtKind::Do(r) => rhs_atoms(r, &mut add),
+        StmtKind::Let(_, r) | StmtKind::Do(r) => atoms(r, &mut add),
         StmtKind::SetGlobal(_, a) | StmtKind::Unpack(_, a) => add(a),
     }
 }
@@ -243,7 +209,7 @@ fn calls_in(b: &Block, out: &mut HashSet<FnId>) {
             {
                 out.insert(c.f);
             }
-            for blk in rhs_blocks(r) {
+            for blk in walk::blocks(r) {
                 calls_in(blk, out);
             }
         }
@@ -259,7 +225,7 @@ pub(super) fn gives_new(b: &Block, me: FnId, k: usize, q: LocalId) -> bool {
     b.stmts.iter().any(|s| match &s.kind {
         StmtKind::Let(_, r) | StmtKind::Do(r) => {
             let here = matches!(r, Rhs::Call(c) if c.f == me && c.tail == Tail::Loop { through: false } && c.args.get(k) != Some(&Atom::Local(q)));
-            here || rhs_blocks(r).into_iter().any(|b| gives_new(b, me, k, q))
+            here || walk::blocks(r).any(|b| gives_new(b, me, k, q))
         }
         _ => false,
     })
@@ -267,108 +233,18 @@ pub(super) fn gives_new(b: &Block, me: FnId, k: usize, q: LocalId) -> bool {
 
 /// Whether the statement `s` binds the local `l`, inside its blocks too.
 pub(super) fn stmt_binds(s: &Stmt, l: LocalId) -> bool {
-    match &s.kind {
-        StmtKind::Let(x, r) => *x == l || rhs_binds(r, l),
-        StmtKind::Do(r) => rhs_binds(r, l),
-        StmtKind::Unpack(ls, _) => ls.contains(&Some(l)),
-        StmtKind::SetGlobal(..) => false,
-    }
+    walk::any_bound(s, &mut |x| x == l)
 }
 
 /// Whether `b` binds the local `l`, inside its blocks too.
 pub(super) fn binds(b: &Block, l: LocalId) -> bool {
-    if tenon_lang::rt::stack_low() {
-        return tenon_lang::rt::on_new_stack(|| binds(b, l));
-    }
-    b.stmts.iter().any(|s| stmt_binds(s, l))
+    walk::block_any_bound(b, &mut |x| x == l)
 }
 
 /// The locals `b` binds, inside its blocks too.
 pub(super) fn bound_in(b: &Block, out: &mut Vec<LocalId>) {
-    if tenon_lang::rt::stack_low() {
-        return tenon_lang::rt::on_new_stack(|| bound_in(b, out));
-    }
-    for s in &b.stmts {
-        match &s.kind {
-            StmtKind::Let(x, r) => {
-                out.push(*x);
-                rhs_bound(r, out);
-            }
-            StmtKind::Do(r) => rhs_bound(r, out),
-            StmtKind::Unpack(ls, _) => out.extend(ls.iter().flatten().copied()),
-            StmtKind::SetGlobal(..) => {}
-        }
-    }
-}
-
-fn rhs_bound(r: &Rhs, out: &mut Vec<LocalId>) {
-    if let Rhs::Case(c) = r {
-        out.extend(c.arms.iter().filter_map(|a| a.bind));
-    }
-    for b in rhs_blocks(r) {
-        bound_in(b, out);
-    }
-}
-
-fn rhs_binds(r: &Rhs, l: LocalId) -> bool {
-    let arms = match r {
-        Rhs::Case(c) => c.arms.iter().any(|a| a.bind == Some(l)),
-        _ => false,
-    };
-    arms || rhs_blocks(r).into_iter().any(|b| binds(b, l))
-}
-
-/// The locals `b` reads that it does not bind, `params` bound.
-pub(super) fn free_locals(b: &Block, params: &[LocalId]) -> Vec<LocalId> {
-    let mut bound: HashSet<LocalId> = params.iter().copied().collect();
-    let mut used = Vec::new();
-    free_in(b, &mut bound, &mut used);
-    let mut seen = HashSet::new();
-    used.retain(|l| seen.insert(*l));
-    used
-}
-
-fn free_in(b: &Block, bound: &mut HashSet<LocalId>, used: &mut Vec<LocalId>) {
-    if tenon_lang::rt::stack_low() {
-        return tenon_lang::rt::on_new_stack(|| free_in(b, bound, used));
-    }
-    let read = |a: &Atom, bound: &HashSet<LocalId>, used: &mut Vec<LocalId>| {
-        if let Atom::Local(l) = a
-            && !bound.contains(l)
-        {
-            used.push(*l);
-        }
-    };
-    for s in &b.stmts {
-        match &s.kind {
-            StmtKind::Let(_, r) | StmtKind::Do(r) => {
-                rhs_atoms(r, &mut |a| read(a, bound, used));
-                match r {
-                    Rhs::Closure(c) => {
-                        let mut inner = bound.clone();
-                        inner.extend(c.params.iter().copied().chain(c.handed).chain(c.captures.iter().map(|(_, i)| *i)));
-                        free_in(&c.body, &mut inner, used);
-                    }
-                    Rhs::Case(c) => {
-                        for a in &c.arms {
-                            let mut inner = bound.clone();
-                            inner.extend(a.bind);
-                            free_in(&a.body, &mut inner, used);
-                        }
-                    }
-                    Rhs::Scope(blk) | Rhs::Define(_, blk) => free_in(blk, bound, used),
-                    _ => {}
-                }
-                if let StmtKind::Let(l, _) = &s.kind {
-                    bound.insert(*l);
-                }
-            }
-            StmtKind::SetGlobal(_, a) => read(a, bound, used),
-            StmtKind::Unpack(ls, a) => {
-                read(a, bound, used);
-                bound.extend(ls.iter().flatten().copied());
-            }
-        }
-    }
-    read(&b.ret, bound, used);
+    walk::block_any_bound(b, &mut |x| {
+        out.push(x);
+        false
+    });
 }

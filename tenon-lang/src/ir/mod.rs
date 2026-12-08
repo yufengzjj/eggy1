@@ -4,7 +4,8 @@
 //! numbers `Fun::id` gives, self tail calls), in A-normal form: each operation on atoms, each
 //! value named by a local with its type. `mono` makes one function per instance and resolves the
 //! dictionaries; `ownership` marks borrowed parameters and the last use of each local; `lint`
-//! checks the invariants of each stage; `dump` writes it as text.
+//! checks the invariants of each stage; `dump` writes it as text; `walk` holds the walks over it
+//! that the passes and both backends share.
 
 mod dump;
 mod lint;
@@ -13,6 +14,7 @@ mod mono;
 mod own;
 pub(crate) mod rules;
 mod text;
+pub mod walk;
 
 pub use crate::host::rep::Shape;
 pub use crate::types::{Elem, Hint, Rep as ParamRep, Sum, Ty};
