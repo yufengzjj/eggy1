@@ -312,9 +312,11 @@ impl<'c> Lowering<'c> {
     /// The program of the top level, the functions of `exports` and every function they may
     /// call.
     fn all(mut self, exports: &[&str]) -> R<Program> {
+        let c = self.c;
         for e in exports {
-            let d = self.c.defs.iter().find(|d| !d.inline && !d.method && d.is(e)).cloned().ok_or_else(|| format!("the program defines no function {e}"))?;
-            self.fn_of(&d);
+            let full = Full::find(e);
+            let d = full.and_then(|f| c.defs.iter().find(|d| !d.inline && !d.method && d.is_full(f))).ok_or_else(|| format!("the program defines no function {e}"))?;
+            self.fn_of(d);
         }
         while let Some(id) = self.st.pending.pop() {
             self.function(id)?;
