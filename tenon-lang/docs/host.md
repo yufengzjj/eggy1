@@ -279,7 +279,7 @@ fn run_fast<S: Step<Vec<Sym>, Vec<Sym>>>(cx: &Cx, p: &S, g: Vec<Sym>) -> Result<
 
 ## 7. 值和 Rust 类型
 
-**`Value`** 是进程里运行的值（编译成 Rust 的代码不用它，值是各自的 Rust 类型，第 10.3 节；宿主读它的全局变量时才换成 `Value`，第 8 节），变体按载体分：`Word(u64)`（载体 `word`：`num`、`bool` 的条件，std 的别的整数类型存 Rust 的 `x as u64`，无符号零扩展、有符号符号扩展）、`Float(f64)`（`float`：`f64`，`f32` 无损扩展）、`Str(Rc<Arc<str>>)`（`str`：`text`）、`Seq(Rc<Vec<Value>>)`（`seq`：列表）、`Obj(Obj)`（`obj`：宿主的外部值）、`Fn(...)`（函数值）、`Tuple(Rc<Vec<Value>>)`、`Sum(tag, Option<Rc<Value>>)`（和类型的值，`X?` 也是：`Value::none()`、`Value::some(v)`、`Value::opt(o)`、`as_some()`、`into_some()`，`tag_name()` 是标签名）、`Nothing`（没有值的位置）。`Value` 是 16 字节（`Result<Value, Error>` 经寄存器返回），列表和元组由克隆共享；`elems()`、`into_elems()` 读列表（`into_elems()` 在列表不共享时取走，不复制），`same(o)` 是元素的相等（外部值按 `Foreign::same`，`Float` 按 IEEE 754 的 `==`：`NaN` 不等于任何值，`0.0` 等于 `-0.0`）。
+**`Value`** 是进程里运行的值（编译成 Rust 的代码不用它，值是各自的 Rust 类型，第 10.3 节；宿主读它的全局变量时才换成 `Value`，第 8 节），变体按载体分：`Word(u64)`（载体 `word`：`num`、`bool` 的条件，std 的别的整数类型存 Rust 的 `x as u64`，无符号零扩展、有符号符号扩展）、`Float(f64)`（`float`：`f64`，`f32` 无损扩展）、`Str(Rc<Arc<str>>)`（`str`：`text`）、`Seq(Rc<Vec<Value>>)`（`seq`：列表）、`Obj(Obj)`（`obj`：宿主的外部值）、`Fn(...)`（函数值）、`Tuple(Rc<Vec<Value>>)`、`Sum(Sym, Option<Rc<Value>>)`（和类型的值，`X?` 也是：标签是标签名的 `Sym`，按编号比较；`Value::none()`、`Value::some(v)`、`Value::opt(o)`、`as_some()`、`into_some()`，`tag_name()` 给出标签的 `Sym`）、`Nothing`（没有值的位置）。`Value` 是 16 字节（`Result<Value, Error>` 经寄存器返回），列表和元组由克隆共享；`elems()`、`into_elems()` 读列表（`into_elems()` 在列表不共享时取走，不复制），`same(o)` 是元素的相等（外部值按 `Foreign::same`，`Float` 按 IEEE 754 的 `==`：`NaN` 不等于任何值，`0.0` 等于 `-0.0`）。
 
 一个宿主的外部类型 `T` 要：
 
@@ -299,18 +299,20 @@ fn run_fast<S: Step<Vec<Sym>, Vec<Sym>>>(cx: &Cx, p: &S, g: Vec<Sym>) -> Result<
 
 ## 8. 全局变量：`Global`
 
-原生代码不按名字读语言的变量：`on_start` 里用 `Start::global(full)` 按全名找一次（程序没定义这个变量时是 `None`），得到 `Global`，之后读它：
+原生代码不按名字读语言的变量：`on_start` 里用 `Start::global(full)` 按全名（`Full`，宿主在进程里驻留一次，如放进 `LazyLock`）找一次（程序没定义这个变量时是 `None`），得到 `Global`，之后读它：
 
 - `word()`：当前作用域里绑定的数，`Option<u64>`；变量还没有值时（不在运行里、定义之前）是 `None`。全局变量没有默认值。
 - `value()`：当前绑定的值；还没有值时是 `Value::Nothing`。
 - `with(v, f)`：`f` 期间变量是 `v`，同一个只有赋值的序列，之后恢复（测试用）。
 
-`Compiled::global(full)` 也给出 `Global`（命令行、测试）。编译成 Rust 的程序开始时（生成的 `run_with`，第 10.2 节）同样调用已装的库的 `on_start`，`Start::global` 给出它的每个类型里没有函数值的全局变量：类型的载体是 `word` 的读生成代码里的格子，别的经 `rt::Conv` 和值互转（生成的 `value_gI`、`bind_gI`，生成的和类型的 `Conv` 按标签名转），`value()` 给出值，`with` 在 `rt::scope` 里绑定；类型里有函数值的全局变量不给（它的值作不成 `Value`）；进程没有 `install` 时不调用 `on_start`，宿主在运行前自己做它做的事：生成的模块的 `global(full)` 给出同样的 `Global`（`GLOBALS` 是全部，按全名），eggy1 的 `compiled::run` 这样找到 `mba.time_limit`。两条路上 `Global` 的读法相同。玩具宿主读时限和别的变量：
+`Compiled::global(full)` 也给出 `Global`（命令行、测试；`full` 是文本 `M.n`）。编译成 Rust 的程序开始时（生成的 `run_with`，第 10.2 节）同样调用已装的库的 `on_start`，`Start::global` 给出它的每个类型里没有函数值的全局变量：类型的载体是 `word` 的读生成代码里的格子，别的经 `rt::Conv` 和值互转（生成的 `value_gI`、`bind_gI`，生成的和类型的 `Conv` 按标签的 `Sym` 转：每个和类型一个 `rt::Tags`，进程里第一次用时驻留它的标签名，之后按编号比较），`value()` 给出值，`with` 在 `rt::scope` 里绑定；类型里有函数值的全局变量不给（它的值作不成 `Value`）；进程没有 `install` 时不调用 `on_start`，宿主在运行前自己做它做的事：生成的模块的 `global(full)`（`full` 是 `Full`）给出同样的 `Global`（`GLOBALS` 是全部，一个 `rt::Globals`：按模块和名字写出，有库带 `on_start` 时第一次开始驻留成 `Full`，之后按编号找，没驻留时按文本比），eggy1 的 `compiled::run` 这样找到 `mba.time_limit`。两条路上 `Global` 的读法相同。玩具宿主读时限和别的变量：
 
 ```rust
 fn start(s: &Start) {
-    TIME_LIMIT.with(|t| t.set(s.global("toy.time_limit")));
-    MODE.with(|m| m.set(s.global("toy.mode")));   // 一个文本变量，读 value()
+    static NAMES: LazyLock<[Full; 2]> = LazyLock::new(|| ["toy.time_limit", "toy.mode"].map(Full::of_text));   // 每个进程驻留一次
+    let [time_limit, mode] = *NAMES;
+    TIME_LIMIT.with(|t| t.set(s.global(time_limit)));
+    MODE.with(|m| m.set(s.global(mode)));   // 一个文本变量，读 value()
     MEMO.with(|m| m.borrow_mut().clear());        // 每个程序从空的缓存开始
     // ...
 }
@@ -383,7 +385,7 @@ toy.and_then(|toy| {
 - `run(cx: &Cx) -> Result<Option<String>, Error>`：`run_with(cx, &Settings::default())`。
 - `run_with(cx, &settings)`：把每个全局变量放回没有绑定的状态，转换程序的带后缀的整数和字符串字面量（每个调它的 `(literal ...)` 项的函数一次，存进线程局部的格子，读时克隆；一个失败就以它的错误结束），开最外层的作用域，调用已装的库的 `on_start`（`rt::start(&GLOBALS)`，`Start::global` 给出 `GLOBALS` 的；进程没有 `install` 时不调用），从上到下执行程序，给出程序的值照它的类型的 `show` 写出的文本（没有值时 `None`）。
 - `Settings`：每个类型的载体是 `word`、`float` 或 `str` 的全局变量一个可以不给的值；`Settings::default()` 什么都不给，`set_word(full, v)`（`v: u64`，变量的 Rust 类型不是 `u64` 时经 `rt::Word::from_word`，按 `as` 截取到变量的位宽，有符号的符号扩展：`u32` 的变量给 `0x100000005` 是 5）、`set_float(full, v)`（`v: f64`，`f32` 的变量经 `rt::Float::from_float` 舍入）、`set_str(full, v)`（`v: &str`）给全名 `full` 的变量一个值，程序没有这个名字、载体的变量时给出 `false`。给了值的变量的定义执行时绑定这个值，右边不求值（《[程序](program.md#run-api)》 第 3 节）。
-- `GLOBALS`、`global(full)`：宿主读得到的全局变量（类型里没有函数值的），按全名，作 `Global`（第 8 节）。进程没有装这个库时 `on_start` 不运行，宿主在运行前从这里取它要的变量。
+- `GLOBALS`、`global(full)`：宿主读得到的全局变量（类型里没有函数值的），按全名（`Full`），作 `Global`（第 8 节）。进程没有装这个库时 `on_start` 不运行，宿主在运行前从这里取它要的变量。
 
 运行它：`tenon_lang::rt::run(&options, |cx| m::run_with(cx, &settings))`：输出口是 `options.output`（同 `Options`，第 6 节），清掉上次记下的失败，用 `Cx::new(options.max_depth)` 做这次运行的上下文。eggy1 的 `compiled::run` 就这样跑（`mba` 没有装，它自己先找到 `mba.time_limit`）。
 
