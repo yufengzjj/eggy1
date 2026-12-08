@@ -308,6 +308,21 @@ impl<'a> Elab<'a> {
         self.assigned.contains(&n)
     }
 
+    /// Where the item `x` is written.
+    pub(crate) fn at(&self, x: &Syn) -> super::ast::At {
+        self.src.get(x.start as usize..x.end as usize).map_or_else(Default::default, |w| super::ast::At::of(crate::parse::source::written(w)))
+    }
+
+    /// Where the pipeline `pl` is written, from its first item to its last.
+    pub(crate) fn pipeline_at(&self, pl: &Pipeline) -> super::ast::At {
+        let first = pl.stages.first().and_then(|s| s.items.first());
+        let last = pl.stages.last().and_then(|s| s.items.last());
+        match (first, last) {
+            (Some(a), Some(b)) => self.src.get(a.start as usize..b.end as usize).map_or_else(Default::default, |w| super::ast::At::of(crate::parse::source::written(w))),
+            _ => Default::default(),
+        }
+    }
+
     pub(crate) fn tok(&self, i: usize) -> String {
         show_tok(self.toks.get(i).map(|t| &t.tok))
     }
@@ -556,7 +571,7 @@ impl<'a> Elab<'a> {
         };
         let arity = s.params.len() + 1;
         let on_set = !in_args;
-        Ok(Pipe::Apply(Arc::new(Apply { head: Head::Call { call, written: shown, arity, on_set }, holes, takes_previous: self.has_previous, result: s.result.clone(), feed: Default::default() })))
+        Ok(Pipe::Apply(Arc::new(Apply { head: Head::Call { call, written: shown, arity, on_set }, holes, takes_previous: self.has_previous, result: s.result.clone(), feed: Default::default(), at: Default::default() })))
     }
 
     /// The function `f` (signature `s`) written alone with every parameter left: its function
@@ -581,7 +596,7 @@ impl<'a> Elab<'a> {
     fn value_alone(&self, f: Pipe, ty: &Ty) -> Pipe {
         let (ps, r) = ty.params_of();
         let holes = ps.iter().map(|t| Param { name: Sym::EMPTY, ty: (*t).clone(), rep: Rep::One, tail: false, literal: false }).collect();
-        Pipe::Apply(Arc::new(Apply { head: Head::Value(f, Vec::new()), holes, takes_previous: self.has_previous, result: r.clone(), feed: Default::default() }))
+        Pipe::Apply(Arc::new(Apply { head: Head::Value(f, Vec::new()), holes, takes_previous: self.has_previous, result: r.clone(), feed: Default::default(), at: Default::default() }))
     }
 
     /// The function value `f` applied to the arguments in `c`, read by `ty`'s parameters, or
@@ -594,7 +609,7 @@ impl<'a> Elab<'a> {
             while let Some(x) = c.next() {
                 args.push(self.untyped_arg(x)?);
             }
-            return Ok(Pipe::Apply(Arc::new(Apply { head: Head::Value(f, args), holes: Vec::new(), takes_previous: false, result: some_value(), feed: Default::default() })));
+            return Ok(Pipe::Apply(Arc::new(Apply { head: Head::Value(f, args), holes: Vec::new(), takes_previous: false, result: some_value(), feed: Default::default(), at: Default::default() })));
         };
         let (ps, r) = ty.params_of();
         let mut args = Vec::new();
@@ -615,12 +630,17 @@ impl<'a> Elab<'a> {
         }
         let holes: Vec<Param> = ps[i..].iter().map(|t| Param { name: Sym::EMPTY, ty: (*t).clone(), rep: Rep::One, tail: false, literal: false }).collect();
         let takes_previous = self.has_previous && !holes.is_empty();
-        Ok(Pipe::Apply(Arc::new(Apply { head: Head::Value(f, args), holes, takes_previous, result: r.clone(), feed: Default::default() })))
+        Ok(Pipe::Apply(Arc::new(Apply { head: Head::Value(f, args), holes, takes_previous, result: r.clone(), feed: Default::default(), at: Default::default() })))
     }
 
     /// An argument of a parameter without a type called as a function, by how it is written:
     /// a number, a text, a tuple, a value's name, or a step.
     fn untyped_arg(&mut self, x: &Syn) -> Result<(Pipe, Ty), String> {
+        let (p, t) = self.untyped_arg_in(x)?;
+        Ok((p.placed(self.at(x)), t))
+    }
+
+    fn untyped_arg_in(&mut self, x: &Syn) -> Result<(Pipe, Ty), String> {
         Ok(match &x.node {
             Node::Tuple(_) => self.tuple_literal(x, Wanted::Nothing)?,
             _ if self.value_step(x) => {
@@ -771,7 +791,7 @@ impl<'a> Elab<'a> {
             return Err(replaced_kind(&n, &Holds::Fn(was.clone(), Cell::new()).what(), &Holds::Fn(ty, Cell::new()).what()));
         }
         self.fns.push((n, ty.clone()));
-        Ok(Pipe::Bind(Slot::Local(n.into(), Holds::Fn(ty, Cell::new())), Arc::new(f), Cell::new()))
+        Ok(Pipe::Bind(Slot::Local(n.into(), Holds::Fn(ty, Cell::new())), f.into(), Cell::new()))
     }
 
     /// `n = p`: the value of `p` bound to the value variable `n`.
@@ -783,7 +803,7 @@ impl<'a> Elab<'a> {
         if !self.value_var(n) {
             self.values.push(n);
         }
-        Ok(Pipe::Bind(Slot::Local(n.into(), Holds::Value), Arc::new(p), Default::default()))
+        Ok(Pipe::Bind(Slot::Local(n.into(), Holds::Value), p.into(), Default::default()))
     }
 
     /// `n` written where a value variable is: an error for a function or tuple variable or a
@@ -899,6 +919,10 @@ impl<'a> Elab<'a> {
 
     /// One step.
     pub(crate) fn stage(&mut self, x: &Syn) -> Result<Pipe, String> {
+        Ok(self.stage_in(x)?.placed(self.at(x)))
+    }
+
+    fn stage_in(&mut self, x: &Syn) -> Result<Pipe, String> {
         match &x.node {
             Node::Assign(Lhs::Name(n), rhs) => return self.assign(*n, rhs),
             Node::Assign(Lhs::Typed(n, t), rhs) => return self.typed_bind(*n, t, rhs),
@@ -1046,7 +1070,7 @@ impl<'a> Elab<'a> {
         match (&s.last, self.has_previous) {
             (Some(i), false) if !s.gives_nothing() => {
                 let written = p.clone();
-                Pipe::Apply(Arc::new(Apply { head: Head::Call { call: p, written, arity: 1, on_set: true }, holes: vec![i.clone()], takes_previous: false, result: s.result.clone(), feed: Default::default() }))
+                Pipe::Apply(Arc::new(Apply { head: Head::Call { call: p, written, arity: 1, on_set: true }, holes: vec![i.clone()], takes_previous: false, result: s.result.clone(), feed: Default::default(), at: Default::default() }))
             }
             _ => p,
         }
@@ -1178,6 +1202,10 @@ impl<'a> Elab<'a> {
     /// The value the item `x` gives, as the right side of an assignment to a local variable
     /// reads it: a tuple, a value written out, or a step.
     fn rhs(&mut self, x: &Syn) -> Result<Pipe, String> {
+        Ok(self.rhs_in(x)?.placed(self.at(x)))
+    }
+
+    fn rhs_in(&mut self, x: &Syn) -> Result<Pipe, String> {
         Ok(match () {
             _ if self.written_tuple(x) => self.tuple_term(x, Wanted::Nothing)?.0,
             _ if self.value_step(x) => self.expr(x)?,
@@ -1188,6 +1216,10 @@ impl<'a> Elab<'a> {
     /// The argument `x` of a value parameter of type `want`: one item, read as the right side
     /// of an assignment; a parameter written alone is its value.
     pub(crate) fn value_item(&mut self, x: &Syn, want: &Ty) -> Result<Pipe, String> {
+        Ok(self.value_item_in(x, want)?.placed(self.at(x)))
+    }
+
+    fn value_item_in(&mut self, x: &Syn, want: &Ty) -> Result<Pipe, String> {
         if matches!(x.node, Node::Assign(..)) {
             return Err(NO_ASSIGN.into());
         }
@@ -1506,6 +1538,10 @@ impl<'a> Elab<'a> {
     /// none), else it is a function value.
     fn each_arg(&mut self, c: &mut Items) -> Result<Pipe, String> {
         let Some(x) = c.next() else { return Err(format!("expected an expression, found {}", self.tok(c.end))) };
+        Ok(self.each_arg_of(x)?.placed(self.at(x)))
+    }
+
+    fn each_arg_of(&mut self, x: &Syn) -> Result<Pipe, String> {
         // A macro that takes arguments is a function value alone, with or without a previous
         // output.
         if !self.has_previous || x.name().is_some_and(|n| self.param(n).is_none() && self.defs.get(n).is_some_and(|d| !d.run && !d.params.is_empty()) && !self.lacks_last(n)) {
@@ -1542,8 +1578,12 @@ impl<'a> Elab<'a> {
         if crate::interp::eval::stack_low() {
             return crate::interp::eval::on_new_stack(|| self.expr(x));
         }
+        Ok(self.expr_in(x)?.placed(self.at(x)))
+    }
+
+    fn expr_in(&mut self, x: &Syn) -> Result<Pipe, String> {
         Ok(match &x.node {
-            Node::Ops(parts) => return self.expr(&*arranged(parts, &|at| crate::parse::reader::item_text(self.toks, self.src, at))?),
+            Node::Ops(parts) => return self.expr(&*arranged(parts, self.toks, &|at| crate::parse::reader::item_text(self.toks, self.src, at))?),
             Node::Applied { sym, prefix: false, operands } => self.infix(*sym, operands)?,
             Node::Applied { sym, prefix: true, operands } => self.infix(crate::parse::lexer::prefix_sym(*sym), operands)?,
             Node::Num(n) => Pipe::Lit(number(n)?),
@@ -1778,7 +1818,7 @@ pub(crate) fn known_name(n: Sym) -> bool {
 fn applied(f: Pipe, value: Pipe) -> Pipe {
     let head = Head::Value(f, vec![(value, some_value())]);
     let (holes, feed) = (Vec::new(), Default::default());
-    Pipe::Apply(Arc::new(Apply { head, holes, takes_previous: false, result: some_value(), feed }))
+    Pipe::Apply(Arc::new(Apply { head, holes, takes_previous: false, result: some_value(), feed, at: Default::default() }))
 }
 
 /// `p` on `value` instead of the previous step's output (`(f g)`, `g |> f`).
@@ -1898,9 +1938,9 @@ fn macro_value(n: &str, place: &str) -> String {
 /// `right` group a row of one level from that side, `none` takes no row, and a prefix operator
 /// takes the infix ones above its level into its operand (`!a < b` is `!(a < b)` for `!` at 3
 /// and `<` at 4).
-fn arranged<'t>(parts: &[crate::parse::syntax::OpPart<'t>], before: &dyn Fn(usize) -> String) -> Result<Rc<Syn<'t>>, String> {
+fn arranged<'t>(parts: &[crate::parse::syntax::OpPart<'t>], toks: &[Token<'_>], before: &dyn Fn(usize) -> String) -> Result<Rc<Syn<'t>>, String> {
     let mut at = 0;
-    let e = arrange(parts, &mut at, 0, before)?;
+    let e = arrange(parts, toks, &mut at, 0, before)?;
     Ok(e)
 }
 
@@ -1911,7 +1951,7 @@ fn fixity_of(sym: Sym, prefix: bool) -> Result<crate::parse::names::Fixity, Stri
     crate::parse::names::with(|s| s.fixity_here(sym, prefix))?.ok_or_else(|| format!("{sym} is no {kind} operator here: no visible ({kind} ...) declares it"))
 }
 
-fn arrange<'t>(parts: &[crate::parse::syntax::OpPart<'t>], at: &mut usize, min: u8, before: &dyn Fn(usize) -> String) -> Result<Rc<Syn<'t>>, String> {
+fn arrange<'t>(parts: &[crate::parse::syntax::OpPart<'t>], toks: &[Token<'_>], at: &mut usize, min: u8, before: &dyn Fn(usize) -> String) -> Result<Rc<Syn<'t>>, String> {
     use crate::parse::names::Assoc;
     use crate::parse::syntax::OpPart;
     let mut lhs = match &parts[*at] {
@@ -1932,8 +1972,9 @@ fn arrange<'t>(parts: &[crate::parse::syntax::OpPart<'t>], at: &mut usize, min: 
             }
             let f = fixity_of(*sym, true)?;
             *at += 1;
-            let x = crate::interp::eval::deep(|| arrange(parts, at, f.level + 1, before))?;
-            Rc::new(Syn { node: Node::Applied { sym: *sym, prefix: true, operands: vec![x] }, at: *t })
+            let x = crate::interp::eval::deep(|| arrange(parts, toks, at, f.level + 1, before))?;
+            let (start, end) = (toks[*t].start, x.end);
+            Rc::new(Syn { node: Node::Applied { sym: *sym, prefix: true, operands: vec![x] }, at: *t, start, end })
         }
         OpPart::Infix { .. } => unreachable!("an infix operator after an operand"),
     };
@@ -1947,7 +1988,7 @@ fn arrange<'t>(parts: &[crate::parse::syntax::OpPart<'t>], at: &mut usize, min: 
             Assoc::Right => f.level,
             _ => f.level + 1,
         };
-        let rhs = crate::interp::eval::deep(|| arrange(parts, at, next, before))?;
+        let rhs = crate::interp::eval::deep(|| arrange(parts, toks, at, next, before))?;
         if f.assoc == Assoc::None
             && let Some(OpPart::Infix { sym: o, .. }) = parts.get(*at)
             && fixity_of(*o, false)?.level == f.level
@@ -1958,7 +1999,8 @@ fn arrange<'t>(parts: &[crate::parse::syntax::OpPart<'t>], at: &mut usize, min: 
             };
             return Err(format!("{} {sym} {} {o} {third}: {sym} does not chain; write parentheses", lhs.text(), rhs.text()));
         }
-        lhs = Rc::new(Syn { node: Node::Applied { sym: *sym, prefix: false, operands: vec![lhs, rhs] }, at: *t });
+        let (start, end) = (lhs.start, rhs.end);
+        lhs = Rc::new(Syn { node: Node::Applied { sym: *sym, prefix: false, operands: vec![lhs, rhs] }, at: *t, start, end });
     }
     Ok(lhs)
 }

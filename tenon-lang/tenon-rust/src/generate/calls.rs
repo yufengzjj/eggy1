@@ -244,7 +244,8 @@ impl<'f> Fc<'f> {
             _ => {
                 let c = *self.all.get(&l).ok_or_else(|| format!("the function argument {n} held as {:?}", self.repr[l as usize]))?;
                 let env = self.envs.get(&l).ok_or_else(|| format!("the function argument {n} held as {:?}", self.repr[l as usize]))?;
-                self.frozen_value(g, l, c, env, &format!("{:?}", c.name), true)
+                let name = g.text(&c.name);
+                self.frozen_value(g, l, c, env, &name, true)
             }
         }
     }

@@ -4,7 +4,8 @@
 //! function an `fn` returning `Result<_, Error>`, its function parameters generic `&F: rt::Func`, its
 //! parameters borrowed or taken as ownership marks them; a function argument a Rust closure
 //! borrowing the locals of the run it is written in, with the number `Step::id` gives (`IdRule`);
-//! global variables thread-local cells bound in `rt::scope`s, listed for the hosts' `on_start`; a function calling itself in tail position a `loop`. A built-in is
+//! global variables thread-local cells bound in `rt::scope`s, listed for the hosts' `on_start`; a function calling itself in tail position a `loop`; the name
+//! of a closure a slice of a static of the source text it is written in, each emitted once. A built-in is
 //! called by the Rust path its item declares (`crate::` the crate the code is built in) through
 //! `rt::host`, its arguments and result made by `rt::Pass` and `rt::Back`, so the code fits any
 //! Rust signature the language takes for the declaration.
@@ -68,6 +69,9 @@ struct Gen<'p> {
     cycles: Vec<HashSet<FnId>>,
     pieces: Vec<String>,
     types: Types,
+    /// The source texts the names of closures are parts of, each emitted once as `S{k}`: where
+    /// each starts in memory, its length and its text.
+    sources: Vec<(usize, usize, String)>,
 }
 
 /// How the Rust code holds a local.
@@ -117,7 +121,23 @@ impl<'p> Gen<'p> {
             cycles: cycles(p),
             pieces: Vec::new(),
             types: Types::default(),
+            sources: Vec::new(),
         }
+    }
+
+    /// The Rust expression of the text `t`: a slice of the static of the source text it is part
+    /// of, else a literal.
+    fn text(&mut self, t: &Text) -> String {
+        let Some((whole, start, end)) = t.source() else { return format!("{:?}", t.as_str()) };
+        let key = (whole.as_ptr() as usize, whole.len());
+        let k = match self.sources.iter().position(|(p, n, _)| (*p, *n) == key) {
+            Some(k) => k,
+            None => {
+                self.sources.push((key.0, key.1, whole.to_string()));
+                self.sources.len() - 1
+            }
+        };
+        format!("&S{k}[{start}..{end}]")
     }
 
     fn run(mut self) -> R<String> {
@@ -204,6 +224,9 @@ impl<'p> Gen<'p> {
             out.push_str(e);
         }
         out.push_str(&globals);
+        for (k, (_, _, s)) in self.sources.iter().enumerate() {
+            writeln!(out, "static S{k}: &str = {s:?};").unwrap();
+        }
         out.push_str(&self.dict_out);
         for b in bodies {
             out.push_str(&b);

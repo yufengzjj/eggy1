@@ -5,7 +5,6 @@ use crate::parse::lexer::{Tok, lex};
 use crate::sema::program::Compiled;
 use crate::parse::source::Program;
 use crate::types::Ty;
-use std::sync::Arc;
 
 /// The program `source` after `(import "table")` and the junctions of the language files,
 /// read and checked.
@@ -55,7 +54,7 @@ fn op(o: &str, args: Vec<Pipe>) -> Pipe {
 
 /// The value variable `n` bound to `p`.
 fn bind(n: &str, p: Pipe) -> Pipe {
-    Pipe::Bind(Slot::Local(crate::sym::Sym::of(n).into(), Holds::Value), Arc::new(p), Default::default())
+    Pipe::Bind(Slot::Local(crate::sym::Sym::of(n).into(), Holds::Value), p.into(), Default::default())
 }
 
 /// The position of the global variable `program.NAME`.

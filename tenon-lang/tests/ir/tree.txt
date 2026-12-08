@@ -5,22 +5,22 @@ impl i1 (num.arith num) in num: num.(arith num).+, num.(arith num).-, num.(arith
 impl i2 (io.show num) in io: io.(show num).show
 
 fn f0 program.build(d%0: num) -> (program.tree num)
-  let %4: fn(num) -> num = closure by_ref id none(x%1) "d < 1"
+  let %4: fn(num) -> num = closure by_ref id none(x%1) "(d < 1)"
     let %2: num = d%0
-    let %3: num = method num.ord.<#0[num] by i0(%2) on 1  # d < 1
+    let %3: num = method num.ord.<#0[num] by i0(%2) on 1  # (d < 1)
     ret %3
-  end  # d < 1
+  end  # (d < 1)
   let %7: fn(num) -> (program.tree num) = closure by_ref id #1(x%5) "leaf"
     let %6: (program.tree num) = tag leaf  # leaf
     ret %6
   end  # leaf
   let %18: fn(num) -> (program.tree num) = closure by_ref id none(x%8) "(node ((build (d - 1)), d, (build (d - 1))))"
     let %9: num = d%0
-    let %10: num = method num.arith.-#1[num] by i1(%9) on 1  # d - 1
+    let %10: num = method num.arith.-#1[num] by i1(%9) on 1  # (d - 1)
     let %11: (program.tree num) = call f0 program.build(%10) on nothing depth 1  # (build (d - 1))
     let %12: num = d%0
     let %13: num = d%0
-    let %14: num = method num.arith.-#1[num] by i1(%13) on 1  # d - 1
+    let %14: num = method num.arith.-#1[num] by i1(%13) on 1  # (d - 1)
     let %15: (program.tree num) = call f0 program.build(%14) on nothing depth 1  # (build (d - 1))
     let %16: ((program.tree num), num, (program.tree num)) = tuple(%11, %12, %15)  # ((build (d - 1)), d, (build (d - 1)))
     let %17: (program.tree num) = tag node(%16)  # (node ((build (d - 1)), d, (build (d - 1))))
@@ -30,25 +30,25 @@ fn f0 program.build(d%0: num) -> (program.tree num)
   ret %19
 
 fn f1 program.rounds(n%0: num, t%1: (program.tree num)) -> num
-  let %5: fn(num) -> num = closure by_ref id none(x%2) "n < 1"
+  let %5: fn(num) -> num = closure by_ref id none(x%2) "(n < 1)"
     let %3: num = n%0
-    let %4: num = method num.ord.<#0[num] by i0(%3) on 1  # n < 1
+    let %4: num = method num.ord.<#0[num] by i0(%3) on 1  # (n < 1)
     ret %4
-  end  # n < 1
+  end  # (n < 1)
   let %8: fn(num) -> num = closure by_ref id #0(x%6) "id"
     let %7: num = builtin pipe.id <id(any) -> any>[num]() on x%6  # id
     ret %7
   end  # id
-  let %17: fn(num) -> num = closure by_ref id none(x%9) "(total t) + (rounds (n - 1) t)"
+  let %17: fn(num) -> num = closure by_ref id none(x%9) "((total t) + (rounds (n - 1) t))"
     let %10: (program.tree num) = t%1
     let %11: num = call f2 program.total() on %10 depth 1  # (total t)
     let %12: (program.tree num) = t%1
     let %13: num = n%0
-    let %14: num = method num.arith.-#1[num] by i1(%13) on 1  # n - 1
+    let %14: num = method num.arith.-#1[num] by i1(%13) on 1  # (n - 1)
     let %15: num = call f1 program.rounds(%14, %12) on nothing depth 1  # (rounds (n - 1) t)
-    let %16: num = method num.arith.+#0[num] by i1(%11) on %15  # (total t) + (rounds (n - 1) t)
+    let %16: num = method num.arith.+#0[num] by i1(%11) on %15  # ((total t) + (rounds (n - 1) t))
     ret %16
-  end  # (total t) + (rounds (n - 1) t)
+  end  # ((total t) + (rounds (n - 1) t))
   let %18: num = builtin pipe.if @tail <if_then(cx; &any->bool, &@tail any, &@tail any, any) -> tail any>[num, num](%5, %8, %17) on 0  # (if (n < 1) id ((total t) + (rounds (n - 1) t)) 0)
   ret %18
 
@@ -87,22 +87,22 @@ impl i1 (num.arith num) in num: num.(arith num).+, num.(arith num).-, num.(arith
 impl i2 (io.show num) in io: io.(show num).show
 
 fn f0 program.build(d%0: num borrow) -> (program.tree num)
-  let %4: fn(num) -> num = closure by_ref id none(x%1) "d < 1"
+  let %4: fn(num) -> num = closure by_ref id none(x%1) "(d < 1)"
     let %2: num = d%0
-    let %3: num = method num.ord.<#0[num] by i0(%2) on 1  # d < 1
+    let %3: num = method num.ord.<#0[num] by i0(%2) on 1  # (d < 1)
     ret %3
-  end  # d < 1
+  end  # (d < 1)
   let %7: fn(num) -> (program.tree num) = closure by_ref id #1(x%5) "leaf"
     let %6: (program.tree num) = tag leaf  # leaf
     ret %6
   end  # leaf
   let %18: fn(num) -> (program.tree num) = closure by_ref id none(x%8) "(node ((build (d - 1)), d, (build (d - 1))))"
     let %9: num = d%0
-    let %10: num = method num.arith.-#1[num] by i1(%9) on 1  # d - 1
+    let %10: num = method num.arith.-#1[num] by i1(%9) on 1  # (d - 1)
     let %11: (program.tree num) = call f0 program.build(%10) on nothing depth 1  # (build (d - 1))
     let %12: num = d%0
     let %13: num = d%0
-    let %14: num = method num.arith.-#1[num] by i1(%13) on 1  # d - 1
+    let %14: num = method num.arith.-#1[num] by i1(%13) on 1  # (d - 1)
     let %15: (program.tree num) = call f0 program.build(%14) on nothing depth 1  # (build (d - 1))
     let %16: ((program.tree num), num, (program.tree num)) = tuple(%11, %12, %15)  ; moves %11 %15  # ((build (d - 1)), d, (build (d - 1)))
     let %17: (program.tree num) = tag node(%16)  ; moves %16  # (node ((build (d - 1)), d, (build (d - 1))))
@@ -112,25 +112,25 @@ fn f0 program.build(d%0: num borrow) -> (program.tree num)
   ret %19
 
 fn f1 program.rounds(n%0: num borrow, t%1: (program.tree num) take) -> num
-  let %5: fn(num) -> num = closure by_ref id none(x%2) "n < 1"
+  let %5: fn(num) -> num = closure by_ref id none(x%2) "(n < 1)"
     let %3: num = n%0
-    let %4: num = method num.ord.<#0[num] by i0(%3) on 1  # n < 1
+    let %4: num = method num.ord.<#0[num] by i0(%3) on 1  # (n < 1)
     ret %4
-  end  # n < 1
+  end  # (n < 1)
   let %8: fn(num) -> num = closure by_ref id #0(x%6) "id"
     let %7: num = builtin pipe.id <id(any) -> any>[num]() on x%6  # id
     ret %7
   end  # id
-  let %17: fn(num) -> num = closure by_ref id none(x%9) "(total t) + (rounds (n - 1) t)"
+  let %17: fn(num) -> num = closure by_ref id none(x%9) "((total t) + (rounds (n - 1) t))"
     let %10: (program.tree num) = t%1
     let %11: num = call f2 program.total() on %10 depth 1  ; moves %10  # (total t)
     let %12: (program.tree num) = t%1
     let %13: num = n%0
-    let %14: num = method num.arith.-#1[num] by i1(%13) on 1  # n - 1
+    let %14: num = method num.arith.-#1[num] by i1(%13) on 1  # (n - 1)
     let %15: num = call f1 program.rounds(%14, %12) on nothing depth 1  ; moves %12  # (rounds (n - 1) t)
-    let %16: num = method num.arith.+#0[num] by i1(%11) on %15  # (total t) + (rounds (n - 1) t)
+    let %16: num = method num.arith.+#0[num] by i1(%11) on %15  # ((total t) + (rounds (n - 1) t))
     ret %16
-  end  # (total t) + (rounds (n - 1) t)
+  end  # ((total t) + (rounds (n - 1) t))
   let %18: num = builtin pipe.if @tail <if_then(cx; &any->bool, &@tail any, &@tail any, any) -> tail any>[num, num](%5, %8, %17) on 0  # (if (n < 1) id ((total t) + (rounds (n - 1) t)) 0)
   ret %18
 

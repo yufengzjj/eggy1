@@ -373,10 +373,8 @@ pub struct Closure {
     /// For `Copy`: each variable it reads of the run it is written in, and its own copy.
     pub captures: Vec<(LocalId, LocalId)>,
     pub id: IdRule,
-    /// What it is written as, for errors.
+    /// Where it is written, for errors.
     pub name: Text,
-    /// What the function value made of it is written as, for errors.
-    pub value_name: Text,
     pub body: Block,
     /// The conversion its result takes after the call.
     pub out: Option<Conv>,

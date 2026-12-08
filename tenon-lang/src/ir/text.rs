@@ -1,5 +1,6 @@
-//! What the nodes and functions of the IR are written as, made from their source terms only
-//! where it is read (an error, `dump`, the Rust a program is compiled to).
+//! What the nodes and functions of the IR are written as: the part of the source text a node is
+//! read from, else a text made from its term only where it is read (an error, `dump`, the Rust a
+//! program is compiled to).
 
 use crate::sema::ast::{self, Pipe};
 use crate::sema::defs::Def;
@@ -15,6 +16,7 @@ enum Made {
     #[default]
     Empty,
     Plain(&'static str),
+    Source(crate::parse::source::Written),
     Lazy(Arc<Lazy>),
 }
 
@@ -24,13 +26,10 @@ struct Lazy {
     made: OnceLock<Arc<str>>,
 }
 
-/// What a text is written from.
+/// What a text is made from where its node is no part of a source text.
 pub(crate) enum Src {
-    /// A step as written.
+    /// A name alone, or a node the language makes.
     Step(Pipe),
-    /// The function value of a term: a call written whole takes the value
-    /// it is given whole.
-    Value(Pipe),
     Def(Arc<Def>),
     /// A `@junction` or `@convert` chosen at a site: the attribute and the definition.
     Role(&'static str, Arc<Def>),
@@ -45,10 +44,27 @@ impl Text {
         Text(Made::Plain(t))
     }
 
+    /// The text of the node `p`: where it is written, else its term written out.
+    pub(crate) fn of(p: &Pipe, names: &Arc<Names>) -> Text {
+        match p.at() {
+            Some(w) => Text(Made::Source(w.clone())),
+            None => Text::new(Src::Step(p.clone()), names),
+        }
+    }
+
+    /// The source text it is a part of and where in it, for a text read from a source.
+    pub fn source(&self) -> Option<(&str, usize, usize)> {
+        match &self.0 {
+            Made::Source(w) => Some(w.parts()),
+            _ => None,
+        }
+    }
+
     pub fn as_str(&self) -> &str {
         match &self.0 {
             Made::Empty => "",
             Made::Plain(t) => t,
+            Made::Source(w) => w.as_str(),
             Made::Lazy(l) => l.made.get_or_init(|| l.names.enter(|| l.src.write())),
         }
     }
@@ -58,8 +74,6 @@ impl Src {
     fn write(&self) -> Arc<str> {
         match self {
             Src::Step(p) => ast::show(p).into(),
-            Src::Value(Pipe::Apply(a)) if a.filled() => ast::show(&Pipe::Seq([Pipe::Apply(a.clone())].into())).into(),
-            Src::Value(p) => ast::show(p).into(),
             Src::Def(d) => format!("(def ({}))", d.full()).into(),
             Src::Role(attr, d) => format!("{attr} {}", d.full()).into(),
         }

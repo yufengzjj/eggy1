@@ -216,7 +216,7 @@ impl<'a> Elab<'a> {
             }
             slots.push(Slot::Local((*n).into(), holds));
         }
-        Ok(Pipe::Unpack(slots.into(), Arc::new(e)))
+        Ok(Pipe::Unpack(slots.into(), e.into()))
     }
 
     /// Gives the parameters written alone in positions of the tuple `e` of type `have`
@@ -283,7 +283,7 @@ pub(crate) fn fill(p: &Pipe, params: &[crate::sema::infer::ParamUse]) -> Pipe {
     let all = |ps: &[Pipe]| ps.iter().map(|q| fill(q, params)).collect::<Vec<_>>();
     match p {
         Pipe::Tuple(ps, cell) => Pipe::Tuple(
-            ps.iter()
+            ps.with_value(ps.iter()
                 .map(|(q, t)| match (t, q) {
                     (Ty::Var(ELEM), Pipe::Var(Slot::Param(i, n, _))) => match params[*i].ty.clone().unwrap_or_else(some_value) {
                         t @ Ty::Fn(..) => (q.clone(), t),
@@ -291,13 +291,13 @@ pub(crate) fn fill(p: &Pipe, params: &[crate::sema::infer::ParamUse]) -> Pipe {
                     },
                     (t, q) => (fill(q, params), t.clone()),
                 })
-                .collect(),
+                .collect::<Vec<_>>()),
             cell.clone(),
         ),
-        Pipe::Seq(ps) => Pipe::Seq(all(ps).into()),
-        Pipe::App(f, args) => Pipe::App(f.clone(), crate::sema::ast::Args::with_cell(all(args), args.cell.clone())),
-        Pipe::Bind(x, q, c) => Pipe::Bind(x.clone(), Arc::new(fill(q, params)), c.clone()),
-        Pipe::Unpack(x, q) => Pipe::Unpack(x.clone(), Arc::new(fill(q, params))),
+        Pipe::Seq(ps) => Pipe::Seq(ps.with_value(all(ps))),
+        Pipe::App(f, args) => Pipe::App(f.clone(), args.with_list(all(args))),
+        Pipe::Bind(x, q, c) => Pipe::Bind(x.clone(), q.with_value(fill(q, params)), c.clone()),
+        Pipe::Unpack(x, q) => Pipe::Unpack(x.clone(), q.with_value(fill(q, params))),
         Pipe::FnValue(q) => Pipe::FnValue(Arc::new(fill(q, params))),
         Pipe::Apply(a) => Pipe::Apply(Arc::new(a.map(|q| Ok::<_, ()>(fill(q, params))).unwrap())),
         Pipe::Choice(c) => Pipe::Choice(Arc::new(crate::sema::ast::Choice { readings: c.readings.iter().map(|r| r.as_ref().map(|q| fill(q, params)).map_err(String::clone)).collect(), ..(*c.clone()).clone() })),

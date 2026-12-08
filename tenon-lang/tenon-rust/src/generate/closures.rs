@@ -132,9 +132,10 @@ impl<'f> Fc<'f> {
         writeln!(out, "fn b{l}{generics}(cx: &Cx, {params}: {pa}{decl}) -> Result<{pr}, Error> {body}").unwrap();
         let args: String = env.iter().map(|e| format!(", {}", e.by_ref(&self.name(e.l)))).collect();
         let call = format!("|cx: &Cx, x: {pa}| -> Result<{pr}, Error> {{ b{l}(cx, x{args}) }}");
-        let made = self.frozen_value(g, l, c, &env, &format!("{:?}", c.value_name), false)?;
+        let name = g.text(&c.name);
+        let made = self.frozen_value(g, l, c, &env, &name, false)?;
         self.envs.insert(l, env);
-        Ok(format!("rt::Frozen({:?}, {id}, {call}, || {made})", c.name))
+        Ok(format!("rt::Frozen({name}, {id}, {call}, || {made})"))
     }
 
     /// The variables the body of the frozen closure `c` reads or binds of the run around it, as
@@ -289,7 +290,8 @@ impl<'f> Fc<'f> {
         self.unhide(hidden);
         self.bound_var = bound;
         let body = body?;
-        Ok(format!("{{\n{pre}rt::FnVal::new({:?}, {id}, move |cx: &Cx, {params}: {pa}| -> Result<{pr}, Error> {body})\n}}", c.name))
+        let name = g.text(&c.name);
+        Ok(format!("{{\n{pre}rt::FnVal::new({name}, {id}, move |cx: &Cx, {params}: {pa}| -> Result<{pr}, Error> {body})\n}}"))
     }
 
     pub(super) fn apply(&mut self, g: &mut Gen, a: &Apply, ty: &Ty) -> R<String> {
@@ -309,7 +311,8 @@ impl<'f> Fc<'f> {
         Ok(match &a.written {
             Some(w) => {
                 let cx = self.cx();
-                format!("rt::deeper({cx}, {w:?}, || {inner})?")
+                let w = g.text(w);
+                format!("rt::deeper({cx}, {w}, || {inner})?")
             }
             None => format!("{inner}?"),
         })
@@ -334,7 +337,7 @@ impl<'f> Fc<'f> {
             let call = self.call_fn(&a.f, &arg)?;
             let cx = self.cx();
             let name = match self.repr[fl as usize] {
-                Repr::ByRef => format!("{:?}", self.closure_name(fl)),
+                Repr::ByRef => self.closure_name(g, fl),
                 _ => format!("{}.name()", self.name(fl)),
             };
             return Ok(format!("rt::deeper({cx}, {name}, || {call})"));
@@ -434,7 +437,8 @@ impl<'f> Fc<'f> {
             None => ret,
         };
         let cx = self.cx();
-        Ok(format!("rt::deeper({cx}, {:?}, || {{\n{pre}{stmts}Ok({ret})\n}})", c.name))
+        let name = g.text(&c.name);
+        Ok(format!("rt::deeper({cx}, {name}, || {{\n{pre}{stmts}Ok({ret})\n}})"))
     }
 
     /// Takes out of the declared locals those the body of the function value `c` binds before
@@ -464,10 +468,11 @@ impl<'f> Fc<'f> {
         })
     }
 
-    fn closure_name(&self, l: LocalId) -> String {
+    /// The Rust expression of what the closure at `l` is written as.
+    fn closure_name(&self, g: &mut Gen, l: LocalId) -> String {
         match self.all.get(&l) {
-            Some(c) => c.name.to_string(),
-            None => "function value".into(),
+            Some(c) => g.text(&c.name),
+            None => format!("{:?}", "function value"),
         }
     }
 }

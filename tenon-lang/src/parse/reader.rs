@@ -581,7 +581,8 @@ fn call_first(mut p: Pipeline<'_>, at: usize) -> Pipeline<'_> {
     if p.stages.len() > 1 && p.stages[0].items.len() > 1 {
         let s = p.stages[0].clone();
         let end = s.end;
-        p.stages[0] = Stage { items: vec![Syn { node: Node::Paren(Pipeline { stages: vec![s] }), at }], end };
+        let (start, last) = (s.items[0].start, s.items[s.items.len() - 1].end);
+        p.stages[0] = Stage { items: vec![Syn { node: Node::Paren(Pipeline { stages: vec![s] }), at, start, end: last }], end };
     }
     p
 }
@@ -787,6 +788,7 @@ impl<'t> Reader<'t> {
 
     fn item(&mut self) -> Result<Syn<'t>, String> {
         let at = self.at;
+        let start = self.pos() as u32;
         if let Some(Tok::Name(n)) = self.tok(self.at)
             && self.rest.is_none()
             && self.typed_at(self.at + 1)
@@ -796,16 +798,16 @@ impl<'t> Reader<'t> {
             self.type_sym(":");
             let t = self.type_toks("a type after :")?;
             if self.pattern && matches!(self.peek(), Some(Tok::Close | Tok::Comma)) {
-                return Ok(Syn { node: Node::Typed(s, t), at });
+                return Ok(Syn { node: Node::Typed(s, t), at, start, end: self.end_pos() as u32 });
             }
             self.expect(Tok::Assign, || format!("= after {n}:{}", t.text()))?;
             let rhs = self.rhs()?;
-            return Ok(Syn { node: Node::Assign(Lhs::Typed(s, t), Box::new(rhs)), at });
+            return Ok(Syn { node: Node::Assign(Lhs::Typed(s, t), Box::new(rhs)), at, start, end: self.end_pos() as u32 });
         }
         if let Some(names) = self.typed_names() {
             self.bump();
             let rhs = self.rhs()?;
-            return Ok(Syn { node: Node::Assign(Lhs::Names(names), Box::new(rhs)), at });
+            return Ok(Syn { node: Node::Assign(Lhs::Names(names), Box::new(rhs)), at, start, end: self.end_pos() as u32 });
         }
         let e = self.ops()?;
         if self.peek() != Some(&Tok::Assign) {
@@ -818,7 +820,7 @@ impl<'t> Reader<'t> {
         };
         self.bump();
         let rhs = self.rhs()?;
-        Ok(Syn { node: Node::Assign(lhs, Box::new(rhs)), at })
+        Ok(Syn { node: Node::Assign(lhs, Box::new(rhs)), at, start, end: self.end_pos() as u32 })
     }
 
     /// `(a:TYPE, b, ...)` before `=`, a type written for some name, read up to the `=`;
@@ -892,6 +894,7 @@ impl<'t> Reader<'t> {
     /// neither infix; one after an operand with white space before it only starts the next item.
     fn ops(&mut self) -> Result<Syn<'t>, String> {
         let at = self.at;
+        let start = self.pos() as u32;
         let mut parts = Vec::new();
         let mut loose = self.loose.take();
         loop {
@@ -923,11 +926,12 @@ impl<'t> Reader<'t> {
             parts.push(OpPart::Infix { sym: self.sym_at(self.at, sym), at: self.at });
             self.bump();
         }
-        Ok(Syn { node: Node::Ops(parts), at })
+        Ok(Syn { node: Node::Ops(parts), at, start, end: self.end_pos() as u32 })
     }
 
     fn atom(&mut self) -> Result<Syn<'t>, String> {
         let at = self.at;
+        let start = self.pos() as u32;
         let node = match self.tok(self.at) {
             Some(Tok::Num(n)) => Node::Num(*n),
             Some(Tok::Str(s)) => Node::Str(s),
@@ -937,11 +941,12 @@ impl<'t> Reader<'t> {
             _ => return Err(format!("expected an expression, found {}", self.found())),
         };
         self.bump();
-        Ok(Syn { node, at })
+        Ok(Syn { node, at, start, end: self.end_pos() as u32 })
     }
 
     fn paren(&mut self) -> Result<Syn<'t>, String> {
         let at = self.at;
+        let start = self.pos() as u32;
         self.bump();
         if matches!(self.peek(), Some(Tok::Name(n)) if *n == "extern") {
             return Err(super::lexer::NO_EXTERN.into());
@@ -969,7 +974,7 @@ impl<'t> Reader<'t> {
             t => return Err(format!("expected ), found {}", show_tok(t))),
         };
         self.bump();
-        Ok(Syn { node, at })
+        Ok(Syn { node, at, start, end: self.end_pos() as u32 })
     }
 
     /// Where the reader is in `src`: where the token at it, or what is left of it, starts.

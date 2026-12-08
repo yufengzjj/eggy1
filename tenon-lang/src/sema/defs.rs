@@ -546,7 +546,7 @@ fn without_last(g: Option<Sym>, body: &Pipe) -> Option<Arc<Pipe>> {
     };
     Some(Arc::new(match rest {
         [q] => q.clone(),
-        rest => Pipe::Seq(rest.into()),
+        rest => Pipe::Seq(ps.with_value(rest)),
     }))
 }
 
@@ -969,7 +969,7 @@ fn read_as<'a>(item: &DefItem, toks: &'a [Token<'a>], s: &'a str, defs: &'a Defs
             _ => (seq(p.stages(ss, Vec::new())?), None),
         };
         let implicit = if expr { p.previous_ty(&pipe) } else { None };
-        Ok((pipe, lead, expr, implicit))
+        Ok((pipe.placed(p.pipeline_at(body)), lead, expr, implicit))
     })();
     let (pipe, lead, expr, implicit) = read?;
     let holes = std::mem::take(&mut p.holes);
@@ -1110,7 +1110,8 @@ impl<'a> Read<'a> {
     // A definition again of a function whose body starts from its last parameter names it too.
     let (last, pipe) = match before.as_ref().and_then(|d| d.last) {
         Some(g) if last.is_none() && step && !expr && params.is_empty() => {
-            (Some(g), Pipe::Seq(std::iter::once(list(g.into())).chain(pipe.into_steps()).collect()))
+            let at = pipe.place();
+            (Some(g), Pipe::Seq(super::ast::Placed::new(std::iter::once(list(g.into())).chain(pipe.into_steps()).collect(), at)))
         }
         _ => (last, pipe),
     };
@@ -1233,16 +1234,17 @@ pub(crate) fn instance(def: &Def, own: &Arc<Pipe>, args: &[Pipe]) -> Result<Arc<
     if let Some(g) = def.last {
         let n = fresh(g);
         s.owned.push((g.into(), n));
-        binds.push(Pipe::Bind(Slot::Local(n, Holds::Value), Arc::new(super::ast::given_value()), Default::default()));
+        binds.push(Pipe::Bind(Slot::Local(n, Holds::Value), super::ast::given_value().into(), Default::default()));
     }
     for (i, p) in def.params.iter().enumerate().take(args.len()).filter(|(_, p)| !matches!(p.ty, Ty::Fn(..))) {
         let n = fresh(p.name);
         let name = p.name;
         s.owned.push((name.into(), n));
-        binds.push(Pipe::Bind(Slot::Local(n, Holds::Value), Arc::new(Pipe::Var(Slot::Param(i, name.into(), Default::default()))), Default::default()));
+        binds.push(Pipe::Bind(Slot::Local(n, Holds::Value), Pipe::Var(Slot::Param(i, name.into(), Default::default())).into(), Default::default()));
     }
     let body = s.pipe(own)?;
-    Ok(Arc::new(Pipe::Seq(binds.into_iter().chain(body.into_steps()).collect())))
+    let at = body.place();
+    Ok(Arc::new(Pipe::Seq(super::ast::Placed::new(binds.into_iter().chain(body.into_steps()).collect(), at))))
 }
 
 /// Whether the local name `n` is one an `@inline` call binds its last or a value argument to
@@ -1335,7 +1337,8 @@ impl<'s> Subst<'s> {
                 slots.iter().any(local) || one(q)
             }
             Pipe::Bind(Slot::Local(n, _), q, _) => self.renamed(*n).is_some() || one(q),
-            Pipe::Bind(_, q, _) | Pipe::FnValue(q) => one(q),
+            Pipe::Bind(_, q, _) => one(q),
+            Pipe::FnValue(q) => one(q),
             Pipe::Var(Slot::Local(n, Holds::Fn(..))) => self.renamed(*n).is_some(),
             Pipe::Apply(a) => match &a.head {
                 super::ast::Head::Call { call, written, .. } => one(call) || one(written),
@@ -1377,16 +1380,16 @@ impl<'s> Subst<'s> {
                 Some(a) => a.clone(),
                 None => Pipe::Var(Slot::Param(*i, self.renamed(*n).unwrap_or(*n), self.cell(c))),
             },
-            Pipe::App(f @ Fun::Builtin(_), args) => Pipe::App(f.clone(), super::ast::Args::with_cell(all(args)?, self.cell(&args.cell))),
+            Pipe::App(f @ Fun::Builtin(_), args) => Pipe::App(f.clone(), super::ast::Args::with_cell(all(args)?, self.cell(&args.cell)).placed(args.at.clone())),
             Pipe::App(Fun::Def(c), args) => self.call(c, args)?,
-            Pipe::Seq(ps) => Pipe::Seq(all(ps)?.into()),
-            Pipe::Tuple(ps, cell) => Pipe::Tuple(ps.iter().map(|(q, t)| Ok((self.pipe(q)?, t.clone()))).collect::<Result<Vec<_>, String>>()?.into(), cell.clone()),
+            Pipe::Seq(ps) => Pipe::Seq(ps.with_value(all(ps)?)),
+            Pipe::Tuple(ps, cell) => Pipe::Tuple(ps.with_value(ps.iter().map(|(q, t)| Ok((self.pipe(q)?, t.clone()))).collect::<Result<Vec<_>, String>>()?), cell.clone()),
             Pipe::Unpack(slots, q) => {
-                let q = Arc::new(self.pipe(q)?);
+                let q = q.with_value(self.pipe(q)?);
                 Pipe::Unpack(slots.iter().map(|x| self.bound(x)).collect(), q)
             }
             Pipe::Bind(x, q, c) => {
-                let q = Arc::new(self.pipe(q)?);
+                let q = q.with_value(self.pipe(q)?);
                 Pipe::Bind(self.bound(x), q, c.clone())
             }
             Pipe::Var(Slot::Local(n, h @ Holds::Fn(..))) => {
@@ -1421,7 +1424,7 @@ impl<'s> Subst<'s> {
             false if c.def.inline => c.with_args(&args)?,
             false => Call { def: c.def.clone(), own: c.own.clone(), body: c.body.clone(), types: c.types.clone(), direct: Default::default(), operands: Default::default(), last_written: c.last_written },
         };
-        Ok(Pipe::App(Fun::Def(Arc::new(call)), super::ast::Args::with_cell(args, self.cell(&given.cell))))
+        Ok(Pipe::App(Fun::Def(Arc::new(call)), super::ast::Args::with_cell(args, self.cell(&given.cell)).placed(given.at.clone())))
     }
 }
 
@@ -1490,7 +1493,7 @@ impl Settled<'_> {
         let all = |ps: &[Pipe]| ps.iter().map(|q| self.pipe(q)).collect::<Result<Vec<_>, String>>();
         Ok(Some(match p {
             Pipe::Choice(c) => self.pipe(c.reading(c.pick().unwrap_or(c.default()))?)?,
-            Pipe::Seq(ps) => return Ok(self.list(ps, true)?.map(|ps| Pipe::Seq(ps.into()))),
+            Pipe::Seq(ps) => return Ok(self.list(ps, true)?.map(|v| Pipe::Seq(ps.with_value(v)))),
             Pipe::App(Fun::Def(c), args) => {
                 let real = self.def(&c.def);
                 let args = match real.filter(|_| c.def.open) {
@@ -1508,19 +1511,19 @@ impl Settled<'_> {
                     d if c.def.inline => Call { def: d.unwrap_or(&c.def).clone(), own: Arc::new(self.pipe(&c.own)?), body: Arc::new(self.pipe(&c.body)?), types: c.types.clone(), direct: Default::default(), operands: Default::default(), last_written: c.last_written },
                     _ => Call { def: c.def.clone(), own: c.own.clone(), body: c.body.clone(), types: c.types.clone(), direct: Default::default(), operands: Default::default(), last_written: c.last_written },
                 };
-                Pipe::App(Fun::Def(Arc::new(call)), super::ast::Args::with_cell(args, args_cell(p)))
+                Pipe::App(Fun::Def(Arc::new(call)), super::ast::Args::with_cell(args, args_cell(p)).placed(p.place()))
             }
-            Pipe::App(f, args) => return Ok(self.list(args, false)?.map(|v| Pipe::App(f.clone(), super::ast::Args::with_cell(v, args.cell.clone())))),
+            Pipe::App(f, args) => return Ok(self.list(args, false)?.map(|v| Pipe::App(f.clone(), args.with_list(v)))),
             Pipe::Tuple(ps, cell) => {
                 let new = ps.iter().map(|(q, _)| self.changed(q)).collect::<Result<Vec<_>, String>>()?;
                 if new.iter().all(Option::is_none) {
                     return Ok(None);
                 }
                 let out: Vec<(Pipe, Ty)> = ps.iter().zip(new).map(|((q, t), n)| (n.unwrap_or_else(|| q.clone()), t.clone())).collect();
-                Pipe::Tuple(out.into(), cell.clone())
+                Pipe::Tuple(ps.with_value(out), cell.clone())
             }
-            Pipe::Unpack(slots, q) => return Ok(self.changed(q)?.map(|n| Pipe::Unpack(slots.clone(), Arc::new(n)))),
-            Pipe::Bind(x, q, c) => return Ok(self.changed(q)?.map(|n| Pipe::Bind(x.clone(), Arc::new(n), c.clone()))),
+            Pipe::Unpack(slots, q) => return Ok(self.changed(q)?.map(|n| Pipe::Unpack(slots.clone(), q.with_value(n)))),
+            Pipe::Bind(x, q, c) => return Ok(self.changed(q)?.map(|n| Pipe::Bind(x.clone(), q.with_value(n), c.clone()))),
             Pipe::FnValue(q) => return Ok(self.changed(q)?.map(|n| Pipe::FnValue(Arc::new(n)))),
             Pipe::Apply(a) => Pipe::Apply(Arc::new(a.map(|q| self.pipe(q))?)),
             Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) => return Ok(None),
@@ -1554,7 +1557,7 @@ impl Settled<'_> {
                 _ => (self.pipe(q)?, held.clone()),
             });
         }
-        Ok(Pipe::Tuple(out.into(), cell))
+        Ok(Pipe::Tuple(ps.with_value(out), cell))
     }
 }
 
@@ -1608,7 +1611,7 @@ fn direct(c: &Call, args: &[Pipe]) -> Option<Arc<Pipe>> {
                 && !xs[..k].iter().any(|q| names(q, (*g).into(), true))
                 && !super::check::reads_beside(&xs[..k], &b.sig.params)
             {
-                return s.pipe(&Pipe::App(f.clone(), super::ast::Args::with_cell(xs[..k].to_vec(), xs.cell.clone()))).ok().map(Arc::new);
+                return s.pipe(&Pipe::App(f.clone(), xs.with_list(xs[..k].to_vec()))).ok().map(Arc::new);
             }
             let ps = match &**own {
                 Pipe::Seq(ps) => &ps[..],
@@ -1620,7 +1623,7 @@ fn direct(c: &Call, args: &[Pipe]) -> Option<Arc<Pipe>> {
             };
             match rest {
                 [q] if !matches!(q, Pipe::Seq(_)) => q.clone(),
-                rest => Pipe::Seq(rest.into()),
+                rest => Pipe::Seq(super::ast::Placed::new(rest.into(), own.place())),
             }
         }
     };
@@ -1706,7 +1709,8 @@ pub(crate) fn any(p: &Pipe, bodies: bool, f: &mut dyn FnMut(&Pipe) -> bool) -> b
         }
         Pipe::Seq(ps) => any_of(ps.iter(), bodies, f),
         Pipe::Tuple(ps, _) => any_of(ps.iter().map(|(q, _)| q), bodies, f),
-        Pipe::Bind(_, q, _) | Pipe::Unpack(_, q) | Pipe::FnValue(q) => any(q, bodies, f),
+        Pipe::Bind(_, q, _) | Pipe::Unpack(_, q) => any(q, bodies, f),
+        Pipe::FnValue(q) => any(q, bodies, f),
         Pipe::Apply(a) => match &a.head {
             super::ast::Head::Call { call, .. } => any(call, bodies, f),
             super::ast::Head::Value(h, args) => any_of(std::iter::once(h).chain(args.iter().map(|(q, _)| q)), bodies, f),

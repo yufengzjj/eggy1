@@ -644,7 +644,7 @@ impl FnValue {
     pub(crate) fn name(&self) -> String {
         match self {
             FnValue::Copy { code, .. } => code.name.to_string(),
-            FnValue::Frozen { code, .. } => code.value_name.to_string(),
+            FnValue::Frozen { code, .. } => code.name.to_string(),
             FnValue::Partial { f, .. } | FnValue::Then { f, .. } => f.name(),
         }
     }
@@ -892,7 +892,6 @@ pub(crate) struct ByRef {
     body: BlockCode,
     out: Option<Arc<ConvCode>>,
     name: ir::Text,
-    value_name: ir::Text,
     /// The locals and function arguments of its frame it reads, which its function value copies.
     free: Box<[At]>,
     free_fns: Box<[u32]>,
@@ -2525,7 +2524,7 @@ impl<'f> Cc<'f> {
         free.dedup();
         free_fns.sort_unstable();
         free_fns.dedup();
-        Ok(ByRef { reads: params.iter().any(Option::is_some), params, body, out, name: c.name.clone(), value_name: c.value_name.clone(), free: free.into(), free_fns: free_fns.into(), id, through, native })
+        Ok(ByRef { reads: params.iter().any(Option::is_some), params, body, out, name: c.name.clone(), free: free.into(), free_fns: free_fns.into(), id, through, native })
     }
 
     /// The call of a built-in the closure `c` is, as a host makes it itself (`ir::Native`).

@@ -431,7 +431,7 @@ impl Compiled {
             return Err(format!("{}: {name} is a local variable of the statements before; NAME = VALUE defines a global variable", shown(item)));
         }
         let mut used = Vec::new();
-        let r = self.assign_top(f, val, default, &lets.top, defs, &mut used).map_err(|e| format!("{}: {e}", shown(item)));
+        let r = self.assign_top(f, item, val, default, &lets.top, defs, &mut used).map_err(|e| format!("{}: {e}", shown(item)));
         lets.used.extend(used);
         r
     }
@@ -608,10 +608,10 @@ impl Compiled {
         Ok(())
     }
 
-    /// `name = val` as a top-level item, `name` a full name: the definition of the variable
+    /// `name = val` as the top-level item `item`, `name` a full name: the definition of the variable
     /// `name`, in place of an earlier one (`place`). `top`: the local variables the statements
     /// before bound, and whether one gave a value.
-    pub(crate) fn assign_top(&mut self, name: Full, val: &str, default: bool, top: &TopNames, defs: &Defs, used: &mut Vec<Sym>) -> Result<(), String> {
+    pub(crate) fn assign_top(&mut self, name: Full, item: &str, val: &str, default: bool, top: &TopNames, defs: &Defs, used: &mut Vec<Sym>) -> Result<(), String> {
         let new = !parsed_defines(name);
         if new {
             let short = name.name;
@@ -626,7 +626,7 @@ impl Compiled {
         if new && !default {
             self.defines.push(self.program.len());
         }
-        let pipe = parse_assign_on(Sym::of_fmt(format_args!("{name}")), val, defs, top, used)?;
+        let pipe = parse_assign_on(Sym::of_fmt(format_args!("{name}")), val, defs, top, used)?.placed(crate::sema::ast::At::of(written(item)));
         let Pipe::Bind(Slot::Global(i), e, _) = &pipe else { unreachable!("a definition of a global variable") };
         let previous = top.previous.as_ref().unwrap_or(&crate::types::NOTHING);
         let module = (top.seq != 0).then(super::names::own);
@@ -825,6 +825,11 @@ impl Written {
 
     pub fn as_str(&self) -> &str {
         &self.text[self.at as usize..self.end as usize]
+    }
+
+    /// The whole text and where in it this part starts and ends.
+    pub(crate) fn parts(&self) -> (&str, usize, usize) {
+        (&self.text, self.at as usize, self.end as usize)
     }
 }
 

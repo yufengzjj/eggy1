@@ -356,7 +356,8 @@ fn globals_read(p: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], read: &mut 
             }
         }
         Pipe::Seq(ps) => all(ps, read, bound, seen),
-        Pipe::Unpack(_, q) | Pipe::FnValue(q) => globals_read(q, defs, read, bound, seen),
+        Pipe::Unpack(_, q) => globals_read(q, defs, read, bound, seen),
+        Pipe::FnValue(q) => globals_read(q, defs, read, bound, seen),
         Pipe::Tuple(ps, _) => ps.iter().for_each(|(q, _)| globals_read(q, defs, read, bound, seen)),
         Pipe::Apply(a) => match &a.head {
             super::ast::Head::Call { call, .. } => globals_read(call, defs, read, bound, seen),
@@ -731,11 +732,11 @@ fn flat_stages(p: &Pipe) -> Vec<(Pipe, bool)> {
             let once = c.def.last.is_none() && !c.def.step();
             let num = args.iter().zip(params.iter()).filter(|(_, p)| !matches!(p.ty, crate::types::Ty::Fn(..)));
             let values = num.map(|(e, p)| match once {
-                true => (Pipe::Bind(Slot::Local(Name::new(p.name, crate::sym::Fresh::Once), Holds::Value), std::sync::Arc::new(e.clone()), Default::default()), false),
+                true => (Pipe::Bind(Slot::Local(Name::new(p.name, crate::sym::Fresh::Once), Holds::Value), e.clone().into(), Default::default()), false),
                 false => (e.clone(), true),
             });
             let left = c.def.params.iter().skip(args.len()).filter(|p| !p.ty.is_step());
-            let given = std::sync::Arc::new(super::ast::given_value());
+            let given: super::ast::Placed<Pipe> = super::ast::given_value().into();
             let bind = |n: Sym| {
                 Pipe::Bind(Slot::Local(n.into(), Holds::Value), given.clone(), Default::default())
             };
@@ -956,7 +957,8 @@ impl Reuse {
             Pipe::Var(Slot::Local(n, _)) => !params && !bound.contains(n),
             Pipe::Var(_) => true,
             Pipe::Tuple(ps, _) => ps.iter().any(|(q, _)| self.reads_run(q, params, bound)),
-            Pipe::FnValue(q) | Pipe::Bind(_, q, _) | Pipe::Unpack(_, q) => self.reads_run(q, params, bound),
+            Pipe::FnValue(q) => self.reads_run(q, params, bound),
+            Pipe::Bind(_, q, _) | Pipe::Unpack(_, q) => self.reads_run(q, params, bound),
             Pipe::Seq(ps) => {
                 let outer = bound.len();
                 let read = ps.iter().any(|q| {

@@ -7,11 +7,13 @@ use crate::sema::defs::DefKind;
 use crate::sym::Sym;
 use crate::types::Ty;
 
-/// A node and the token `at` it is read from.
+/// A node, the token `at` it is read from and the bytes `start..end` of the text it is written as.
 #[derive(Clone, Debug)]
 pub(crate) struct Syn<'t> {
     pub(crate) node: Node<'t>,
     pub(crate) at: usize,
+    pub(crate) start: u32,
+    pub(crate) end: u32,
 }
 
 impl Drop for Syn<'_> {

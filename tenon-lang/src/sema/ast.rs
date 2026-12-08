@@ -26,24 +26,24 @@ pub enum Pipe {
     App(Fun, Args),
     /// Each in turn on what the one before gives (`a |> b`), as a scope; it gives what the last
     /// gives (`(lowbits |> size)`).
-    Seq(std::sync::Arc<[Pipe]>),
+    Seq(Placed<[Pipe]>),
     /// `NAME = VALUE`, the value it is given passing on unchanged. A global binds in the enclosing
     /// scope to the value the right side gives, a value variable to the value the right side gives
     /// as a scope of its own, in the run's table, a function variable to the right side as a
     /// closure over the values of the variables it reads (`crate::interp::eval::Closure`). The cell
     /// holds the `@convert` the value bound takes, for a function variable the one its result
-    /// takes.
-    Bind(Slot, std::sync::Arc<Pipe>, Cell),
+    /// takes. The right side holds where the whole assignment is written.
+    Bind(Slot, Placed<Pipe>, Cell),
     /// A function, built-in or `def`, written alone where it is not applied: in an argument
     /// of a type of its own (`Sig::each`, `print`) where it lacks other arguments or the step
     /// has no previous output, or a function without a result with no previous output.
     FnValue(std::sync::Arc<Pipe>),
     /// A tuple `(a, b, ...)`: each position and its type, evaluated on the value the step is given.
     /// The positions, and the cell of the `@convert`s of the results of those of function type.
-    Tuple(std::sync::Arc<[(Pipe, Ty)]>, Cell),
+    Tuple(Placed<[(Pipe, Ty)]>, Cell),
     /// `(a, b, ...) = t`: each local variable bound to its position of the tuple `t`, the value
-    /// it is given passing on.
-    Unpack(std::sync::Arc<[Slot]>, std::sync::Arc<Pipe>),
+    /// it is given passing on. The right side holds where the whole assignment is written.
+    Unpack(std::sync::Arc<[Slot]>, Placed<Pipe>),
     /// A function applied to fewer arguments than it takes, or a function value applied to
     /// arguments (`tenon-lang/docs/evaluation.md` section 8).
     Apply(std::sync::Arc<Apply>),
@@ -76,7 +76,7 @@ impl<V: Copy> Facts<V> {
     fn key(p: &Pipe) -> Option<(usize, usize)> {
         match p {
             Pipe::App(f, args) => Some((Arc::as_ptr(&args.list) as *const Pipe as usize, f.addr())),
-            Pipe::Seq(ps) => Some((Arc::as_ptr(ps) as *const Pipe as usize, 0)),
+            Pipe::Seq(ps) => Some((Arc::as_ptr(ps.arc()) as *const Pipe as usize, 0)),
             _ => None,
         }
     }
@@ -112,6 +112,122 @@ impl Pipe {
     }
 }
 
+/// Where a node is written: the part of its source text it is read from, which names it in
+/// messages; none for a node the language makes. Nodes compare equal wherever they are written.
+#[derive(Clone, Default)]
+pub struct At(Option<crate::parse::source::Written>);
+
+impl At {
+    pub fn of(w: crate::parse::source::Written) -> At {
+        At(Some(w))
+    }
+
+    pub fn get(&self) -> Option<&crate::parse::source::Written> {
+        self.0.as_ref()
+    }
+
+    pub fn is_some(&self) -> bool {
+        self.0.is_some()
+    }
+}
+
+impl PartialEq for At {
+    fn eq(&self, _: &At) -> bool {
+        true
+    }
+}
+
+impl fmt::Debug for At {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("At")
+    }
+}
+
+/// A part of a node held shared, and where the node is written.
+pub struct Placed<T: ?Sized> {
+    of: Arc<T>,
+    pub at: At,
+}
+
+impl<T: ?Sized> Placed<T> {
+    /// `of` written at `at`.
+    pub fn new(of: Arc<T>, at: At) -> Placed<T> {
+        Placed { of, at }
+    }
+
+    pub fn arc(&self) -> &Arc<T> {
+        &self.of
+    }
+
+    /// `v` written where this is.
+    pub fn with_value<U: ?Sized>(&self, v: impl Into<Arc<U>>) -> Placed<U> {
+        Placed { of: v.into(), at: self.at.clone() }
+    }
+}
+
+impl<T: ?Sized> Clone for Placed<T> {
+    fn clone(&self) -> Placed<T> {
+        Placed { of: self.of.clone(), at: self.at.clone() }
+    }
+}
+
+impl<T: ?Sized> std::ops::Deref for Placed<T> {
+    type Target = T;
+
+    #[inline]
+    fn deref(&self) -> &T {
+        &self.of
+    }
+}
+
+impl<T: ?Sized + PartialEq> PartialEq for Placed<T> {
+    fn eq(&self, o: &Placed<T>) -> bool {
+        *self.of == *o.of
+    }
+}
+
+impl<T: ?Sized + fmt::Debug> fmt::Debug for Placed<T> {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        self.of.fmt(f)
+    }
+}
+
+impl<T> From<T> for Placed<T> {
+    fn from(v: T) -> Placed<T> {
+        Placed { of: Arc::new(v), at: At::default() }
+    }
+}
+
+impl<T: ?Sized> From<Arc<T>> for Placed<T> {
+    fn from(of: Arc<T>) -> Placed<T> {
+        Placed { of, at: At::default() }
+    }
+}
+
+impl<E> From<Vec<E>> for Placed<[E]> {
+    fn from(v: Vec<E>) -> Placed<[E]> {
+        Placed { of: v.into(), at: At::default() }
+    }
+}
+
+impl<E: Clone> From<&[E]> for Placed<[E]> {
+    fn from(v: &[E]) -> Placed<[E]> {
+        Placed { of: v.into(), at: At::default() }
+    }
+}
+
+impl<E, const N: usize> From<[E; N]> for Placed<[E]> {
+    fn from(v: [E; N]) -> Placed<[E]> {
+        Placed { of: Arc::new(v), at: At::default() }
+    }
+}
+
+impl<E> FromIterator<E> for Placed<[E]> {
+    fn from_iter<I: IntoIterator<Item = E>>(it: I) -> Placed<[E]> {
+        Placed { of: it.into_iter().collect(), at: At::default() }
+    }
+}
+
 /// A literal as written (`0x1f`, `3u8`, `"abc"`), with its type.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Lit {
@@ -134,6 +250,12 @@ impl Lit {
     pub fn written(&self) -> &str {
         match self {
             Lit::Word(_, _, w) | Lit::Float(_, _, w) | Lit::Conv(_, _, w) => w.as_str(),
+        }
+    }
+
+    pub fn written_as(&self) -> &crate::parse::source::Written {
+        match self {
+            Lit::Word(_, _, w) | Lit::Float(_, _, w) | Lit::Conv(_, _, w) => w,
         }
     }
 }
@@ -218,6 +340,7 @@ pub struct Apply {
     pub result: Ty,
     /// How the previous step's output is fed to it.
     pub feed: Cell,
+    pub at: At,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -837,17 +960,29 @@ impl fmt::Debug for TyCell {
     }
 }
 
-/// The arguments of an application, and the cell of how it is fed.
+/// The arguments of an application, the cell of how it is fed and where the application is
+/// written.
 #[derive(Clone)]
 pub struct Args {
     list: std::sync::Arc<[Pipe]>,
     pub cell: Cell,
+    pub at: At,
 }
 
 impl Args {
     /// `list` with the cell `cell`, as a copy of an application keeps it.
     pub fn with_cell(list: Vec<Pipe>, cell: Cell) -> Args {
-        Args { list: list.into(), cell }
+        Args { list: list.into(), cell, at: At::default() }
+    }
+
+    /// The same written at `at`.
+    pub fn placed(self, at: At) -> Args {
+        Args { at, ..self }
+    }
+
+    /// `list` with this cell and place.
+    pub fn with_list(&self, list: Vec<Pipe>) -> Args {
+        Args { list: list.into(), cell: self.cell.clone(), at: self.at.clone() }
     }
 }
 
@@ -975,9 +1110,9 @@ impl Pipe {
         match self {
             Pipe::App(Fun::Def(c), args) if c.def.inline => {
                 let c = Call::new(&c.def, args).unwrap_or_else(|e| unreachable!("the arguments of a call read before take the same names: {e}"));
-                Pipe::App(Fun::Def(std::sync::Arc::new(c)), Args::from(&args[..]))
+                Pipe::App(Fun::Def(std::sync::Arc::new(c)), Args::from(&args[..]).placed(args.at.clone()))
             }
-            Pipe::App(f, args) => Pipe::App(f.clone(), Args::from(&args[..])),
+            Pipe::App(f, args) => Pipe::App(f.clone(), Args::from(&args[..]).placed(args.at.clone())),
             p => p.clone(),
         }
     }
@@ -1019,7 +1154,44 @@ impl Pipe {
 
     /// `x = e` for the global variable at `i`.
     pub fn assign(i: usize, e: Pipe) -> Pipe {
-        Pipe::Bind(Slot::Global(i), std::sync::Arc::new(e), Default::default())
+        Pipe::Bind(Slot::Global(i), e.into(), Default::default())
+    }
+
+    /// Where the node is written; none for a name alone and for a node the language makes.
+    pub fn at(&self) -> Option<&crate::parse::source::Written> {
+        match self {
+            Pipe::App(_, args) => args.at.get(),
+            Pipe::Seq(ps) => ps.at.get(),
+            Pipe::Apply(a) => a.at.get(),
+            Pipe::Bind(_, q, _) | Pipe::Unpack(_, q) => q.at.get(),
+            Pipe::Tuple(ps, _) => ps.at.get(),
+            Pipe::FnValue(q) => q.at(),
+            Pipe::Lit(l) => Some(l.written_as()),
+            Pipe::Choice(c) => c.shown().and_then(Pipe::at),
+            Pipe::Var(_) | Pipe::Name(_) => None,
+        }
+    }
+
+    /// Where the node is written, for a node made from it.
+    pub fn place(&self) -> At {
+        At(self.at().cloned())
+    }
+
+    /// The same node written at `at`.
+    pub fn placed(mut self, at: At) -> Pipe {
+        match &mut self {
+            Pipe::App(_, args) => args.at = at,
+            Pipe::Seq(ps) => ps.at = at,
+            Pipe::Apply(a) => Arc::make_mut(a).at = at,
+            Pipe::Bind(_, q, _) | Pipe::Unpack(_, q) => q.at = at,
+            Pipe::Tuple(ps, _) => ps.at = at,
+            Pipe::FnValue(q) => {
+                let inner = (**q).clone().placed(at);
+                *q = Arc::new(inner);
+            }
+            Pipe::Lit(_) | Pipe::Choice(_) | Pipe::Var(_) | Pipe::Name(_) => {}
+        }
+        self
     }
 }
 

@@ -8,7 +8,7 @@ fn f0 program.laps(n%0: num, p%1: fn([term]) -> [term] fn) on g%2: [term] -> [te
   let %22: [term] = scope
     let %3: [term] = g%2
     let %4: [term] = apply p%1() on %3
-    let %12: fn([term]) -> num = closure by_ref id none(x%5) "n > 1"
+    let %12: fn([term]) -> num = closure by_ref id none(x%5) "(n > 1)"
       let %6: num = n%0
       let x%7: num = %6  # x = x
       let y%8: num = 1  # y = y
@@ -16,10 +16,10 @@ fn f0 program.laps(n%0: num, p%1: fn([term]) -> [term] fn) on g%2: [term] -> [te
       let %10: num = x%7
       let %11: num = method num.ord.<#0[num] by i0(%9) on %10  # y < x
       ret %11
-    end  # n > 1
+    end  # (n > 1)
     let %17: fn([term]) -> [term] = closure by_ref id none(x%13) "(laps (n - 1) p)"
       let %14: num = n%0
-      let %15: num = method num.arith.-#1[num] by i1(%14) on 1  # n - 1
+      let %15: num = method num.arith.-#1[num] by i1(%14) on 1  # (n - 1)
       let %16: [term] = call f0 program.laps(%15, p%1) on x%13 depth 0 loop through  # (laps (n - 1) p)
       ret %16
     end  # (laps (n - 1) p)
@@ -61,7 +61,7 @@ fn f0 program.laps(n%0: num borrow, p%1: fn([term]) -> [term] fn borrow) on g%2:
   let %22: [term] = scope
     let %3: [term] = g%2  ; moves g%2
     let %4: [term] = apply p%1() on %3  ; moves %3
-    let %12: fn([term]) -> num = closure by_ref id none(x%5) "n > 1"
+    let %12: fn([term]) -> num = closure by_ref id none(x%5) "(n > 1)"
       let %6: num = n%0
       let x%7: num = %6  # x = x
       let y%8: num = 1  # y = y
@@ -69,10 +69,10 @@ fn f0 program.laps(n%0: num borrow, p%1: fn([term]) -> [term] fn borrow) on g%2:
       let %10: num = x%7
       let %11: num = method num.ord.<#0[num] by i0(%9) on %10  # y < x
       ret %11
-    end  # n > 1
+    end  # (n > 1)
     let %17: fn([term]) -> [term] = closure by_ref id none(x%13) "(laps (n - 1) p)"
       let %14: num = n%0
-      let %15: num = method num.arith.-#1[num] by i1(%14) on 1  # n - 1
+      let %15: num = method num.arith.-#1[num] by i1(%14) on 1  # (n - 1)
       let %16: [term] = call f0 program.laps(%15, p%1) on x%13 depth 0 loop through  ; moves x%13  # (laps (n - 1) p)
       ret %16
     end  # (laps (n - 1) p)

@@ -847,12 +847,17 @@ impl<'a, 'c> Fb<'a, 'c> {
         Atom::Local(t)
     }
 
+    /// The text of the node `p` (`Text::of`).
+    fn written(&self, p: &Pipe) -> Text {
+        Text::of(p, &self.lw.st.names)
+    }
+
     fn text(&self, src: text::Src) -> Text {
         Text::new(src, &self.lw.st.names)
     }
 
     fn span(&self, p: &Pipe) -> Option<Span> {
-        Some(Span { module: self.module, text: Text::new(text::Src::Step(p.clone()), &self.lw.st.names) })
+        Some(Span { module: self.module, text: self.written(p) })
     }
 
     fn ty(&self, a: &Atom) -> Ty {
@@ -1262,7 +1267,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         let body = body?;
         let out = self.ty(&body.ret);
         match_ty(&step_ty, &Ty::func(yt.clone(), out.clone()), &mut s);
-        let c = Closure { kind: ClosureKind::ByRef, params: vec![y], handed: None, captures: Vec::new(), id: IdRule::None, name: Text::plain("step"), value_name: Text::plain("step"), body, out: None, native: None };
+        let c = Closure { kind: ClosureKind::ByRef, params: vec![y], handed: None, captures: Vec::new(), id: IdRule::None, name: Text::plain("step"), body, out: None, native: None };
         let step = self.let_(Ty::func(yt, out), Rhs::Closure(Box::new(c)), span.clone());
         let types = self.types(&mut s);
         let result = self.subst(&sig.result, &mut s);
@@ -1523,9 +1528,9 @@ impl<'a, 'c> Fb<'a, 'c> {
             Some(_) => None,
             None => self.native(q),
         };
-        let name = self.text(text::Src::Step(q.clone()));
+        let name = self.written(q);
         let span = Span { module: self.module, text: name.clone() };
-        let c = Closure { kind: ClosureKind::ByRef, params, handed: None, captures: Vec::new(), id, name, value_name: self.text(text::Src::Value(q.clone())), body, out, native };
+        let c = Closure { kind: ClosureKind::ByRef, params, handed: None, captures: Vec::new(), id, name, body, out, native };
         let fty = Ty::function(&ins, ty);
         Ok(self.let_(fty, Rhs::Closure(Box::new(c)), Some(span)))
     }
@@ -2108,7 +2113,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         }
         let site_args = match n == args.len() {
             true => args.clone(),
-            false => crate::sema::ast::Args::with_cell(args[..n].to_vec(), args.cell.clone()),
+            false => args.with_list(args[..n].to_vec()),
         };
         let frame = PFrame::Inline { def: d.clone(), args: site_args, caller, closures, vals, extra, read, tail };
         self.params.push(frame);
@@ -2232,7 +2237,7 @@ impl<'a, 'c> Fb<'a, 'c> {
                     false => Ty::function(&ps[vals.len()..ps.len() - usize::from(last.is_some())], r),
                 };
                 let Head::Value(written, _) = &a.head else { unreachable!("an application of a function value") };
-                let written = Some(self.text(text::Src::Step(written.clone())));
+                let written = Some(self.written(written));
                 Ok(self.let_(result, Rhs::Apply(Apply { f: fv, args: vals, last, handed: None, written }), span))
             }
         }
@@ -2295,8 +2300,8 @@ impl<'a, 'c> Fb<'a, 'c> {
         let body = body?;
         let id = IdRule::None;
         let ty = Ty::function(&tys, self.ty(&body.ret));
-        let name = self.text(text::Src::Step(Pipe::Apply(a.clone())));
-        let c = Closure { kind: ClosureKind::Copy, params, handed, captures: level.captures, id, value_name: name.clone(), name, body, out: None, native: None };
+        let name = self.written(&Pipe::Apply(a.clone()));
+        let c = Closure { kind: ClosureKind::Copy, params, handed, captures: level.captures, id, name, body, out: None, native: None };
         Ok(self.let_(ty, Rhs::Closure(Box::new(c)), span))
     }
 
@@ -2364,7 +2369,7 @@ impl<'a, 'c> Fb<'a, 'c> {
             Some(n) => IdRule::IfBare(self.lw.key(n)),
         };
         let native = self.native(p);
-        let c = Closure { kind: ClosureKind::Copy, params, handed: None, captures: level.captures, id, name: self.text(text::Src::Value(p.clone())), value_name: self.text(text::Src::Value(p.clone())), body, out, native };
+        let c = Closure { kind: ClosureKind::Copy, params, handed: None, captures: level.captures, id, name: self.written(p), body, out, native };
         let fty = Ty::function(&ins, rt);
         Ok(self.let_(fty, Rhs::Closure(Box::new(c)), span))
     }

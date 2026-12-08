@@ -643,7 +643,7 @@ impl<'a> crate::sema::elab::Elab<'a> {
                         slots.push(self.branch_slot(*n, *t, &p.text)?);
                         renamed.push(((*n).into(), apart((*n).into())));
                     }
-                    steps.push(Pipe::Unpack(slots.into(), Arc::new(crate::sema::ast::given_value())));
+                    steps.push(Pipe::Unpack(slots.into(), crate::sema::ast::given_value().into()));
                 }
                 ([(v, None)], false) => {
                     steps.push(self.bind(*v, crate::sema::ast::given_value())?);
@@ -651,7 +651,7 @@ impl<'a> crate::sema::elab::Elab<'a> {
                 }
                 ([(v, Some(t))], false) => {
                     let slot = self.branch_slot(*v, Some(t), &p.text)?;
-                    steps.push(Pipe::Bind(slot, Arc::new(crate::sema::ast::given_value()), Default::default()));
+                    steps.push(Pipe::Bind(slot, crate::sema::ast::given_value().into(), Default::default()));
                     renamed.push(((*v).into(), apart((*v).into())));
                 }
                 _ => unreachable!("one name or a tuple"),
@@ -721,7 +721,7 @@ impl<'a> crate::sema::elab::Elab<'a> {
             return Ok(Pipe::FnValue(Arc::new(call)));
         }
         let x = b.sig.last.clone().expect("the value case takes apart");
-        let apply = crate::sema::ast::Apply { head: crate::sema::ast::Head::Call { call: call.clone(), written: call, arity: b.sig.params.len() + 1, on_set: true }, holes: vec![x], takes_previous: false, result: b.sig.result.clone(), feed: Default::default() };
+        let apply = crate::sema::ast::Apply { head: crate::sema::ast::Head::Call { call: call.clone(), written: call, arity: b.sig.params.len() + 1, on_set: true }, holes: vec![x], takes_previous: false, result: b.sig.result.clone(), feed: Default::default(), at: Default::default() };
         Ok(Pipe::Apply(Arc::new(apply)))
     }
 }
