@@ -61,6 +61,9 @@ fn taken(f: &FnDef, takes: &[Vec<bool>]) -> BTreeSet<LocalId> {
 
 /// Each temporary bound to a local as it is, and that local: taking the copy takes the local.
 fn aliases(b: &Block, out: &mut Vec<(LocalId, LocalId)>) {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| aliases(b, out));
+    }
     for s in &b.stmts {
         if let StmtKind::Let(x, Rhs::Atom(Atom::Local(y))) = &s.kind {
             out.push((*x, *y));
@@ -74,6 +77,9 @@ fn aliases(b: &Block, out: &mut Vec<(LocalId, LocalId)>) {
 }
 
 fn taken_in(b: &Block, takes: &[Vec<bool>], out: &mut BTreeSet<LocalId>, top: bool) {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| taken_in(b, takes, out, top));
+    }
     let take = |a: &Atom, out: &mut BTreeSet<LocalId>| {
         if let Atom::Local(l) = a {
             out.insert(*l);
@@ -154,6 +160,9 @@ fn is_word(t: &Ty) -> bool {
 fn by_ref_reads(b: &Block) -> Vec<(LocalId, BTreeSet<LocalId>)> {
     let mut out = Vec::new();
     fn walk(b: &Block, out: &mut Vec<(LocalId, BTreeSet<LocalId>)>) {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| walk(b, out));
+        }
         for s in &b.stmts {
             if let StmtKind::Let(l, Rhs::Closure(c)) = &s.kind
                 && c.kind == ClosureKind::ByRef
@@ -175,6 +184,9 @@ fn by_ref_reads(b: &Block) -> Vec<(LocalId, BTreeSet<LocalId>)> {
 
 /// The locals the statements of `b` bind, inside its blocks too.
 pub(super) fn bound_in(b: &Block, out: &mut BTreeSet<LocalId>) {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| bound_in(b, out));
+    }
     for s in &b.stmts {
         match &s.kind {
             StmtKind::Let(l, r) => {
@@ -211,6 +223,9 @@ fn inner_blocks(r: &Rhs) -> Vec<&Block> {
 
 /// The locals the block reads, inside its blocks too.
 pub(super) fn block_uses(b: &Block, out: &mut BTreeSet<LocalId>) {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| block_uses(b, out));
+    }
     for s in &b.stmts {
         stmt_uses(s, out);
     }
@@ -279,6 +294,9 @@ fn reads_through(ls: &BTreeSet<LocalId>, refs: &[(LocalId, BTreeSet<LocalId>)], 
 }
 
 fn block_moves(b: &mut Block, after: &BTreeSet<LocalId>, movable: &[bool], refs: &[(LocalId, BTreeSet<LocalId>)], takes: &[Vec<bool>]) -> BTreeSet<LocalId> {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| block_moves(b, after, movable, refs, takes));
+    }
     let mut live = after.clone();
     if let Atom::Local(l) = b.ret {
         live.insert(l);

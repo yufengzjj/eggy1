@@ -13,6 +13,7 @@ use std::any::{Any, TypeId};
 use std::cell::{Cell, RefCell};
 use super::sym::{Name, Sym};
 use std::rc::Rc;
+use std::thread::LocalKey;
 
 pub(crate) type Steps = Result<Value, Error>;
 
@@ -207,16 +208,7 @@ impl Shared {
         }
         self.depth.set(depth + 1);
         let _up = Up(&self.depth);
-        let here = 0u8;
-        match std::ptr::from_ref(&here).addr() > STACK_LOW.with(Cell::get) || stack_left() {
-            true => f(),
-            false => {
-                let low = STACK_LOW.with(|l| l.replace(usize::MAX));
-                let r = stacker::grow(STACK_SEGMENT, f);
-                STACK_LOW.with(|l| l.set(low));
-                r
-            }
-        }
+        nested(f)
     }
 }
 
@@ -227,15 +219,58 @@ pub enum Value {
     Word(u64),
     Float(f64),
     Str(Rc<std::sync::Arc<str>>),
-    Seq(Rc<Vec<Value>>),
+    Seq(Rc<Inner<Vec<Value>>>),
     Obj(Obj),
     Fn(Closure),
-    Tuple(Rc<Vec<Value>>),
+    Tuple(Rc<Inner<Vec<Value>>>),
     /// A value of a sum: its tag and the value it carries.
-    Sum(Sym, Option<Rc<Value>>),
+    Sum(Sym, Option<Rc<Inner<Value>>>),
     /// The value of `Ty::Nothing`: what a branch of a tag without a value starts on, and the
     /// places of arguments a call does not evaluate.
     Nothing,
+}
+
+impl Default for Value {
+    fn default() -> Value {
+        Value::Nothing
+    }
+}
+
+/// What a list, a tuple or a value of a sum holds: dropped on a new stack where this one runs
+/// low, so no depth of nesting of a value overflows it.
+#[derive(Clone, Default)]
+pub struct Inner<T: Default>(T);
+
+impl<T: Default> Inner<T> {
+    /// What it holds, taken out.
+    pub fn take(mut self) -> T {
+        std::mem::take(&mut self.0)
+    }
+}
+
+impl<T: Default> From<T> for Inner<T> {
+    fn from(t: T) -> Inner<T> {
+        Inner(t)
+    }
+}
+
+impl<T: Default> std::ops::Deref for Inner<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+impl<T: Default> std::ops::DerefMut for Inner<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        &mut self.0
+    }
+}
+
+impl<T: Default> Drop for Inner<T> {
+    fn drop(&mut self) {
+        drop_deep(&mut self.0, T::default);
+    }
 }
 
 const _: () = assert!(size_of::<Value>() == 16, "a `Result<Value, Error>` returns in registers only at 16 bytes");
@@ -283,7 +318,7 @@ impl Value {
     /// The `some` of `v`.
     #[inline]
     pub fn some(v: Value) -> Value {
-        Value::Sum(super::sums::opt_ids().1, Some(Rc::new(v)))
+        Value::Sum(super::sums::opt_ids().1, Some(Rc::new(v.into())))
     }
 
     /// The value of `X?` that `v` is.
@@ -306,7 +341,7 @@ impl Value {
     #[inline]
     pub fn into_some(self) -> Option<Value> {
         match self {
-            Value::Sum(_, Some(v)) => Some(Rc::try_unwrap(v).unwrap_or_else(|v| (*v).clone())),
+            Value::Sum(_, Some(v)) => Some(Rc::try_unwrap(v).map_or_else(|v| (**v).clone(), Inner::take)),
             _ => None,
         }
     }
@@ -325,7 +360,7 @@ impl Value {
     /// `elems`, owned.
     pub fn into_elems(self) -> Vec<Value> {
         match self {
-            Value::Seq(g) => Rc::try_unwrap(g).unwrap_or_else(|g| (*g).clone()),
+            Value::Seq(g) => Rc::try_unwrap(g).map_or_else(|g| g.to_vec(), Inner::take),
             v => unreachable!("the check gives a list where elements are read, not {}", kind_of(&v)),
         }
     }
@@ -339,6 +374,7 @@ impl Value {
             (Value::Float(a), Value::Float(b)) => a == b,
             (Value::Str(a), Value::Str(b)) => a == b,
             (Value::Obj(a), Value::Obj(b)) => a.same(b),
+            _ if run_low() => on_new_stack(|| self.same(o)),
             (Value::Seq(a), Value::Seq(b)) => a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.same(y)),
             (Value::Tuple(a), Value::Tuple(b)) => a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.same(y)),
             (Value::Sum(s, x), Value::Sum(t, y)) => s == t && match (x, y) {
@@ -508,27 +544,107 @@ pub(crate) fn clear_failed() {
     ANY_FAILED.with(|a| a.set(false));
 }
 
-/// The stack a call needs left, else it continues on a new one of `STACK_SEGMENT` bytes: more
-/// than the work between two nested calls takes (an egglog run, a pass), which ran on 1 MB
-/// stacks (a Windows main thread) before.
+/// The stack a call of a run needs left, else it continues on a new one of `STACK_SEGMENT`
+/// bytes: more than the work between two nested calls takes (an egglog run, a pass), which ran
+/// on 1 MB stacks (a Windows main thread) before.
 const RED_ZONE: usize = 1 << 20;
+/// What a walk over a program's tree needs left at each level, its frames to the next level
+/// in a debug build included.
+const WALK_ZONE: usize = 256 << 10;
 const STACK_SEGMENT: usize = 8 << 20;
 
 thread_local! {
-    /// The address of the stack above which a call has `RED_ZONE` bytes left; `usize::MAX`
+    /// The address above which the stack has `RED_ZONE` bytes left, and `WALK_ZONE`; `usize::MAX`
     /// where it is not known, on a stack `stacker::grow` made.
-    static STACK_LOW: Cell<usize> = const { Cell::new(usize::MAX) };
+    static RUN_LOW: Cell<usize> = const { Cell::new(usize::MAX) };
+    static WALK_LOW: Cell<usize> = const { Cell::new(usize::MAX) };
 }
 
-/// Whether the stack has `RED_ZONE` bytes left, its address of that kept for the next calls.
+/// Whether the stack has less than `WALK_ZONE` bytes left: a walk over a program's tree then
+/// goes on with the level it is at `on_new_stack`, so no depth of nesting overflows it.
+#[inline(always)]
+pub fn stack_low() -> bool {
+    low(&WALK_LOW, WALK_ZONE)
+}
+
+/// `f` one level deeper in a walk over a program's tree, on a new stack where this one runs low.
+#[inline(always)]
+pub fn deep<R>(f: impl FnOnce() -> R) -> R {
+    match stack_low() {
+        true => on_new_stack(f),
+        false => f(),
+    }
+}
+
+/// `f`, code of a run nested in the code that runs it, on a new stack where this one has less
+/// than `RED_ZONE` left, as a call one level deeper.
+#[inline(always)]
+pub(crate) fn nested<R>(f: impl FnOnce() -> R) -> R {
+    match !past(&RUN_LOW) || stack_left(&RUN_LOW, RED_ZONE) {
+        true => f(),
+        false => on_new_stack(f),
+    }
+}
+
+/// Whether the stack has less than `RED_ZONE` bytes left: code of a run that recurses once per
+/// level of a value then goes on `on_new_stack`.
+#[inline(always)]
+pub(crate) fn run_low() -> bool {
+    low(&RUN_LOW, RED_ZONE)
+}
+
+/// Whether the stack has less than `zone` bytes left, the address above which it has them kept
+/// in `low`.
+#[inline(always)]
+fn low(low: &'static LocalKey<Cell<usize>>, zone: usize) -> bool {
+    past(low) && !stack_left(low, zone)
+}
+
+/// Whether the stack is at or past the address `low` keeps.
+#[inline(always)]
+fn past(low: &'static LocalKey<Cell<usize>>) -> bool {
+    let here = 0u8;
+    std::ptr::from_ref(&here).addr() <= low.with(Cell::get)
+}
+
+/// Drops `t` on a new stack where this one runs low, `empty()` left in its place: a part of a
+/// program's tree or of a value, whose drop goes on to its parts.
+#[inline(always)]
+pub(crate) fn drop_deep<T>(t: &mut T, empty: fn() -> T) {
+    if past(&WALK_LOW) {
+        drop_low(t, empty);
+    }
+}
+
 #[cold]
 #[inline(never)]
-fn stack_left() -> bool {
+fn drop_low<T>(t: &mut T, empty: fn() -> T) {
+    if !stack_left(&WALK_LOW, WALK_ZONE) {
+        let t = std::mem::replace(t, empty());
+        on_new_stack(|| drop(t));
+    }
+}
+
+/// `f` on a new stack of `STACK_SEGMENT` bytes.
+#[cold]
+#[inline(never)]
+pub fn on_new_stack<R>(f: impl FnOnce() -> R) -> R {
+    let saved = (RUN_LOW.with(|l| l.replace(usize::MAX)), WALK_LOW.with(|l| l.replace(usize::MAX)));
+    let r = stacker::grow(STACK_SEGMENT, f);
+    RUN_LOW.with(|l| l.set(saved.0));
+    WALK_LOW.with(|l| l.set(saved.1));
+    r
+}
+
+/// Whether the stack has `zone` bytes left, the address above which it has them kept in `low`.
+#[cold]
+#[inline(never)]
+fn stack_left(low: &'static LocalKey<Cell<usize>>, zone: usize) -> bool {
     let here = 0u8;
     let at = std::ptr::from_ref(&here).addr();
     match stacker::remaining_stack() {
-        Some(left) if left >= RED_ZONE => {
-            STACK_LOW.with(|l| l.set(at - (left - RED_ZONE)));
+        Some(left) if left >= zone => {
+            low.with(|l| l.set(at - (left - zone)));
             true
         }
         _ => false,
@@ -566,6 +682,9 @@ pub(crate) enum StepKind {
 }
 
 pub(crate) fn step_kind(p: &Pipe) -> StepKind {
+    if stack_low() {
+        return on_new_stack(|| step_kind(p));
+    }
     match p {
         _ if super::ast::passes_on(p) => StepKind::Nothing,
         Pipe::Seq(ps) if ps.iter().all(|q| step_kind(q) == StepKind::Nothing) => StepKind::Nothing,
@@ -601,6 +720,9 @@ pub(crate) fn values_done(params: &[super::types::Param], args: &[Pipe]) -> bool
 /// the parameters it reads, by position; inside the body of an `@inline` call too, which shares
 /// the run.
 pub(crate) fn reads(p: &Pipe, names: &mut Vec<Name>, params: &mut Vec<usize>) {
+    if stack_low() {
+        return on_new_stack(|| reads(p, names, params));
+    }
     let mut all = |ps: &[Pipe]| ps.iter().for_each(|q| reads(q, names, params));
     match p {
         Pipe::Name(n) if *n == super::ast::given() => {}
@@ -645,6 +767,9 @@ pub(crate) fn reads(p: &Pipe, names: &mut Vec<Name>, params: &mut Vec<usize>) {
 
 /// Whether `p` reads no name `reads` gives that is not in `bound`, and no parameter.
 pub(crate) fn reads_none(p: &Pipe, bound: &mut Vec<Name>) -> bool {
+    if stack_low() {
+        return on_new_stack(|| reads_none(p, bound));
+    }
     match p {
         Pipe::Name(n) if *n == super::ast::given() => true,
         Pipe::Name(n) | Pipe::Var(Slot::Local(n, _)) => bound.contains(n),

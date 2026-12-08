@@ -14,6 +14,14 @@ pub(crate) struct Syn<'t> {
     pub(crate) at: usize,
 }
 
+impl Drop for Syn<'_> {
+    fn drop(&mut self) {
+        if !matches!(self.node, Node::Num(_) | Node::Str(_) | Node::Name(_)) {
+            crate::eval::drop_deep(&mut self.node, || Node::Name(Sym::EMPTY));
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) enum Node<'t> {
     Num(super::lexer::Number<'t>),
@@ -121,6 +129,9 @@ impl<'t> Pipeline<'t> {
 impl<'t> Syn<'t> {
     /// The names the assignments in it bind, at any depth.
     pub(crate) fn assigned(&self, out: &mut Vec<Sym>) {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.assigned(out));
+        }
         match &self.node {
             Node::Assign(lhs, rhs) => {
                 match lhs {
@@ -144,6 +155,9 @@ impl<'t> Syn<'t> {
     /// The item as an error writes it: a name or a literal as written, an operator's call with
     /// its operands, `(...)` for anything in parentheses.
     pub(crate) fn text(&self) -> String {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.text());
+        }
         match &self.node {
             Node::Name(n) => n.to_string(),
             Node::Num(n) => n.written.to_string(),

@@ -140,6 +140,9 @@ pub(crate) fn check_defaults(defs: &[Arc<super::defs::Def>]) -> Result<(), Strin
 /// Whether `t` is the type `pat` of an alias of one parameter, `x` the type that parameter
 /// stands for.
 fn holds(pat: &Ty, t: &Ty, x: &mut Option<Ty>) -> bool {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| holds(pat, t, x));
+    }
     match (pat, t) {
         (Ty::Var(0), t) => match x {
             Some(u) => u == t,
@@ -283,6 +286,9 @@ pub fn opt_ids() -> (Sym, Sym) {
 /// Whether a value of `t` can be made of finitely many tags, a reference to the sum `depth`
 /// `Rec`s out taken as none.
 fn inhabited(t: &Ty, depth: u32) -> bool {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| inhabited(t, depth));
+    }
     match t {
         Ty::RecVar(k) => *k != depth,
         Ty::Tuple(ts) => ts.iter().all(|t| inhabited(t, depth)),
@@ -329,8 +335,8 @@ pub(crate) fn item(item: &str, defs: &Defs, registered: bool) -> Result<Vec<Arc<
         None if e.starts_with("unknown type") => format!("{e} in {}", super::source::shown(item)),
         _ => e,
     })?;
-    let sum = match ty {
-        Ty::Sum(s) => s,
+    let sum = match &ty {
+        Ty::Sum(s) => s.clone(),
         _ if recursive => return Err(format!("{name} refers to itself outside a sum: {}", super::source::shown(item))),
         t => return Err(format!("a type alias names a sum <...>; {t} is no sum")),
     };
@@ -373,7 +379,7 @@ pub(crate) fn item(item: &str, defs: &Defs, registered: bool) -> Result<Vec<Arc<
         let some = carries.is_some();
         let key = format!("tag {t} {sig:?}");
         let ctor = super::builtins::made(key, sig, || match some {
-            true => Impl::native(move |_, x: Last| Ok(Value::Sum(id, Some(Rc::new(x.value()))))),
+            true => Impl::native(move |_, x: Last| Ok(Value::Sum(id, Some(Rc::new(x.value().into()))))),
             false => Impl::native(move |_, _| Ok(Value::Sum(id, None))),
         }, true);
         derived.push((id, carries.clone()));

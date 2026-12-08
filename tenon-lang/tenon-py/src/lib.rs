@@ -46,6 +46,9 @@ fn tenon_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
 
 /// `v`, a value of the type `t` where it is known, as a Python value.
 fn to_py(py: Python<'_>, v: &Value, t: Option<&Ty>) -> PyResult<Py<PyAny>> {
+    if tenon_lang::rt::stack_low() {
+        return tenon_lang::rt::on_new_stack(|| to_py(py, v, t));
+    }
     Ok(match v {
         Value::Word(n) if signed(t) => (*n as i64).into_pyobject(py)?.into_any().unbind(),
         Value::Word(n) => n.into_pyobject(py)?.into_any().unbind(),

@@ -53,6 +53,24 @@ pub enum Pipe {
     Choice(std::sync::Arc<Choice>),
 }
 
+impl Drop for Pipe {
+    fn drop(&mut self) {
+        if !matches!(self, Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_)) {
+            crate::eval::drop_deep(self, || Pipe::Var(Slot::Global(0)));
+        }
+    }
+}
+
+impl Pipe {
+    /// The steps of a sequence, or the term alone.
+    pub(crate) fn into_steps(mut self) -> Vec<Pipe> {
+        match &mut self {
+            Pipe::Seq(ps) => std::mem::take(ps),
+            _ => vec![self],
+        }
+    }
+}
+
 /// A literal as written (`0x1f`, `3u8`, `"abc"`), with its type.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Lit {
@@ -926,6 +944,9 @@ impl Pipe {
     /// Whether this gives one element of a list or none (`(main r)`, `(index i r)`, `main`):
     /// steps whose last takes `[X]` and gives `X?`.
     pub fn picks(&self) -> bool {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.picks());
+        }
         match self {
             Pipe::App(Fun::Builtin(b), _) => {
                 let x = b.sig.last.as_ref().and_then(|i| i.ty.elem());
@@ -974,6 +995,8 @@ impl Pipe {
     /// pipeline arguments of a call (not the body it calls).
     pub fn each<'p>(&'p self, f: &mut dyn FnMut(&'p Pipe)) {
         match self {
+            Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) | Pipe::FnValue(_) => {}
+            _ if crate::eval::stack_low() => crate::eval::on_new_stack(|| self.each(f)),
             Pipe::App(fun, args) => {
                 for (i, a) in args.iter().enumerate() {
                     match fun.param_ty(args, i) {
@@ -994,13 +1017,15 @@ impl Pipe {
                 }
             },
             Pipe::Choice(c) => c.readings.iter().flatten().for_each(f),
-            Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) | Pipe::FnValue(_) => {}
         }
     }
 
     /// `each` for the value argument `self`: a sequence's steps before the last are pipelines,
     /// the last is read as a value argument again.
     fn each_in_expr<'p>(&'p self, f: &mut dyn FnMut(&'p Pipe)) {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.each_in_expr(f));
+        }
         match self {
             Pipe::Seq(ps) => {
                 let (e, steps) = ps.split_last().expect("a sequence has a last step");
@@ -1047,6 +1072,9 @@ pub(crate) fn value_name(p: &Pipe) -> Option<String> {
 
 /// Whether `p` gives what it gives whatever it is given: it starts with a value.
 pub fn starts_with_value(p: &Pipe) -> bool {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| starts_with_value(p));
+    }
     match p {
         p if value_name(p).is_some() => true,
         Pipe::Lit(_) | Pipe::Var(Slot::Global(_)) => true,
@@ -1064,6 +1092,9 @@ pub fn starts_with_value(p: &Pipe) -> bool {
 /// of a function that gives a tuple, or a sequence that ends in one; `None` for anything else,
 /// whose type the check gives.
 pub fn value_ty(p: &Pipe) -> Option<Ty> {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| value_ty(p));
+    }
     match p {
         Pipe::Tuple(ps, _) => Some(Ty::Tuple(ps.iter().map(|(_, t)| t.clone()).collect())),
         Pipe::App(Fun::Def(c), _) => c.def.gives().cloned(),
@@ -1114,6 +1145,9 @@ fn gives_nothing(f: &Fun) -> bool {
 /// The function without a result the step `p` calls where `p` gives no value of its own (a
 /// call of it, or steps that are all such), for errors; `None` where it gives one.
 pub(crate) fn no_value_of(p: &Pipe) -> Option<String> {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| no_value_of(p));
+    }
     match p {
         Pipe::App(Fun::Builtin(b), args) if b.sig.gives_nothing() && !args.cell.unfilled() => Some(b.shown()),
         Pipe::App(Fun::Def(c), args) if c.def.sig.gives_nothing() && !args.cell.unfilled() => Some(c.def.shown()),
@@ -1139,6 +1173,9 @@ pub(crate) const ATOM: u8 = 10;
 /// `e` where an operand of level `need` stands: in parentheses where it is a call of an operator
 /// of a lower level, as the declarations seen here give them (`Space::fixity`).
 pub(crate) fn show_expr(e: &Pipe, need: u8) -> String {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| show_expr(e, need));
+    }
     use super::names::Assoc;
     let (s, prec) = match e {
         Pipe::Lit(l) => (l.written().to_string(), ATOM),
@@ -1193,6 +1230,9 @@ pub(crate) fn piped(e: &Pipe) -> Option<String> {
 
 /// `e` as an argument of a form.
 fn show_arg(e: &Pipe) -> String {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| show_arg(e));
+    }
     match op_of(e) {
         Some((m, n, [x])) if super::lexer::is_prefix(&n) => format!("{}{}", super::names::shown(m, n), show_arg(x)),
         _ => show_expr(e, ATOM),
@@ -1267,6 +1307,9 @@ fn show_call_arg(a: &Pipe, p: &Param) -> String {
 
 /// `p` in Tenon, on one line.
 pub fn show(p: &Pipe) -> String {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| show(p));
+    }
     let stages = |ps: &[Pipe]| ps.iter().map(stage).collect::<Vec<_>>();
     match p {
         p if is_op(p) => show_expr(p, 0),
@@ -1360,6 +1403,9 @@ pub(crate) const WIDTH: usize = 100;
 /// `p` in Tenon over several lines from the column `indent`, each at most about `WIDTH` wide,
 /// nested pipelines indented.
 pub(crate) fn pretty_at(p: &Pipe, indent: usize) -> String {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| pretty_at(p, indent));
+    }
     let one = show(p);
     if indent + one.len() <= WIDTH {
         return one;

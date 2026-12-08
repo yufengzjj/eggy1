@@ -152,7 +152,7 @@ mod tests {
         let p = read(&text).unwrap();
         assert_eq!([after_entry(&p, "many_g0"), after_entry(&p, "many_g150"), after_entry(&p, "many_g299")], [0, 150, 299]);
         let prepass = "mba.prepass_steps";
-        let r = crate::builtin_passes::with_fns_in(&p, [prepass, prepass], |s| s[0].call(Value::Seq(std::rc::Rc::new(vec![x()])))).unwrap().into_elems();
+        let r = crate::builtin_passes::with_fns_in(&p, [prepass, prepass], |s| s[0].call(Value::Seq(std::rc::Rc::new(vec![x()].into())))).unwrap().into_elems();
         assert_eq!(crate::cand::Cand::from_ref(&r[0]).term().to_string(), crate::cand::Cand::from_ref(&x()).term().to_string());
     }
 

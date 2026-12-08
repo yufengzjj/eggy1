@@ -10,6 +10,8 @@ use super::sym::Sym;
 use std::rc::Rc;
 use std::sync::Arc;
 
+pub use super::eval::{on_new_stack, stack_low};
+
 /// `f` as a program's run: its output going where `options` say, the calls no deeper than
 /// its `max_depth`.
 pub fn run<R>(options: &Options, f: impl FnOnce(&Cx) -> Result<R, Error>) -> Result<R, Error> {
@@ -395,6 +397,15 @@ impl<T: Same> Same for Rc<T> {
     }
 }
 
+impl<T: Same> Same for Carried<T> {
+    fn same(&self, o: &Carried<T>) -> bool {
+        if stack_low() {
+            return on_new_stack(|| self.same(o));
+        }
+        (**self).same(o)
+    }
+}
+
 impl<A, B> Same for FnVal<A, B> {
     fn same(&self, _: &FnVal<A, B>) -> bool {
         false
@@ -684,7 +695,7 @@ impl<T: super::value::Foreign + Clone> Conv for T {
 
 impl<T: Conv> Conv for Vec<T> {
     fn value(&self) -> super::eval::Value {
-        super::eval::Value::Seq(Rc::new(self.iter().map(Conv::value).collect()))
+        super::eval::Value::Seq(Rc::new(self.iter().map(Conv::value).collect::<Vec<_>>().into()))
     }
     fn of(v: &super::eval::Value) -> Vec<T> {
         v.elems().iter().map(T::of).collect()
@@ -709,11 +720,26 @@ impl<T: Conv> Conv for Rc<T> {
     }
 }
 
+impl<T: Conv> Conv for Carried<T> {
+    fn value(&self) -> super::eval::Value {
+        if stack_low() {
+            return on_new_stack(|| self.value());
+        }
+        (**self).value()
+    }
+    fn of(v: &super::eval::Value) -> Carried<T> {
+        if stack_low() {
+            return on_new_stack(|| Carried::of(v));
+        }
+        Carried::new(T::of(v))
+    }
+}
+
 macro_rules! conv_tuples {
     ($(($($a:ident $k:tt),*)),*) => {$(
         impl<$($a: Conv),*> Conv for ($($a,)*) {
             fn value(&self) -> super::eval::Value {
-                super::eval::Value::Tuple(Rc::new(vec![$(self.$k.value()),*]))
+                super::eval::Value::Tuple(Rc::new(vec![$(self.$k.value()),*].into()))
             }
             fn of(v: &super::eval::Value) -> Self {
                 match v {
@@ -739,15 +765,55 @@ conv_tuples!(
     (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5, A6 6, A7 7, A8 8, A9 9, A10 10, A11 11)
 );
 
+/// What a value of a compiled sum carries, shared: dropped on a new stack where this one runs
+/// low, so no depth of nesting of a value overflows it.
+pub struct Carried<T>(Option<Rc<T>>);
+
+impl<T> Carried<T> {
+    pub fn new(t: T) -> Carried<T> {
+        Carried(Some(Rc::new(t)))
+    }
+
+    /// What it carries, taken where no other value shares it, else a copy.
+    pub fn into_inner(mut self) -> T
+    where
+        T: Clone,
+    {
+        Rc::unwrap_or_clone(self.0.take().expect("a carried value is dropped only once"))
+    }
+}
+
+impl<T> Clone for Carried<T> {
+    fn clone(&self) -> Carried<T> {
+        Carried(self.0.clone())
+    }
+}
+
+impl<T> std::ops::Deref for Carried<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        self.0.as_deref().expect("a carried value is dropped only once")
+    }
+}
+
+impl<T> Drop for Carried<T> {
+    fn drop(&mut self) {
+        if self.0.as_ref().is_some_and(|r| Rc::strong_count(r) == 1) && stack_low() {
+            let r = self.0.take();
+            on_new_stack(|| drop(r));
+        }
+    }
+}
+
 /// The value of a sum's tag `tag` carrying `carried` (`Conv` of a compiled sum).
 pub fn sum_value(tag: Sym, carried: Option<super::eval::Value>) -> super::eval::Value {
-    super::eval::Value::Sum(tag, carried.map(Rc::new))
+    super::eval::Value::Sum(tag, carried.map(|v| Rc::new(v.into())))
 }
 
 /// The tag of the value of a sum `v` and the value it carries.
 pub fn sum_parts(v: &super::eval::Value) -> (Sym, Option<&super::eval::Value>) {
     match v {
-        super::eval::Value::Sum(t, c) => (*t, c.as_deref()),
+        super::eval::Value::Sum(t, c) => (*t, c.as_deref().map(|v| &**v)),
         _ => unreachable!("a value of a sum, which the check gives"),
     }
 }

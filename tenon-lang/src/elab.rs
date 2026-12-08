@@ -332,7 +332,7 @@ impl<'a> Elab<'a> {
     /// `f` read inside parentheses.
     pub(crate) fn inside<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         let top = std::mem::replace(&mut self.top, false);
-        let r = f(self);
+        let r = crate::eval::deep(|| f(self));
         self.top = top;
         r
     }
@@ -644,6 +644,9 @@ impl<'a> Elab<'a> {
     /// the first call that reads it takes, one the check gives where a step reads it, `None` where
     /// it reads none.
     pub(crate) fn previous_ty(&self, e: &Pipe) -> Option<Ty> {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.previous_ty(e));
+        }
         let previous = |t: &Ty| match t {
             Ty::Fn(a, _) => Some((**a).clone()),
             _ => None,
@@ -859,7 +862,7 @@ impl<'a> Elab<'a> {
                 return Ok(stages);
             }
             match p {
-                Pipe::Seq(ps) if flat && !self.separate => stages.extend(ps),
+                p @ Pipe::Seq(_) if flat && !self.separate => stages.extend(p.into_steps()),
                 p => stages.push(p),
             }
         }
@@ -903,7 +906,7 @@ impl<'a> Elab<'a> {
             if let Pipe::Bind(Slot::Local(n, Holds::Value), _, _) = p {
                 add(*n);
             }
-            p.each(&mut |q| walk(q, add));
+            crate::eval::deep(|| p.each(&mut |q| walk(q, add)));
         }
         let mut found: Vec<Sym> = Vec::new();
         let known = |n: Name| n.is_fresh() || self.value_var(n.base) || self.param(n.base).is_some();
@@ -1534,6 +1537,9 @@ impl<'a> Elab<'a> {
     /// The value `x` written out (`value_step`): a literal, or a call written with an operator;
     /// else the item read as a value of a type the check gives.
     pub(crate) fn expr(&mut self, x: &Syn) -> Result<Pipe, String> {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.expr(x));
+        }
         Ok(match &x.node {
             Node::Ops(parts) => return self.expr(&*arranged(parts, &|at| super::reader::item_text(self.toks, self.src, at))?),
             Node::Applied { sym, prefix: false, operands } => self.infix(*sym, operands)?,
@@ -1712,6 +1718,9 @@ pub(crate) fn written_ty(p: &Pipe) -> Option<Ty> {
 
 /// The last step of `p` that gives a value, or `p`.
 fn last_step(p: &Pipe) -> &Pipe {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| last_step(p));
+    }
     match p {
         Pipe::Seq(ps) => ps.iter().rev().find(|q| !super::ast::passes_on(q)).map_or(p, last_step),
         p => p,
@@ -1721,6 +1730,9 @@ fn last_step(p: &Pipe) -> &Pipe {
 /// The type of the function value the step `p` gives: an application, a call of a `def` that
 /// gives one, or steps that end in one.
 pub(crate) fn gives_fn(p: &Pipe) -> Option<Ty> {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| gives_fn(p));
+    }
     let t = match p {
         Pipe::Apply(a) => a.gives(),
         Pipe::App(Fun::Def(c), _) => c.def.gives().cloned()?,
@@ -1733,6 +1745,9 @@ pub(crate) fn gives_fn(p: &Pipe) -> Option<Ty> {
 /// What the step `p`, which gives a function value, gives, for errors: `f1 got 2 of its 3
 /// arguments, so it gives pipe->[term]`, `(mk 3) gives num->num`.
 pub(crate) fn says_fn(p: &Pipe) -> String {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| says_fn(p));
+    }
     match p {
         Pipe::Seq(ps) => ps.iter().rev().find(|q| !super::ast::passes_on(q)).map_or_else(String::new, says_fn),
         Pipe::Apply(a) if a.unfilled() => format!("{} gives {} here", a.name(), a.gives()),
@@ -1915,7 +1930,7 @@ fn arrange<'t>(parts: &[super::syntax::OpPart<'t>], at: &mut usize, min: u8, bef
             }
             let f = fixity_of(*sym, true)?;
             *at += 1;
-            let x = arrange(parts, at, f.level + 1, before)?;
+            let x = crate::eval::deep(|| arrange(parts, at, f.level + 1, before))?;
             Rc::new(Syn { node: Node::Applied { sym: *sym, prefix: true, operands: vec![x] }, at: *t })
         }
         OpPart::Infix { .. } => unreachable!("an infix operator after an operand"),
@@ -1930,7 +1945,7 @@ fn arrange<'t>(parts: &[super::syntax::OpPart<'t>], at: &mut usize, min: u8, bef
             Assoc::Right => f.level,
             _ => f.level + 1,
         };
-        let rhs = arrange(parts, at, next, before)?;
+        let rhs = crate::eval::deep(|| arrange(parts, at, next, before))?;
         if f.assoc == Assoc::None
             && let Some(OpPart::Infix { sym: o, .. }) = parts.get(*at)
             && fixity_of(*o, false)?.level == f.level

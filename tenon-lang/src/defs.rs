@@ -251,7 +251,7 @@ impl Def {
     pub fn in_ty(&self) -> &Ty {
         match &self.sig.last {
             Some(i) if self.step() => &i.ty,
-            _ => &Ty::Nothing,
+            _ => &super::types::NOTHING,
         }
     }
 
@@ -798,6 +798,9 @@ pub(crate) fn method_definition(s: &str, defs: &Defs, sig: &Sig, inside: &str, u
 /// Whether `got` is `want` with its variables renamed one to one: `vars[k]`, the variable of
 /// `want` the variable `k` of `got` stands for.
 pub(crate) fn same_up_to_vars(want: &Ty, got: &Ty, vars: &mut Vec<Option<u32>>) -> bool {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| same_up_to_vars(want, got, vars));
+    }
     match (want, got) {
         (Ty::Var(w), Ty::Var(g)) => {
             let i = *g as usize;
@@ -1108,11 +1111,7 @@ impl<'a> Read<'a> {
     // A definition again of a function whose body starts from its last parameter names it too.
     let (last, pipe) = match before.as_ref().and_then(|d| d.last) {
         Some(g) if last.is_none() && step && !expr && params.is_empty() => {
-            let rest = match pipe {
-                Pipe::Seq(ps) => ps,
-                q => vec![q],
-            };
-            (Some(g), Pipe::Seq(std::iter::once(list(g.into())).chain(rest).collect()))
+            (Some(g), Pipe::Seq(std::iter::once(list(g.into())).chain(pipe.into_steps()).collect()))
         }
         _ => (last, pipe),
     };
@@ -1134,6 +1133,9 @@ impl Definition {
 
 /// An error for a tuple type with a position that holds no value a tuple holds.
 fn check_tuple(t: &Ty) -> Result<(), String> {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| check_tuple(t));
+    }
     match t.positions() {
         Some(ts) => {
             ts.iter().try_for_each(check_tuple)?;
@@ -1241,10 +1243,7 @@ pub(crate) fn instance(def: &Def, own: &Arc<Pipe>, args: &[Pipe]) -> Result<Arc<
         binds.push(Pipe::Bind(Slot::Local(n, Holds::Value), Arc::new(Pipe::Var(Slot::Param(i, name.into(), Default::default()))), Default::default()));
     }
     let body = s.pipe(own)?;
-    Ok(Arc::new(match body {
-        Pipe::Seq(ps) => Pipe::Seq(binds.into_iter().chain(ps).collect()),
-        b => Pipe::Seq(binds.into_iter().chain([b]).collect()),
-    }))
+    Ok(Arc::new(Pipe::Seq(binds.into_iter().chain(body.into_steps()).collect())))
 }
 
 /// Whether the local name `n` is one an `@inline` call binds its last or a value argument to
@@ -1321,6 +1320,9 @@ impl<'s> Subst<'s> {
 
     /// Whether the copy of `p` puts anything in place.
     fn touches(&self, p: &Pipe) -> bool {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.touches(p));
+        }
         let one = |q: &Pipe| self.touches(q);
         match p {
             Pipe::Name(n) => self.renamed(*n).is_some(),
@@ -1359,6 +1361,9 @@ impl<'s> Subst<'s> {
     }
 
     pub(crate) fn pipe(&self, p: &Pipe) -> Result<Pipe, String> {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.pipe(p));
+        }
         if !self.runs && !self.touches(p) {
             return Ok(p.clone());
         }
@@ -1480,6 +1485,9 @@ impl Settled<'_> {
 
     /// `pipe` of `p`; `None` where it is `p` as it is, which then keeps its nodes.
     fn changed(&self, p: &Pipe) -> Result<Option<Pipe>, String> {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.changed(p));
+        }
         let all = |ps: &[Pipe]| ps.iter().map(|q| self.pipe(q)).collect::<Result<Vec<_>, String>>();
         Ok(Some(match p {
             Pipe::Choice(c) => self.pipe(c.reading(c.pick().unwrap_or(c.default()))?)?,
@@ -1524,6 +1532,9 @@ impl Settled<'_> {
     /// each reading (`ast::Choice`) the one the check picked, or else the one `t` picks; in a
     /// tuple written out, each position's by the type of that position.
     fn arg(&self, a: &Pipe, t: &Ty) -> Result<Pipe, String> {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.arg(a, t));
+        }
         let pick = |c: &super::ast::Choice, t: Option<&Ty>| c.pick().unwrap_or_else(|| t.map_or(c.default(), super::elab::reading_of));
         let (ps, cell) = match a {
             Pipe::Choice(c) if c.on == super::ast::On::Arg => return self.arg(c.reading(pick(c, Some(t)))?, t),
@@ -1623,6 +1634,9 @@ fn reads_once(p: &Pipe, n: Name) -> Option<usize> {
     let mut count = 0;
     let mut once = true;
     fn walk(p: &Pipe, n: Name, in_fn: bool, count: &mut usize, once: &mut bool) {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| walk(p, n, in_fn, count, once));
+        }
         match p {
             Pipe::Var(Slot::Local(m, Holds::Value)) if *m == n => {
                 *count += 1;
@@ -1651,6 +1665,9 @@ fn reads_once(p: &Pipe, n: Name) -> Option<usize> {
 /// else: literals, value variables, global variables, and calls of `@pure` built-ins and
 /// `@inline` functions on such values.
 fn settled(a: &Pipe) -> bool {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| settled(a));
+    }
     match a {
         Pipe::Lit(_) | Pipe::Var(Slot::Local(_, Holds::Value)) | Pipe::Var(Slot::Global(_)) => true,
         Pipe::App(Fun::Builtin(b), args) => b.sig.pure && args.iter().all(settled),
@@ -1674,6 +1691,9 @@ fn names(p: &Pipe, n: Name, reads: bool) -> bool {
 /// Whether `f` holds for `p` or a term inside it; with `bodies` also inside the bodies of the
 /// `@inline` calls, which run in the same run.
 pub(crate) fn any(p: &Pipe, bodies: bool, f: &mut dyn FnMut(&Pipe) -> bool) -> bool {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| any(p, bodies, f));
+    }
     if f(p) {
         return true;
     }
@@ -1703,6 +1723,9 @@ fn any_of<'p>(mut ps: impl Iterator<Item = &'p Pipe>, bodies: bool, f: &mut dyn 
 
 /// Whether the value `e` runs steps: a pipeline other than a variable inside it.
 pub fn has_steps(e: &Pipe) -> bool {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| has_steps(e));
+    }
     let list = |p: &Pipe| matches!(p, Pipe::Var(Slot::Local(_, Holds::Value)));
     match e {
         Pipe::Seq(ps) => !matches!(&ps[..ps.len() - 1], [g] if list(g)) || has_steps(&ps[ps.len() - 1]),

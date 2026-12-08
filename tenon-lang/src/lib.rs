@@ -50,7 +50,7 @@ pub(crate) mod warn;
 
 pub use builtins::{Builtin, NativeFn, Typed};
 pub use error::Error;
-pub use eval::{Cx, Value};
+pub use eval::{Cx, Inner, Value};
 pub use fun::{Fun, NativeCall};
 pub use lexer::quoted;
 pub use program::Compiled;

@@ -71,6 +71,9 @@ pub(crate) fn tail_builtin(b: &BuiltinRef, args: &Args) -> bool {
 
 /// Whether `p` may call `d` in tail position.
 pub(crate) fn calls_itself(p: &Pipe, d: &Def) -> bool {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| calls_itself(p, d));
+    }
     match p {
         Pipe::Seq(ps) => ps.last().is_some_and(|q| calls_itself(q, d)),
         Pipe::Choice(c) => matches!(c.pick().map(|k| c.reading(k)), Some(Ok(q)) if calls_itself(q, d)),
@@ -135,6 +138,9 @@ impl Holes<'_> {
 // A junction or conversion runs as a call of a `def`, which scopes its own body, or of a
 // built-in given the site as a step: only the site's arguments may bind here.
 fn binds_in(p: &Pipe, inside: &Inside, holes: &Holes) -> bool {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| binds_in(p, inside, holes));
+    }
     let binds = |q: &Pipe| binds_in(q, inside, holes);
     match p {
         Pipe::Bind(Slot::Global(_), ..) => true,

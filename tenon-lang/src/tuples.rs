@@ -222,6 +222,9 @@ impl<'a> Elab<'a> {
     /// Gives the parameters written alone in positions of the tuple `e` of type `have`
     /// (`some_value` in `have`) the types `want` has there.
     pub(crate) fn fill_holes(&mut self, e: &Pipe, have: &Ty, want: &Ty) {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.fill_holes(e, have, want));
+        }
         match (have, want, e) {
             (Ty::Var(ELEM), w, Pipe::Var(Slot::Param(_, n, _))) => {
                 let _ = self.use_param(n.base, w.clone());
@@ -242,6 +245,9 @@ impl<'a> Elab<'a> {
     }
 
     pub(crate) fn tuple_reads(&self, p: &Pipe) -> bool {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.tuple_reads(p));
+        }
         match p {
             Pipe::Tuple(ps, _) => ps.iter().any(|(q, t)| match t {
                 Ty::Var(ELEM) => match q {
@@ -271,6 +277,9 @@ impl<'a> Elab<'a> {
 /// The body `p` of a definition with the parameters written alone in positions of its tuples
 /// (`holes`) read by the types `params` now have, as the run reads each position.
 pub(crate) fn fill(p: &Pipe, params: &[super::infer::ParamUse]) -> Pipe {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| fill(p, params));
+    }
     let all = |ps: &[Pipe]| ps.iter().map(|q| fill(q, params)).collect::<Vec<_>>();
     match p {
         Pipe::Tuple(ps, cell) => Pipe::Tuple(

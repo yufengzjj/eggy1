@@ -139,6 +139,9 @@ impl Lint<'_> {
     }
 
     fn block(&self, b: &Block, defined: &mut BTreeSet<LocalId>, loops: &mut bool, scope: Scope) -> R {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.block(b, defined, loops, scope));
+        }
         let mut after: Vec<BTreeSet<LocalId>> = Vec::new();
         if self.p.stage == Stage::Owned {
             let mut later = BTreeSet::new();
@@ -202,7 +205,8 @@ impl Lint<'_> {
             }
             StmtKind::Unpack(ls, a) => {
                 self.use_atom(a, defined)?;
-                let Ty::Tuple(ts) = self.atom_ty(a) else { return Err("unpack of no tuple".into()) };
+                let t = self.atom_ty(a);
+                let Ty::Tuple(ts) = &t else { return Err("unpack of no tuple".into()) };
                 if ts.len() != ls.len() {
                     return Err("unpack of a tuple of another size".into());
                 }
@@ -502,6 +506,9 @@ enum Scope {
 }
 
 fn concrete_dict(d: &DictExpr) -> R {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| concrete_dict(d));
+    }
     match d {
         DictExpr::Param(_) => Err("a dictionary parameter after mono".into()),
         DictExpr::Impl { subs, .. } | DictExpr::Tuple { subs, .. } => subs.iter().try_for_each(concrete_dict),
@@ -510,6 +517,9 @@ fn concrete_dict(d: &DictExpr) -> R {
 
 /// Whether `a` and `b` agree; before `mono` a variable past the signature's agrees with any type.
 fn agree(a: &Ty, b: &Ty, mono: bool) -> bool {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| agree(a, b, mono));
+    }
     match (a, b) {
         (Ty::Var(k), _) | (_, Ty::Var(k)) if !mono && *k >= FREE - 64 => true,
         (Ty::Var(x), Ty::Var(y)) => x == y,
@@ -536,6 +546,9 @@ fn agree(a: &Ty, b: &Ty, mono: bool) -> bool {
 }
 
 fn contains_rec(t: &Ty) -> bool {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| contains_rec(t));
+    }
     match t {
         Ty::RecVar(_) | Ty::Rec(_) => true,
         Ty::Fn(a, b) => contains_rec(a) || contains_rec(b),

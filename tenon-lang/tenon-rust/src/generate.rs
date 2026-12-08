@@ -291,6 +291,9 @@ impl<'p> Gen<'p> {
     }
 
     fn render(&mut self, g: &Shapes, n: usize) -> R<String> {
+        if tenon_lang::rt::stack_low() {
+            return tenon_lang::rt::on_new_stack(|| self.render(g, n));
+        }
         Ok(match &g.nodes[n] {
             Node::Nothing => "()".into(),
             Node::Foreign(t, ks) => {
@@ -340,7 +343,7 @@ impl<'p> Gen<'p> {
                         }
                         Some(c) => {
                             let ct = self.render(g, *c)?;
-                            writeln!(def, "    V{k}(Rc<{ct}>),").unwrap();
+                            writeln!(def, "    V{k}(rt::Carried<{ct}>),").unwrap();
                             writeln!(same, "            ({name}::V{k}(a), {name}::V{k}(b)) => rt::Same::same(a, b),").unwrap();
                         }
                     }
@@ -366,20 +369,20 @@ impl<'p> Gen<'p> {
                         def,
                         "static {name}_TAGS: rt::Tags<{}> = rt::Tags::new([{}]);
 
-impl rt::Conv for {name} {{
-    fn value(&self) -> tenon_lang::Value {{
+    impl rt::Conv for {name} {{
+        fn value(&self) -> tenon_lang::Value {{
         match self {{
-{value}        }}
-    }}
-    fn of(v: &tenon_lang::Value) -> {name} {{
+    {value}        }}
+        }}
+        fn of(v: &tenon_lang::Value) -> {name} {{
         let (t, c) = rt::sum_parts(v);
         match ({name}_TAGS.at(t), c) {{
-{of}            _ => unreachable!(\"a value of the sum, which the check gives\"),
+    {of}            _ => unreachable!(\"a value of the sum, which the check gives\"),
+        }}
         }}
     }}
-}}
 
-",
+    ",
                         tags.len(),
                         names.join(", ")
                     )
@@ -414,7 +417,17 @@ impl rt::Conv for {name} {{
     fn drain_dicts(&mut self) -> R<()> {
         while let Some((m, t, n)) = self.dict_queue.pop() {
             let rt = self.rty(&t)?;
-            let body = self.dict_body(m, &t)?;
+            let mut body = self.dict_body(m, &t)?;
+            if sum_of(&t).is_some() {
+                let call = match m {
+                    Dm::Show => format!("{n}(cx, x)"),
+                    _ => format!("{n}(cx, a, b)"),
+                };
+                body = format!("    if rt::stack_low() {{
+        return rt::on_new_stack(|| {call});
+    }}
+{body}");
+            }
             let text = match m {
                 Dm::Eq | Dm::Lt | Dm::Le => format!("fn {n}(cx: &Cx, a: &{rt}, b: &{rt}) -> Result<bool, Error> {{\n{body}\n}}\n\n"),
                 Dm::Show => format!("fn {n}(cx: &Cx, x: &{rt}) -> Result<String, Error> {{\n{body}\n}}\n\n"),
@@ -777,6 +790,9 @@ impl<'f> Fc<'f> {
     /// `@tail` parameter takes it, or `Frozen` where a function takes it or a function value
     /// copies it.
     fn closures(&mut self, b: &'f Block) {
+        if tenon_lang::rt::stack_low() {
+            return tenon_lang::rt::on_new_stack(|| self.closures(b));
+        }
         let mut uses: HashMap<LocalId, Vec<Use>> = HashMap::new();
         let mut inner: HashMap<LocalId, Vec<LocalId>> = HashMap::new();
         collect_uses(b, &mut uses, &mut inner);
@@ -1008,6 +1024,9 @@ impl<'f> Fc<'f> {
 
     /// The statements of `b` and the expression of its value.
     fn block_parts(&mut self, g: &mut Gen, b: &'f Block) -> R<(String, String)> {
+        if tenon_lang::rt::stack_low() {
+            return tenon_lang::rt::on_new_stack(|| self.block_parts(g, b));
+        }
         let mut out = String::new();
         for s in &b.stmts {
             self.stmt(g, s, &mut out)?;
@@ -1034,6 +1053,9 @@ impl<'f> Fc<'f> {
     }
 
     fn stmt(&mut self, g: &mut Gen, s: &'f Stmt, out: &mut String) -> R<()> {
+        if tenon_lang::rt::stack_low() {
+            return tenon_lang::rt::on_new_stack(|| self.stmt(g, s, out));
+        }
         self.moves = s.moves.clone();
         self.uses.clear();
         count_atoms(s, &mut self.uses);
@@ -1135,7 +1157,7 @@ impl<'f> Fc<'f> {
                         let s = sum_of(&tt).ok_or("a tag of no sum")?;
                         let k = s.tags.iter().position(|(n, _)| **n == *t.name).ok_or("a tag the sum lacks")?;
                         match &t.value {
-                            Some(v) => format!("{name}::V{k}(Rc::new({}))", self.read(g, v)?),
+                            Some(v) => format!("{name}::V{k}(rt::Carried::new({}))", self.read(g, v)?),
                             None => format!("{name}::V{k}"),
                         }
                     }
@@ -1211,7 +1233,7 @@ impl<'f> Fc<'f> {
                         let name = g.rty(out)?;
                         let s = sum_of(out).ok_or_else(|| format!("the built-in {} without a Rust function", callee.name))?;
                         let k = s.tags.iter().position(|(n, c)| **n == *tag && c.is_some()).ok_or_else(|| format!("the built-in {} without a Rust function", callee.name))?;
-                        Ok(format!("{name}::V{k}(Rc::new({v}))"))
+                        Ok(format!("{name}::V{k}(rt::Carried::new({v}))"))
                     }
                 }
             }
@@ -1553,7 +1575,7 @@ impl<'f> Fc<'f> {
                 (Form::Carried, Some(l)) => {
                     let v = match (moved, opt) {
                         (true, true) => "p".to_string(),
-                        (true, false) => "Rc::unwrap_or_clone(p)".to_string(),
+                        (true, false) => "rt::Carried::into_inner(p)".to_string(),
                         (false, true) => "p.clone()".to_string(),
                         (false, false) => "(**p).clone()".to_string(),
                     };
@@ -1917,6 +1939,9 @@ enum HostLast {
 /// The value parameter of a host function made of the compiled value of type `t` the reference
 /// `r` reads: a tuple's positions each made one (`rt::Pass`).
 fn pass_expr(t: &Ty, r: &str) -> String {
+    if tenon_lang::rt::stack_low() {
+        return tenon_lang::rt::on_new_stack(|| pass_expr(t, r));
+    }
     match t {
         Ty::Tuple(ts) => {
             let parts: Vec<String> = (0..ts.len()).map(|k| pass_expr(&ts[k], &format!("&t.{k}"))).collect();
@@ -1930,6 +1955,9 @@ fn pass_expr(t: &Ty, r: &str) -> String {
 /// The compiled value of type `t` of the host function's result `e`: a tuple's positions each
 /// made one (`rt::Back`).
 fn back_expr(t: &Ty, e: &str) -> String {
+    if tenon_lang::rt::stack_low() {
+        return tenon_lang::rt::on_new_stack(|| back_expr(t, e));
+    }
     match t {
         Ty::Tuple(ts) => {
             let parts: Vec<String> = ts.iter().enumerate().map(|(k, x)| back_expr(x, &format!("r.{k}"))).collect();
@@ -1942,6 +1970,9 @@ fn back_expr(t: &Ty, e: &str) -> String {
 
 /// Whether `t` names a type variable.
 fn has_vars(t: &Ty) -> bool {
+    if tenon_lang::rt::stack_low() {
+        return tenon_lang::rt::on_new_stack(|| has_vars(t));
+    }
     match t {
         Ty::Var(_) => true,
         Ty::Foreign(_, ts) | Ty::Tuple(ts) => ts.iter().any(has_vars),
@@ -1969,6 +2000,9 @@ enum Use {
 /// but a by-reference closure's call of another stays a call, the closures it calls so recorded
 /// in `inner`.
 fn collect_uses(b: &Block, out: &mut HashMap<LocalId, Vec<Use>>, inner: &mut HashMap<LocalId, Vec<LocalId>>) {
+    if tenon_lang::rt::stack_low() {
+        return tenon_lang::rt::on_new_stack(|| collect_uses(b, out, inner));
+    }
     let add = |a: &Atom, u: Use, out: &mut HashMap<LocalId, Vec<Use>>| {
         if let Atom::Local(l) = a {
             out.entry(*l).or_default().push(u);
@@ -2030,6 +2064,9 @@ fn collect_uses(b: &Block, out: &mut HashMap<LocalId, Vec<Use>>, inner: &mut Has
 
 /// `b` and the blocks inside it.
 fn all_blocks<'f>(b: &'f Block, out: &mut Vec<&'f Block>) {
+    if tenon_lang::rt::stack_low() {
+        return tenon_lang::rt::on_new_stack(|| all_blocks(b, out));
+    }
     out.push(b);
     for s in &b.stmts {
         if let StmtKind::Let(_, r) | StmtKind::Do(r) = &s.kind {
@@ -2042,6 +2079,9 @@ fn all_blocks<'f>(b: &'f Block, out: &mut Vec<&'f Block>) {
 
 /// The closures `b` binds, inside its blocks too.
 fn walk_closures<'f>(b: &'f Block, out: &mut Vec<(LocalId, &'f Closure)>) {
+    if tenon_lang::rt::stack_low() {
+        return tenon_lang::rt::on_new_stack(|| walk_closures(b, out));
+    }
     for s in &b.stmts {
         if let StmtKind::Let(l, Rhs::Closure(c)) = &s.kind {
             out.push((*l, c));
@@ -2134,6 +2174,9 @@ fn cycles(p: &Program) -> Vec<HashSet<FnId>> {
 
 /// The functions `b` calls, inside its blocks too, self tail calls left out.
 fn calls_in(b: &Block, out: &mut HashSet<FnId>) {
+    if tenon_lang::rt::stack_low() {
+        return tenon_lang::rt::on_new_stack(|| calls_in(b, out));
+    }
     for s in &b.stmts {
         if let StmtKind::Let(_, r) | StmtKind::Do(r) = &s.kind {
             if let Rhs::Call(c) = r
@@ -2151,6 +2194,9 @@ fn calls_in(b: &Block, out: &mut HashSet<FnId>) {
 /// Whether a call of the function `me` in `b` calls it in tail position giving its function
 /// parameter `q`, its `k`-th, an argument other than `q`.
 fn gives_new(b: &Block, me: FnId, k: usize, q: LocalId) -> bool {
+    if tenon_lang::rt::stack_low() {
+        return tenon_lang::rt::on_new_stack(|| gives_new(b, me, k, q));
+    }
     b.stmts.iter().any(|s| match &s.kind {
         StmtKind::Let(_, r) | StmtKind::Do(r) => {
             let here = matches!(r, Rhs::Call(c) if c.f == me && c.tail == Tail::Loop { through: false } && c.args.get(k) != Some(&Atom::Local(q)));
@@ -2167,6 +2213,9 @@ fn stmt_binds(s: &Stmt, l: LocalId) -> bool {
 
 /// Whether `b` binds the local `l`, inside its blocks too.
 fn binds(b: &Block, l: LocalId) -> bool {
+    if tenon_lang::rt::stack_low() {
+        return tenon_lang::rt::on_new_stack(|| binds(b, l));
+    }
     b.stmts.iter().any(|s| match &s.kind {
         StmtKind::Let(x, r) => *x == l || rhs_binds(r, l),
         StmtKind::Do(r) => rhs_binds(r, l),
@@ -2177,6 +2226,9 @@ fn binds(b: &Block, l: LocalId) -> bool {
 
 /// The locals `b` binds, inside its blocks too.
 fn bound_in(b: &Block, out: &mut Vec<LocalId>) {
+    if tenon_lang::rt::stack_low() {
+        return tenon_lang::rt::on_new_stack(|| bound_in(b, out));
+    }
     for s in &b.stmts {
         match &s.kind {
             StmtKind::Let(x, r) => {
@@ -2218,6 +2270,9 @@ fn free_locals(b: &Block, params: &[LocalId]) -> Vec<LocalId> {
 }
 
 fn free_in(b: &Block, bound: &mut HashSet<LocalId>, used: &mut Vec<LocalId>) {
+    if tenon_lang::rt::stack_low() {
+        return tenon_lang::rt::on_new_stack(|| free_in(b, bound, used));
+    }
     let read = |a: &Atom, bound: &HashSet<LocalId>, used: &mut Vec<LocalId>| {
         if let Atom::Local(l) = a
             && !bound.contains(l)
@@ -2301,6 +2356,9 @@ fn unfold(c: &Ty, whole: &Ty) -> Ty {
 }
 
 fn put_rec(t: &Ty, depth: u32, whole: &Ty) -> Ty {
+    if tenon_lang::rt::stack_low() {
+        return tenon_lang::rt::on_new_stack(|| put_rec(t, depth, whole));
+    }
     match t {
         Ty::RecVar(k) if *k == depth => whole.clone(),
         Ty::Rec(s) => Ty::Rec(std::sync::Arc::new(Sum { tags: s.tags.iter().map(|(n, c)| (*n, c.as_ref().map(|c| put_rec(c, depth + 1, whole)))).collect(), hint: s.hint.clone() })),
@@ -2339,6 +2397,9 @@ impl Shapes {
     }
 
     fn build(&mut self, t: &Ty, recs: &mut Vec<usize>) -> R<usize> {
+        if tenon_lang::rt::stack_low() {
+            return tenon_lang::rt::on_new_stack(|| self.build(t, recs));
+        }
         Ok(match t {
             Ty::Returned(x) => self.build(x, recs)?,
             Ty::Nothing => self.add(Node::Nothing),
@@ -2464,6 +2525,9 @@ impl Shapes {
     }
 
     fn key_into(&self, n: usize, seen: &mut HashMap<usize, usize>, out: &mut String) {
+        if tenon_lang::rt::stack_low() {
+            return tenon_lang::rt::on_new_stack(|| self.key_into(n, seen, out));
+        }
         let c = self.class[n];
         if let Some(k) = seen.get(&c) {
             write!(out, "@{k}").unwrap();
@@ -2492,6 +2556,9 @@ fn head_matches(head: &Ty, t: &Ty) -> bool {
 }
 
 fn matches_ty(p: &Ty, t: &Ty, vars: &mut HashMap<u32, Ty>) -> bool {
+    if tenon_lang::rt::stack_low() {
+        return tenon_lang::rt::on_new_stack(|| matches_ty(p, t, vars));
+    }
     match (p, t) {
         (Ty::Var(k), _) => match vars.get(k) {
             Some(x) => x == t,

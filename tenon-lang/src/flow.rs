@@ -78,7 +78,7 @@ pub(crate) fn no_output_note(cx: &Infer) -> String {
 /// Whether messages name `t` by a noun, `a NAME` (`a num`, `a term`): a foreign type without
 /// parameters, which an error for a value given where it is read says the value is not.
 fn noun(cx: &Infer, t: &Ty) -> bool {
-    matches!(cx.resolve(t), Ty::Foreign(_, ts) if ts.is_empty())
+    matches!(&cx.resolve(t), Ty::Foreign(_, ts) if ts.is_empty())
 }
 
 /// `, not a NAME` where `t` is a type `noun` names, else nothing.
@@ -113,12 +113,12 @@ pub(crate) fn unfed(cx: &Infer, a: &Pipe, g: &Ty, start: Option<&str>) -> String
 
 /// A value of type `t`, for messages: `a num`, `a list`, ...
 fn what(cx: &Infer, t: &Ty) -> String {
-    match cx.resolve(t) {
+    match &cx.resolve(t) {
         Ty::Fn(..) => "a function".into(),
         Ty::Nothing => "none".into(),
-        ref t if t.elem().is_some_and(|e| matches!(cx.resolve(e), Ty::Foreign(..) | Ty::Var(_))) => "a list".into(),
+        t if t.elem().is_some_and(|e| matches!(cx.resolve(e), Ty::Foreign(..) | Ty::Var(_))) => "a list".into(),
         Ty::Foreign(e, ts) if ts.is_empty() => format!("a {}", e.name()),
-        t => cx.zonk(&t).to_string(),
+        t => cx.zonk(t).to_string(),
     }
 }
 
@@ -185,6 +185,9 @@ pub(crate) fn fits(have: &Ty, want: &Ty) -> bool {
 /// Whether `a`, where a function is taken, is a function written alone, which is its function
 /// value; not an `@inline` one, whose body is put in place.
 fn bare(a: &Pipe) -> bool {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| bare(a));
+    }
     let given = |args: &[Pipe]| args.iter().all(|q| matches!(q, Pipe::Var(Slot::Given(_))));
     let inline = |f: &Fun| matches!(f, Fun::Def(c) if c.def.inline);
     match a {
@@ -230,6 +233,9 @@ fn def_sig<'c>(cx: &Infer, c: &'c Call) -> (std::borrow::Cow<'c, Sig>, bool) {
 /// What the step `p` gives on a value of type `previous` (`Ty::Nothing` where the step has no
 /// previous output: the top level of a program before a step gives a value).
 pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, previous: &Ty) -> Result<Ty, String> {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| step(cx, p, previous));
+    }
     let t = match p {
         Pipe::Seq(ps) => {
             let mut t = previous.clone();
@@ -402,7 +408,7 @@ fn separate_steps<'a>(cx: &mut Infer<'a>, ps: &'a [Pipe], previous: &Ty) -> Resu
     let mut t = previous.clone();
     let mut flows = false;
     for q in ps {
-        let got = step(cx, q, if flows { &Ty::Nothing } else { &t })?;
+        let got = step(cx, q, if flows { &super::types::NOTHING } else { &t })?;
         if super::eval::step_kind(q) != super::eval::StepKind::Nothing {
             (t, flows) = (got, true);
         } else if !flows {
@@ -738,14 +744,15 @@ fn param_step(cx: &mut Infer, i: usize, previous: &Ty, cell: Cell, at: &Pipe) ->
 /// it has. A parameter without a written type gives variables, which take what they are given
 /// as it is, though another use bound them already.
 fn param_fn(cx: &mut Infer, t: &Ty) -> Result<(Ty, Ty), Ty> {
-    match (t, cx.resolve(t)) {
+    let resolved = cx.resolve(t);
+    match (t, &resolved) {
         (Ty::Var(_), Ty::Var(_) | Ty::Fn(..)) => {
             let (a, r) = (cx.fresh(), cx.fresh());
             cx.unify(t, &Ty::func(a.clone(), r.clone()));
             Ok((a, r))
         }
-        (_, Ty::Fn(a, r)) => Ok(((*a).clone(), (*r).clone())),
-        (_, t) => Err(t),
+        (_, Ty::Fn(a, r)) => Ok(((**a).clone(), (**r).clone())),
+        _ => Err(resolved),
     }
 }
 
@@ -851,10 +858,11 @@ fn case_call<'a>(cx: &mut Infer<'a>, b: &'a BuiltinRef, c: &'a super::sums::Case
         }
     };
     for (i, br) in c.branches.iter().enumerate() {
-        let on = match (br.form, inst.ty(&b.sig.params[i].ty).into_owned()) {
+        let t = inst.ty(&b.sig.params[i].ty).into_owned();
+        let on = match (br.form, &t) {
             (super::sums::Form::Bare, _) => Ty::Nothing,
-            (_, Ty::Fn(a, _)) => (*a).clone(),
-            (_, t) => t,
+            (_, Ty::Fn(a, _)) => (**a).clone(),
+            _ => t,
         };
         let g = step(cx, &args[i], &on)?;
         if !c.nothing && !cx.same_type(&g, &result) {
@@ -936,10 +944,10 @@ fn arg_ty(cx: &mut Infer, decl: &Ty) -> Ty {
 /// unless `t` is a function type: a step on the value it is given where it takes one value
 /// and gives no function, else a function value; `None` while what decides it is not known.
 fn arg_reading(cx: &Infer, t: &Ty) -> Option<usize> {
-    match cx.zonk(t) {
+    match &cx.zonk(t) {
         Ty::Var(_) => None,
-        Ty::Fn(a, r) if matches!(*a, Ty::Var(_)) || matches!(*r, Ty::Var(_)) => None,
-        t => Some(super::elab::reading_of(&t)),
+        Ty::Fn(a, r) if matches!(**a, Ty::Var(_)) || matches!(**r, Ty::Var(_)) => None,
+        t => Some(super::elab::reading_of(t)),
     }
 }
 

@@ -933,7 +933,7 @@ impl<'t> Reader<'t> {
             Some(Tok::Str(s)) => Node::Str(s),
             Some(Tok::Name(n)) if *n == "where" => return Err("a program writes no constraints: the check gives them".into()),
             Some(Tok::Name(n)) => Node::Name(self.sym_at(self.at, n)),
-            Some(Tok::Open) => return self.paren(),
+            Some(Tok::Open) => return crate::eval::deep(|| self.paren()),
             _ => return Err(format!("expected an expression, found {}", self.found())),
         };
         self.bump();
@@ -1018,10 +1018,10 @@ impl<'t> Reader<'t> {
             return Ok((first, closed));
         }
         let Some(cx) = cx else {
-            self.ty(None, "a type after ->")?;
+            crate::eval::deep(|| self.ty(None, "a type after ->"))?;
             return Ok((Ty::Nothing, false));
         };
-        let result = match self.ty(Some(cx), "a type after ->")? {
+        let result = match crate::eval::deep(|| self.ty(Some(cx), "a type after ->"))? {
             (f, true) => Ty::Returned(Arc::new(f)),
             (r, false) => r,
         };
@@ -1030,7 +1030,7 @@ impl<'t> Reader<'t> {
 
     /// An atom and the `?` after it.
     fn postfix(&mut self, mut cx: Option<&mut TypeCx<'_>>, what: &str) -> Result<(Ty, bool), String> {
-        let (mut t, mut closed) = self.type_atom(cx.as_deref_mut(), what)?;
+        let (mut t, mut closed) = crate::eval::deep(|| self.type_atom(cx.as_deref_mut(), what))?;
         while self.type_sym("?") {
             if cx.is_some() {
                 t = Ty::opt(t)?;
@@ -1554,10 +1554,16 @@ mod tests {
     }
 
     fn written(p: &Pipeline) -> Shape {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| written(p));
+        }
         steps(p.stages.iter().map(|s| call(s.items.iter().map(item).collect())))
     }
 
     fn item(x: &Syn) -> Shape {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| item(x));
+        }
         match &x.node {
             Node::Num(_) => leaf("N"),
             Node::Str(_) => leaf("S"),
@@ -1601,6 +1607,9 @@ mod tests {
     /// The division the elaborated `p` holds: what a call, a sequence or a binding is applied
     /// to, as written.
     fn built(p: &Pipe) -> Shape {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| built(p));
+        }
         let applied = |f: &str, args: &[Pipe]| call(std::iter::once(leaf(f)).chain(args.iter().map(built)).collect());
         match p {
             Pipe::Lit(l) if l.written().starts_with('"') => leaf("S"),

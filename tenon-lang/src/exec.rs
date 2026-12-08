@@ -690,7 +690,7 @@ impl FnValue {
                 }
                 .into_iter();
                 let all: Vec<Value> = given.iter().map(|g| g.clone().or_else(|| more.next()).unwrap_or(Value::Nothing)).collect();
-                call_closure(env, f, Value::Tuple(Rc::new(all)), None)
+                call_closure(env, f, Value::Tuple(Rc::new(all.into())), None)
             }
             FnValue::Then { f, conv, dicts, table } => {
                 let r = call_closure(env, f, v, handed)?;
@@ -773,6 +773,47 @@ impl BlockCode {
             s(cx)?;
         }
         self.ret.eval(cx)
+    }
+
+    /// The block whose code runs, and is dropped, on a new stack where this one runs low.
+    fn nested(self) -> BlockCode {
+        let stmts = self.stmts.into_iter().map(|s| -> S {
+            let s = Nested(Some(s));
+            Box::new(move |cx| crate::eval::nested(|| s.get()(cx)))
+        });
+        let ret = match self.ret {
+            Ex::V(e) => {
+                let e = Nested(Some(e));
+                Ex::V(Box::new(move |cx| crate::eval::nested(|| e.get()(cx))))
+            }
+            Ex::W(w) => {
+                let w = Nested(Some(w));
+                Ex::W(Box::new(move |cx| crate::eval::nested(|| w.get()(cx))))
+            }
+        };
+        BlockCode { stmts: stmts.collect(), ret }
+    }
+}
+
+/// How many levels of code nested in code (blocks in blocks, operands made part of the
+/// statement reading them) run between two checks of the stack: few enough that their frames
+/// fit in its red zone, many enough that common programs never check.
+const NEST: u32 = 16;
+
+/// Code at a level `NEST` divides, dropped on a new stack where this one runs low.
+struct Nested<T>(Option<T>);
+
+impl<T> Nested<T> {
+    fn get(&self) -> &T {
+        self.0.as_ref().expect("code not yet dropped")
+    }
+}
+
+impl<T> Drop for Nested<T> {
+    fn drop(&mut self) {
+        if let Some(t) = self.0.take() {
+            crate::eval::deep(|| drop(t));
+        }
     }
 }
 
@@ -970,7 +1011,7 @@ impl NativeVals {
                 }
                 failed().map_or(Ok(()), Err)?;
                 if let Some(k) = self.kept {
-                    shared.keep_value(k, at, &Value::Tuple(Rc::new(vals.to_vec())));
+                    shared.keep_value(k, at, &Value::Tuple(Rc::new(vals.to_vec().into())));
                 }
                 vals
             }
@@ -1184,7 +1225,7 @@ impl ConvCode {
                     cx.env.deeper(|| short_name(&code.name), || code.run(cx.env, table, own, cells, &mut [], dicts))
                 })
             }
-            ConvCode::Tag(t) => Ok(Value::Sum(*t, Some(Rc::new(v)))),
+            ConvCode::Tag(t) => Ok(Value::Sum(*t, Some(Rc::new(v.into())))),
             ConvCode::Native(f, constrained, ds) => {
                 let call = Call::of_ir(&NoFns, &[], cx.env);
                 let r = match constrained {
@@ -1538,6 +1579,10 @@ struct Cc<'f> {
     /// The block each temporary was bound in, by the number `seq` gives each block it makes.
     blk: Vec<u32>,
     blocks: u32,
+    /// How deep the block being made is nested in the function's.
+    depth: u32,
+    /// How deep the code of each temporary made part of the statement reading it nests.
+    nest: Vec<u32>,
 }
 
 /// The block whose statements are being made, as `Cc::blk` numbers it; 0 for none.
@@ -1555,7 +1600,7 @@ impl<'f> Cc<'f> {
         branches(&f.body, &uses, &named, &mut branch);
         let mut cells = vec![false; n];
         mark_cells(&f.body, false, &branch, &mut cells);
-        Cc { f, st, uses, cells, byref: false, slot: vec![None; n], sizes: Vec::new(), fnp: vec![None; n], statics: vec![None; n], branch, branches: vec![None; n], inline: vec![None; n], bound: false, reads: Reads::new(n), blk: vec![u32::MAX; n], blocks: 0 }
+        Cc { f, st, uses, cells, byref: false, slot: vec![None; n], sizes: Vec::new(), fnp: vec![None; n], statics: vec![None; n], branch, branches: vec![None; n], inline: vec![None; n], bound: false, reads: Reads::new(n), blk: vec![u32::MAX; n], blocks: 0, depth: 0, nest: vec![0; n] }
     }
 
     fn function(mut self) -> R<FnCode> {
@@ -1638,8 +1683,17 @@ impl<'f> Cc<'f> {
     // Blocks.
 
     fn block(&mut self, b: &'f Block) -> R<BlockCode> {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.block(b));
+        }
         let stmts: Vec<&'f ir::Stmt> = b.stmts.iter().collect();
-        self.seq(&stmts, &b.ret, false)
+        self.depth += 1;
+        let code = self.seq(&stmts, &b.ret, false);
+        self.depth -= 1;
+        match self.depth % NEST {
+            0 if self.depth > 0 => code.map(BlockCode::nested),
+            _ => code,
+        }
     }
 
     /// The code of `stmts`, then the value of `ret`; `kept`: they are the group of `Stmt::keep`
@@ -1687,14 +1741,16 @@ impl<'f> Cc<'f> {
             }
             let k = self.consumable(&pending, &all_ops[i - 1]);
             let mut fused = pending.split_off(pending.len() - k);
+            let nest = fused.iter().map(|(l, _)| self.nest[*l as usize]).max().map_or(1, |n| n + 1);
             let deferred = match &st.kind {
-                StmtKind::Let(l, _) => self.local(*l).kind == LocalKind::Temp && self.uses[*l as usize] == 1 && direct.binary_search(l).is_ok() && !self.is_static(*l),
+                StmtKind::Let(l, _) => nest < NEST && self.local(*l).kind == LocalKind::Temp && self.uses[*l as usize] == 1 && direct.binary_search(l).is_ok() && !self.is_static(*l),
                 _ => false,
             };
             let code: Option<S> = match &st.kind {
                 StmtKind::Let(l, r) if deferred => {
                     let ex = self.rhs(r, &mut fused, here)?;
                     pending.push((*l, ex));
+                    self.nest[*l as usize] = nest;
                     None
                 }
                 StmtKind::Let(l, r) => {
@@ -1997,7 +2053,7 @@ impl<'f> Cc<'f> {
                     None => Ex::V(Box::new(move |_| Ok(Value::Sum(id, None)))),
                     Some(a) => {
                         let e = self.operand(a, fused, here)?.e();
-                        Ex::V(Box::new(move |cx| Ok(Value::Sum(id, Some(Rc::new(e(cx)?))))))
+                        Ex::V(Box::new(move |cx| Ok(Value::Sum(id, Some(Rc::new(e(cx)?.into()))))))
                     }
                 }
             }
@@ -2008,7 +2064,7 @@ impl<'f> Cc<'f> {
                     for e in &es {
                         vs.push(e(cx)?);
                     }
-                    Ok(Value::Tuple(vs.into()))
+                    Ok(Value::Tuple(Rc::new(vs.into())))
                 }))
             }
             Rhs::Closure(c) => self.copy_value(c, fused, here)?,
@@ -2250,7 +2306,7 @@ impl<'f> Cc<'f> {
             let Some((_, form, bind, body)) = k.map(|k| &arms[k]) else { return Err(Error::new("internal error: a case without the branch")) };
             if let Some(at) = bind {
                 match (form, v) {
-                    (Form::Carried, Value::Sum(_, Some(c))) => set(cx, *at, Rc::try_unwrap(c).unwrap_or_else(|c| (*c).clone())),
+                    (Form::Carried, Value::Sum(_, Some(c))) => set(cx, *at, Rc::try_unwrap(c).map_or_else(|c| (**c).clone(), super::eval::Inner::take)),
                     (Form::Whole, v) => set(cx, *at, v),
                     _ => {}
                 }
@@ -2892,7 +2948,7 @@ fn pack(cx: &mut Ctx, args: &[E]) -> Result<Value, Error> {
             for e in es {
                 vs.push(e(cx)?);
             }
-            Ok(Value::Tuple(vs.into()))
+            Ok(Value::Tuple(Rc::new(vs.into())))
         }
     }
 }
@@ -3067,6 +3123,9 @@ impl IrArgs for ArgFns<'_> {
 
 /// How many times each local of `b` is read, inside its blocks too.
 fn count(b: &Block, uses: &mut [u32]) {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| count(b, uses));
+    }
     let add = |a: &Atom, uses: &mut [u32]| {
         if let Atom::Local(l) = a {
             uses[*l as usize] += 1;
@@ -3183,6 +3242,9 @@ impl Reads {
     }
 
     fn block(&mut self, b: &Block) {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.block(b));
+        }
         for s in &b.stmts {
             self.stmt(s);
         }
@@ -3245,6 +3307,9 @@ fn stmt_defines(s: &ir::Stmt) -> Vec<LocalId> {
 /// place of the statement that leads on, the call's last, `steps` the junctions' steps, `given`
 /// their parameters.
 fn find_native<'f>(b: &'f Block, id: usize, given: &mut Vec<LocalId>, steps: &mut Vec<LocalId>, path: &mut Vec<(&'f Block, usize)>) -> bool {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| find_native(b, id, given, steps, path));
+    }
     let Atom::Local(r) = b.ret else { return false };
     let Some(j) = b.stmts.iter().rposition(|s| matches!(&s.kind, StmtKind::Let(l, _) if *l == r)) else { return false };
     path.push((b, j));
@@ -3269,6 +3334,9 @@ fn find_native<'f>(b: &'f Block, id: usize, given: &mut Vec<LocalId>, steps: &mu
 /// Marks the locals code run while the frame is borrowed binds: inside the closure of a step,
 /// where `inside`, every local bound, the closures' parameters and copies too.
 fn mark_cells(b: &Block, inside: bool, branch: &[bool], cells: &mut [bool]) {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| mark_cells(b, inside, branch, cells));
+    }
     for s in &b.stmts {
         match &s.kind {
             StmtKind::Let(l, r) => {
@@ -3312,6 +3380,9 @@ fn mark_rhs_cells(r: &Rhs, inside: bool, branch: &[bool], cells: &mut [bool]) {
 
 /// Marks the locals that functions pass on by their name (`IdRule::Same`).
 fn same_ids(b: &Block, named: &mut [bool]) {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| same_ids(b, named));
+    }
     for s in &b.stmts {
         if let StmtKind::Let(_, r) | StmtKind::Do(r) = &s.kind {
             if let Rhs::Closure(c) = r
@@ -3327,6 +3398,9 @@ fn same_ids(b: &Block, named: &mut [bool]) {
 /// Marks the closures of steps that only built-ins choosing among their branches run, as
 /// branches written in the same block: every read of them is such an argument there.
 fn branches(b: &Block, uses: &[u32], named: &[bool], out: &mut [bool]) {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| branches(b, uses, named, out));
+    }
     let mut tail_uses: Vec<(LocalId, u32)> = Vec::new();
     for s in &b.stmts {
         if let StmtKind::Let(_, Rhs::Builtin(bc)) | StmtKind::Do(Rhs::Builtin(bc)) = &s.kind

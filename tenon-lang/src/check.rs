@@ -297,6 +297,9 @@ pub(crate) struct Checked {
 
 /// Whether a value of type `t` is or holds a function value, which has no `show`.
 pub(crate) fn holds_fn(t: &super::types::Ty) -> bool {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| holds_fn(t));
+    }
     use super::types::Ty;
     match t {
         Ty::Fn(..) | Ty::Returned(_) => true,
@@ -328,6 +331,9 @@ fn instances(p: &Pipe, out: &mut Vec<(Sym, Vec<Name>, std::sync::Arc<Pipe>, Vec<
 /// The global variables `p` reads into `read` and binds into `bound`, also in the bodies of the
 /// functions it calls (`seen`, by name, each once).
 fn globals_read(p: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], read: &mut Vec<usize>, bound: &mut Vec<usize>, seen: &mut Vec<Sym>) {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| globals_read(p, defs, read, bound, seen));
+    }
     let all = |ps: &[Pipe], read: &mut Vec<usize>, bound: &mut Vec<usize>, seen: &mut Vec<Sym>| ps.iter().for_each(|q| globals_read(q, defs, read, bound, seen));
     match p {
         Pipe::Var(Slot::Global(i)) => read.push(*i),
@@ -423,6 +429,9 @@ const FUNCTION: &str = "function variable";
 
 impl Uses {
     fn walk(&mut self, p: &Pipe) {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.walk(p));
+        }
         match p {
             Pipe::App(Fun::Builtin(b), args) => self.app(b, args),
             Pipe::Bind(Slot::Local(r, Holds::Value), p, _) => {
@@ -711,6 +720,9 @@ fn dropped_whole(p: &Pipe, unread: &mut bool, dropping: &mut Vec<String>) {
 /// argument: bound first, once and in order, by a call without a last parameter, else read at the
 /// call.
 fn flat_stages(p: &Pipe) -> Vec<(Pipe, bool)> {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| flat_stages(p));
+    }
     match p {
         Pipe::App(Fun::Def(c), args) if c.def.inline => {
             let params = c.params();
@@ -739,6 +751,9 @@ fn flat_stages(p: &Pipe) -> Vec<(Pipe, bool)> {
 
 /// Whether `e` reads the variable at `i`.
 fn reads_var(e: &Pipe, i: usize) -> bool {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| reads_var(e, i));
+    }
     let list = |p: &Pipe| matches!(p, Pipe::Var(Slot::Local(_, Holds::Value)));
     match e {
         Pipe::Var(Slot::Global(j)) => *j == i,
@@ -764,6 +779,9 @@ pub(crate) fn reads_beside(args: &[Pipe], params: &[super::types::Param]) -> boo
 
 /// Whether the step `p` reads the value it is given.
 fn uses_previous(p: &Pipe) -> bool {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| uses_previous(p));
+    }
     match p {
         Pipe::Name(n) => n == super::ast::GIVEN,
         Pipe::Lit(_) | Pipe::FnValue(_) => false,
@@ -816,6 +834,9 @@ pub(crate) fn pure_body(e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>]) -> 
 }
 
 fn pure_in(e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], seen: &mut Vec<*const super::defs::Def>, run: bool) -> bool {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| pure_in(e, defs, seen, run));
+    }
     let all = |ps: &[Pipe], seen: &mut Vec<_>| ps.iter().all(|q| pure_in(q, defs, seen, run));
     match e {
         Pipe::Lit(_) | Pipe::Name(_) => true,
@@ -868,6 +889,9 @@ pub(crate) fn reusable(e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>]) -> b
 /// arguments are read on their own, or its own) or an argument given, which belong to the run it
 /// is evaluated in.
 fn reads_run(e: &Pipe, params: bool, bound: &mut Vec<Name>) -> bool {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| reads_run(e, params, bound));
+    }
     let any = |ps: &[Pipe], bound: &mut Vec<Name>| ps.iter().any(|q| reads_run(q, params, bound));
     match e {
         Pipe::Lit(_) | Pipe::Var(Slot::Global(_)) => false,

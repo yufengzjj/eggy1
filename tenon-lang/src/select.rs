@@ -85,6 +85,9 @@ impl M {
     }
 
     fn occurs(&self, k: u32, t: &Ty) -> bool {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.occurs(k, t));
+        }
         match self.top(t) {
             Ty::Var(j) => *j == k,
             Ty::Returned(t) => self.occurs(k, t),
@@ -104,6 +107,9 @@ impl M {
     }
 
     fn unify(&mut self, a: &Ty, b: &Ty) -> bool {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.unify(a, b));
+        }
         let (a, b) = (self.top(a).clone(), self.top(b).clone());
         match (&a, &b) {
             (Ty::Var(x), Ty::Var(y)) if x == y => true,

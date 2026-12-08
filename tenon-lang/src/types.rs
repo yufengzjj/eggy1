@@ -154,7 +154,7 @@ impl Elem {
 }
 
 /// A parameter or result type.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Eq)]
 pub enum Ty {
     /// A value of a type a library registers (`term`), with its type arguments
     /// (`(table term num)`), as many as its parameters; `[X]` is the `@brackets` one.
@@ -180,9 +180,32 @@ pub enum Ty {
     RecVar(u32),
 }
 
+impl PartialEq for Ty {
+    #[inline]
+    fn eq(&self, o: &Ty) -> bool {
+        match (self, o) {
+            (Ty::Foreign(e, ts), Ty::Foreign(f, us)) if ts.is_empty() && us.is_empty() => e == f,
+            (Ty::Var(k), Ty::Var(j)) => k == j,
+            _ if crate::eval::stack_low() => crate::eval::on_new_stack(|| self.eq(o)),
+            (Ty::Foreign(e, ts), Ty::Foreign(f, us)) => e == f && ts == us,
+            (Ty::RecVar(k), Ty::RecVar(j)) => k == j,
+            (Ty::Fn(a, b), Ty::Fn(c, d)) => a == c && b == d,
+            (Ty::Returned(t), Ty::Returned(u)) => t == u,
+            (Ty::Tuple(ts), Ty::Tuple(us)) => ts == us,
+            (Ty::Nothing, Ty::Nothing) => true,
+            (Ty::Sum(s), Ty::Sum(t)) | (Ty::Rec(s), Ty::Rec(t)) => s == t,
+            _ => false,
+        }
+    }
+}
+
 /// Hashes as `==` compares: a sum by its tags, whatever its hint.
 impl std::hash::Hash for Ty {
+    #[inline]
     fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.hash(h));
+        }
         std::mem::discriminant(self).hash(h);
         match self {
             Ty::Foreign(e, ts) => {
@@ -199,6 +222,16 @@ impl std::hash::Hash for Ty {
             Ty::Nothing => {}
             Ty::Sum(s) | Ty::Rec(s) => s.tags.hash(h),
         }
+    }
+}
+
+/// `Ty::Nothing`, where a reference to it outlives the expression that would write it.
+pub(crate) static NOTHING: Ty = Ty::Nothing;
+
+impl Drop for Ty {
+    #[inline]
+    fn drop(&mut self) {
+        crate::eval::drop_deep(self, || Ty::Nothing);
     }
 }
 
@@ -407,6 +440,8 @@ impl Ty {
     pub(crate) fn has_vars(&self) -> bool {
         match self {
             Ty::Var(_) => true,
+            Ty::Foreign(_, ts) if ts.is_empty() => false,
+            _ if crate::eval::stack_low() => crate::eval::on_new_stack(|| self.has_vars()),
             Ty::Returned(t) => t.has_vars(),
             Ty::Fn(a, b) => a.has_vars() || b.has_vars(),
             Ty::Tuple(ts) | Ty::Foreign(_, ts) => ts.iter().any(Ty::has_vars),
@@ -419,6 +454,8 @@ impl Ty {
     pub(crate) fn holds_var(&self, k: u32) -> bool {
         match self {
             Ty::Var(j) => *j == k,
+            Ty::Foreign(_, ts) if ts.is_empty() => false,
+            _ if crate::eval::stack_low() => crate::eval::on_new_stack(|| self.holds_var(k)),
             Ty::Returned(t) => t.holds_var(k),
             Ty::Fn(a, b) => a.holds_var(k) || b.holds_var(k),
             Ty::Tuple(ts) | Ty::Foreign(_, ts) => ts.iter().any(|t| t.holds_var(k)),
@@ -431,6 +468,8 @@ impl Ty {
     pub(crate) fn var_count(&self) -> u32 {
         match self {
             Ty::Var(k) => k.saturating_add(1),
+            Ty::Foreign(_, ts) if ts.is_empty() => 0,
+            _ if crate::eval::stack_low() => crate::eval::on_new_stack(|| self.var_count()),
             Ty::Returned(t) => t.var_count(),
             Ty::Fn(a, b) => a.var_count().max(b.var_count()),
             Ty::Tuple(ts) | Ty::Foreign(_, ts) => ts.iter().map(Ty::var_count).max().unwrap_or(0),
@@ -443,6 +482,9 @@ impl Ty {
     pub fn map_vars(&self, f: &mut dyn FnMut(u32) -> Ty) -> Ty {
         if !self.has_vars() {
             return self.clone();
+        }
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.map_vars(f));
         }
         match self {
             Ty::Var(k) => f(*k),
@@ -459,6 +501,9 @@ impl Ty {
     /// `t` with `f` on each part, `depth` the `Rec`s around it: where `f` gives a type, that
     /// type, else the part made of its own parts so. A `Rec`'s hint is outside it.
     pub(crate) fn walk(&self, depth: u32, f: &mut dyn FnMut(&Ty, u32) -> Option<Ty>) -> Ty {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.walk(depth, f));
+        }
         if let Some(t) = f(self, depth) {
             return t;
         }
@@ -477,6 +522,9 @@ impl Ty {
     /// Whether it refers to a recursive sum outside it.
     pub(crate) fn has_free_rec(&self) -> bool {
         fn free(t: &Ty, d: u32) -> bool {
+            if crate::eval::stack_low() {
+                return crate::eval::on_new_stack(|| free(t, d));
+            }
             match t {
                 Ty::RecVar(k) => *k >= d,
                 Ty::Returned(t) => free(t, d),
@@ -574,6 +622,9 @@ impl Ty {
     /// The type written with its variables named by `names`, which gives each new one the
     /// next letter.
     pub(crate) fn shown(&self, names: &mut Vec<u32>) -> String {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.shown(names));
+        }
         let name = |k: u32, names: &mut Vec<u32>| {
             let i = names.iter().position(|n| *n == k).unwrap_or_else(|| {
                 names.push(k);

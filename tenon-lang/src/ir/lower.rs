@@ -565,6 +565,9 @@ impl<'c> Lowering<'c> {
     }
 
     fn dict(&mut self, d: &crate::traits::Dict) -> DictExpr {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.dict(d));
+        }
         let (t, imp, subs) = d.parts();
         let tr = t.full_name();
         self.st.traits.entry(tr).or_insert_with(|| t.clone());
@@ -576,6 +579,9 @@ impl<'c> Lowering<'c> {
     }
 
     fn dict_src(&mut self, s: &crate::traits::DictSrc) -> DictExpr {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.dict_src(s));
+        }
         use crate::traits::DictSrc;
         match s {
             DictSrc::Built(d) => self.dict(d),
@@ -918,6 +924,9 @@ impl<'a, 'c> Fb<'a, 'c> {
     // Steps.
 
     fn step(&mut self, p: &Pipe, x: Atom, tail: bool) -> R<Atom> {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.step(p, x, tail));
+        }
         let tail = tail && self.tail.is_some();
         if crate::eval::flows_not(p) {
             return self.unfilled(p);
@@ -961,8 +970,8 @@ impl<'a, 'c> Fb<'a, 'c> {
             Pipe::Tuple(..) => self.tuple(p, x, false),
             Pipe::Unpack(slots, e) => {
                 let t = self.tuple(e, x.clone(), false)?;
-                let ts = match self.ty(&t) {
-                    Ty::Tuple(ts) => ts,
+                let ts = match &self.ty(&t) {
+                    Ty::Tuple(ts) => ts.clone(),
                     t => return Err(format!("{} gives {t}, no tuple", ast::show(e))),
                 };
                 let mut at = Vec::new();
@@ -1064,6 +1073,9 @@ impl<'a, 'c> Fb<'a, 'c> {
     // Expressions.
 
     fn expr(&mut self, e: &Pipe, x: Atom, tail: bool) -> R<Atom> {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.expr(e, x, tail));
+        }
         let tail = tail && self.tail.is_some();
         if crate::eval::flows_not(e) {
             return self.unfilled(e);
@@ -1085,6 +1097,9 @@ impl<'a, 'c> Fb<'a, 'c> {
     // Tuples and function values given as values.
 
     fn tuple(&mut self, p: &Pipe, x: Atom, tail: bool) -> R<Atom> {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.tuple(p, x, tail));
+        }
         let tail = tail && self.tail.is_some();
         if crate::eval::flows_not(p) {
             return self.unfilled(p);
@@ -2125,7 +2140,7 @@ impl<'a, 'c> Fb<'a, 'c> {
             Head::Call { .. } => {
                 let given = match (a.holes.len(), self.ty(&v)) {
                     (1, t) => vec![t],
-                    (k, Ty::Tuple(ts)) if ts.len() == k => ts.to_vec(),
+                    (k, Ty::Tuple(ref ts)) if ts.len() == k => ts.to_vec(),
                     _ => Vec::new(),
                 };
                 let hint = (a.takes_previous && given.len() == a.holes.len()).then(|| Ty::function(&given, Ty::Nothing));
@@ -2205,8 +2220,8 @@ impl<'a, 'c> Fb<'a, 'c> {
         if holes <= 1 {
             return Ok((Vec::new(), v));
         }
-        let ts = match self.ty(&v) {
-            Ty::Tuple(ts) => ts,
+        let ts = match &self.ty(&v) {
+            Ty::Tuple(ts) => ts.clone(),
             _ => return Ok((Vec::new(), v)),
         };
         let ls: Vec<LocalId> = ts.iter().map(|t| self.temp(t.clone())).collect();
@@ -2521,6 +2536,9 @@ pub(super) fn unfold(t: &Ty, whole: &Ty) -> Ty {
 /// Matches the type `p` of a signature against `a`, writing into `s` what its variables stand
 /// for; a variable bound keeps its first type.
 pub(super) fn match_ty(p: &Ty, a: &Ty, s: &mut [Option<Ty>]) {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| match_ty(p, a, s));
+    }
     match (p, a) {
         (Ty::Var(k), _) if (*k as usize) < s.len() => {
             if s[*k as usize].is_none() && !matches!(a, Ty::Nothing) {

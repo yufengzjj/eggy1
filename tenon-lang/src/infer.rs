@@ -444,6 +444,8 @@ impl<'a> Infer<'a> {
 
     fn occurs(&self, k: u32, t: &Ty) -> bool {
         match t {
+            Ty::Foreign(_, ts) if ts.is_empty() => false,
+            _ if crate::eval::stack_low() => crate::eval::on_new_stack(|| self.occurs(k, t)),
             Ty::Var(j) => *j == k || self.vars[*j as usize].as_ref().is_some_and(|u| self.occurs(k, u)),
             Ty::Returned(t) => self.occurs(k, t),
             Ty::Fn(a, b) => self.occurs(k, a) || self.occurs(k, b),
@@ -464,14 +466,27 @@ impl<'a> Infer<'a> {
 
     /// Makes `a` and `b` the same type; false where they cannot be, some variables maybe bound.
     pub(crate) fn unify(&mut self, a: &Ty, b: &Ty) -> bool {
-        match (self.resolve(a), self.resolve(b)) {
-            (Ty::Var(x), Ty::Var(y)) if x == y => true,
-            (Ty::Var(x), t) | (t, Ty::Var(x)) => self.bind(x, t),
-            (Ty::Returned(x), Ty::Returned(y)) => self.unify(&x, &y),
-            (Ty::Fn(a, b), Ty::Fn(c, d)) => self.unify(&a, &c) && self.unify(&b, &d),
+        let (ra, rb) = (self.resolve(a), self.resolve(b));
+        if let (Ty::Var(x), Ty::Var(y)) = (&ra, &rb)
+            && x == y
+        {
+            return true;
+        }
+        if let Ty::Var(x) = ra {
+            return self.bind(x, rb);
+        }
+        if let Ty::Var(y) = rb {
+            return self.bind(y, ra);
+        }
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.unify(a, b));
+        }
+        match (&ra, &rb) {
+            (Ty::Returned(x), Ty::Returned(y)) => self.unify(x, y),
+            (Ty::Fn(a, b), Ty::Fn(c, d)) => self.unify(a, c) && self.unify(b, d),
             (Ty::Tuple(xs), Ty::Tuple(ys)) => xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(x, y)| self.unify(x, y)),
             (Ty::Foreign(e, xs), Ty::Foreign(f, ys)) => e == f && xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(x, y)| self.unify(x, y)),
-            (Ty::Sum(a), Ty::Sum(b)) | (Ty::Rec(a), Ty::Rec(b)) => a.same_tags(&b) && a.tags.iter().zip(b.tags.iter()).all(|(x, y)| match (&x.1, &y.1) {
+            (Ty::Sum(a), Ty::Sum(b)) | (Ty::Rec(a), Ty::Rec(b)) => a.same_tags(b) && a.tags.iter().zip(b.tags.iter()).all(|(x, y)| match (&x.1, &y.1) {
                 (Some(x), Some(y)) => self.unify(x, y),
                 _ => true,
             }),
@@ -672,8 +687,8 @@ impl<'a> Infer<'a> {
         let r = c.junction.role.as_ref()?;
         let inst = self.instance(&r.sig);
         let flow = inst.last()?.into_owned();
-        let (takes, gives) = match inst.ty(&r.sig.params.first()?.ty).into_owned() {
-            Ty::Fn(a, b) => ((*a).clone(), (*b).clone()),
+        let (takes, gives) = match &*inst.ty(&r.sig.params.first()?.ty) {
+            Ty::Fn(a, b) => ((**a).clone(), (**b).clone()),
             _ => return None,
         };
         let out = inst.result().into_owned();
@@ -1309,6 +1324,9 @@ impl<'a> Infer<'a> {
 
     /// The variables `t` holds, its bound variables written out.
     fn each_var(&self, t: &Ty, f: &mut impl FnMut(u32)) {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.each_var(t, f));
+        }
         match self.top(t) {
             Ty::Var(k) => f(*k),
             Ty::Returned(t) => self.each_var(t, f),
@@ -1521,6 +1539,9 @@ fn zonk_in(vars: &[Option<Ty>], t: &Ty) -> Ty {
     if !t.has_vars() {
         return t.clone();
     }
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| zonk_in(vars, t));
+    }
     let zonk = |t: &Ty| zonk_in(vars, t);
     match t {
         Ty::Var(k) => match &vars[*k as usize] {
@@ -1708,6 +1729,9 @@ impl<'s> Inst<'s> {
 impl Ty {
     /// Whether it holds a function type.
     pub(crate) fn has_fn(&self) -> bool {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.has_fn());
+        }
         match self {
             Ty::Fn(..) => true,
             Ty::Returned(t) => t.has_fn(),

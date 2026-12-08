@@ -628,7 +628,7 @@ impl Compiled {
         }
         let pipe = parse_assign_on(Sym::of_fmt(format_args!("{name}")), val, defs, top, used)?;
         let Pipe::Bind(Slot::Global(i), e, _) = &pipe else { unreachable!("a definition of a global variable") };
-        let previous = top.previous.as_ref().unwrap_or(&Ty::Nothing);
+        let previous = top.previous.as_ref().unwrap_or(&super::types::NOTHING);
         let module = (top.seq != 0).then(super::names::own);
         let check = || super::flow::defined_type(&top.types, previous, &pipe, module);
         if let Some(t) = super::select::scope(defs.roles(), check)? {

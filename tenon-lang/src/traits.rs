@@ -264,12 +264,15 @@ impl Dict {
     /// Whether `Value::same` compares as its `==` does, or `builtins::shown` writes as its `show`
     /// does.
     pub fn structural(&self) -> bool {
-        *self.0.structural.get_or_init(|| self.0.imp.get().as_ref().is_none_or(ImplDef::structural) && self.0.subs.iter().all(Dict::structural))
+        *self.0.structural.get_or_init(|| crate::eval::deep(|| self.0.imp.get().as_ref().is_none_or(ImplDef::structural) && self.0.subs.iter().all(Dict::structural)))
     }
 
     /// The method `m` of its trait on the values `vals` (function values for its function
     /// parameters) and `last`, in the run of `env`.
     pub(crate) fn run(&self, m: usize, vals: &[Value], last: Last, env: &Run) -> Steps {
+        if super::eval::run_low() {
+            return super::eval::on_new_stack(|| self.run(m, vals, last, env));
+        }
         let Some(imp) = &self.0.imp.get() else {
             return match self.0.tr.core {
                 Some(Core::Eq) => Ok(Value::Word(self.tuple_eq(env, &vals[0], last.get())? as u64)),
@@ -474,6 +477,9 @@ impl ImplRef {
 impl DictSrc {
     /// The dictionary, `run` the dictionaries of the run the call is in.
     pub fn get(&self, run: Option<&[Dict]>) -> Dict {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.get(run));
+        }
         match self {
             DictSrc::Built(d) => d.clone(),
             DictSrc::Slot(i) => run.expect("the dictionaries of the run")[*i as usize].clone(),
@@ -483,6 +489,9 @@ impl DictSrc {
 
     /// Whether it reads the run's dictionaries.
     pub fn reads_run(&self) -> bool {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.reads_run());
+        }
         match self {
             DictSrc::Built(_) => false,
             DictSrc::Slot(_) => true,
@@ -493,6 +502,9 @@ impl DictSrc {
     /// Whether the dictionary it gives in the derived implementation `me` is structural where
     /// those of `me`'s letters are, `me` itself taken as structural.
     fn structural_in(&self, me: &Arc<ImplDef>) -> bool {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.structural_in(me));
+        }
         let mine = |i: &ImplRef| i.is(me);
         match self {
             DictSrc::Slot(_) => true,
@@ -674,6 +686,9 @@ fn write(obs: &[Ob], wheres: &Wheres) -> Result<(), String> {
 
 /// How a call in a run with the constraints `wheres` gets the dictionary of `t` for `ty`.
 fn src(t: &Arc<Trait>, ty: &Ty, wheres: &Wheres, who: &(impl std::fmt::Display + ?Sized)) -> Result<DictSrc, String> {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| src(t, ty, wheres, who));
+    }
     if let Ty::Var(k) = ty {
         return wheres.iter().position(|(j, s)| j == k && s == t).map(|i| DictSrc::Slot(i as u32)).ok_or_else(|| ambiguous(t, who));
     }
@@ -702,6 +717,9 @@ fn needs(ob: &Ob, set: &mut Wheres) -> Result<(), String> {
 }
 
 fn need(t: &Arc<Trait>, ty: &Ty, set: &mut Wheres, who: &(impl std::fmt::Display + ?Sized)) -> Result<(), String> {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| need(t, ty, set, who));
+    }
     if let Ty::Var(k) = ty {
         if *k >= FREE {
             return Err(ambiguous(t, who));
@@ -763,6 +781,9 @@ pub(crate) fn find(t: &Arc<Trait>, ty: &Ty) -> Option<(Arc<ImplDef>, Vec<Option<
 
 /// Whether `ty` is `head` with its variables standing for the types `got` gives them.
 fn matches(head: &Ty, ty: &Ty, got: &mut Vec<Option<Ty>>) -> bool {
+    if crate::eval::stack_low() {
+        return crate::eval::on_new_stack(|| matches(head, ty, got));
+    }
     match (head, ty) {
         (Ty::Var(k), t) => match &got[*k as usize] {
             Some(u) => u == t,

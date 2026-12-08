@@ -192,10 +192,27 @@ pub enum LocalKind {
 }
 
 /// Statements, then the value of the block.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct Block {
     pub stmts: Vec<Stmt>,
     pub ret: Atom,
+}
+
+impl Clone for Block {
+    fn clone(&self) -> Block {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.clone());
+        }
+        Block { stmts: self.stmts.clone(), ret: self.ret.clone() }
+    }
+}
+
+impl Drop for Block {
+    fn drop(&mut self) {
+        if !self.stmts.is_empty() {
+            crate::eval::drop_deep(&mut self.stmts, Vec::new);
+        }
+    }
 }
 
 #[derive(Clone, Debug)]

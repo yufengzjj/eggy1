@@ -283,7 +283,7 @@ impl<T: Rep> Rep for Vec<T> {
         v.into_elems().into_iter().map(T::from_owned).collect()
     }
     fn into_value(self) -> Value {
-        Value::Seq(Rc::new(self.into_iter().map(T::into_value).collect()))
+        Value::Seq(Rc::new(self.into_iter().map(T::into_value).collect::<Vec<_>>().into()))
     }
 }
 
@@ -506,7 +506,7 @@ macro_rules! tuple_args {
                 Shape::Tuple(vec![$($a::shape()),*])
             }
             fn ret(self) -> Result<Value, Error> {
-                Ok(Value::Tuple(Rc::new(vec![$(self.$k.ret()?),*])))
+                Ok(Value::Tuple(Rc::new(vec![$(self.$k.ret()?),*].into())))
             }
         }
     )*};
@@ -583,7 +583,7 @@ impl Ret for Vec<Value> {
     }
     #[inline]
     fn ret(self) -> Result<Value, Error> {
-        Ok(Value::Seq(Rc::new(self)))
+        Ok(Value::Seq(Rc::new(self.into())))
     }
 }
 
@@ -683,11 +683,11 @@ impl<T: Data + Clone> Data for Option<T> {
 impl Data for Vec<Value> {
     #[inline]
     fn make(self) -> Value {
-        Value::Seq(Rc::new(self))
+        Value::Seq(Rc::new(self.into()))
     }
     #[inline]
     fn with_value<R>(&self, f: impl FnOnce(&Value) -> R) -> R {
-        f(&Value::Seq(Rc::new(self.clone())))
+        f(&Value::Seq(Rc::new(self.clone().into())))
     }
     #[inline]
     fn read(v: Value) -> Vec<Value> {
