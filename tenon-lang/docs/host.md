@@ -259,8 +259,8 @@ fn run_fast<S: Step<Vec<Sym>, Vec<Sym>>>(cx: &Cx, p: &S, g: Vec<Sym>) -> Result<
 
 ## 6. 运行
 
-- **`Program`**：读程序的状态。`Program::new()` 在模块 `program` 里，`Program::named(m)` 在模块 `m` 里，`Program::of_file(path)` 在文件名去掉 `.tn` 的模块里（不读文件）；`read(text)` 读一段源文本（可以分几次读，导入的文件按当前目录找；读入错误的行号从这一段数起）；`finish()` 检查并给出 `(Compiled, 警告)`。字段 `passes` 是读到这里的 `Compiled`。
-- **`run(source, &options)`**：读、查、跑，给出 `Outcome { value, warnings }`。
+- **`Program`**：读程序的状态。`Program::new()` 在模块 `program` 里，`Program::named(m)` 在模块 `m` 里，`Program::of_file(path)` 在文件名去掉 `.tn` 的模块里（不读文件）；`read(text)` 读一段源文本（可以分几次读，导入的文件按当前目录找；读入错误的行号从这一段数起）；`text` 是 `impl Into<Text>`：`String` 移进来，`&'static str` 借用，都不复制，程序的字面量和项都借用这一份文本（`Text`，一份共享的源文本，`From<String>`、`From<&'static str>`、`From<Cow<'static, str>>`，`Deref<Target = str>`）；只有借来的 `&str` 的调用方自己写 `.to_string()`，复制在调用处看得见；`finish()` 检查并给出 `(Compiled, 警告)`。字段 `passes` 是读到这里的 `Compiled`。
+- **`run(source, &options)`**：读、查、跑，给出 `Outcome { value, warnings }`；`source` 同 `Program::read` 的，`impl Into<Text>`。
 - **`execute(&compiled, &options)`**：跑读好的程序，给出 `Ran { value, written }`：`value` 是最后一个顶层语句的值（最后是定义或赋值时没有），`written` 是它照类型的 `show` 写出的文本。
 - **`execute_then(&compiled, &options, f)`**：同 `execute`，然后在程序最外层的作用域里调用 `f`（全局变量还是程序给的值），给出 `(Ran, f 的结果)`；测试用它在默认程序的变量下调用库的代码。
 - **`Options { max_depth, output }`**：`max_depth` 是嵌套调用的最多层数，默认（`Options::default()`）2000（《[函数定义](functions.md#redefinition-recursion)》 第 6 节）；层数按这次运行数，原生代码里再 `execute` 的运行从 0 数起，`Fun::call` 和它所在的运行合起来数。`output`（`Option<Rc<dyn Fn(&str)>>`）是这次运行的输出口：宿主函数每次 `Cx::output(text)` 调用它一次，给出 `text`（std 的 `print` 每次给出写的一行连同换行，`"a 1
@@ -272,7 +272,7 @@ fn run_fast<S: Step<Vec<Sym>, Vec<Sym>>>(cx: &Cx, p: &S, g: Vec<Sym>) -> Result<
 
 读、检查、运行一个程序做出的东西（语法树、检查写下的类型、接点和字典、读程序时做的标签构造函数、`case` 和方法、各处第一次运行时编出的代码）都归持有它们的 `Compiled`、`Session` 或运行：最后一个持有者丢掉时一起释放，反复编译、运行、丢掉程序或往会话里喂项，进程不会按程序增长。每个进程留下的只有登记表、序言和至多 8 个程序开头导入的库（按最近用过的留）；全局变量和标签的名字按名字留，新名字才增加。
 
-- **`Session`**：交互式会话（《[交互式会话](repl.md)》），一个逐项增长的程序，自己不读不写，读行、写出由调用方做。`Session::new(libs)` 装好 `libs`（同 `install`）并开始模块 `program` 里的一个程序；`feed(text)` 把 `text` 的项作为程序的下一项读入、只检查新的、执行它们，给出 `Reply { value, shown, warnings }`（`value` 是它的语句给出的值，定义、导入、赋值没有；`shown` 是照类型的 `show` 写出的文本，文本加引号，函数值和含函数值的值是它的类型；`warnings` 不含交互时没有意义的两种）；出错时给出 `Error`，会话回到这一项之前。`load(path)` 是 `feed` 一个 `(import "PATH")`，读过的文件再读一遍。`set_output(out)` 设之后读入的项的输出口，同 `Options::output`。不改变会话的查询：`type_of(expr)`（不执行，类型的文本）、`info(name)`（函数、内置函数、变量的说明，多行文本）、`browse(m)`（模块 `m` 的列表，`None` 是程序自己的模块）、`show()`（到现在的程序，一项一行，供阅读）、`history()`（读入成功的项，照 `tenon repl` 读的写法，`:save` 写出的）、`complete(prefix)`（以 `prefix` 开头、程序看得见的名字，排好序）。`Session` 里有 `Value`，不跨线程；全局变量的值是它自己的，不影响同一线程上别的运行。
+- **`Session`**：交互式会话（《[交互式会话](repl.md)》），一个逐项增长的程序，自己不读不写，读行、写出由调用方做。`Session::new(libs)` 装好 `libs`（同 `install`）并开始模块 `program` 里的一个程序；`feed(text)`（`text` 同 `Program::read` 的，`impl Into<Text>`）把 `text` 的项作为程序的下一项读入、只检查新的、执行它们，给出 `Reply { value, shown, warnings }`（`value` 是它的语句给出的值，定义、导入、赋值没有；`shown` 是照类型的 `show` 写出的文本，文本加引号，函数值和含函数值的值是它的类型；`warnings` 不含交互时没有意义的两种）；出错时给出 `Error`，会话回到这一项之前。`load(path)` 是 `feed` 一个 `(import "PATH")`，读过的文件再读一遍。`set_output(out)` 设之后读入的项的输出口，同 `Options::output`。不改变会话的查询：`type_of(expr)`（不执行，类型的文本）、`info(name)`（函数、内置函数、变量的说明，多行文本）、`browse(m)`（模块 `m` 的列表，`None` 是程序自己的模块）、`show()`（到现在的程序，一项一行，供阅读）、`history()`（读入成功的项，照 `tenon repl` 读的写法，`:save` 写出的）、`complete(prefix)`（以 `prefix` 开头、程序看得见的名字，排好序）。`Session` 里有 `Value`，不跨线程；全局变量的值是它自己的，不影响同一线程上别的运行。
 - **`shell::main(libs, args)`**：命令行 `tenon` 的主体：装好 `libs`，按 `args`（不含程序名）运行 `FILE`、`-e SOURCE` 或 `-`（从 stdin 读），或 `repl` 开始交互式会话（《[交互式会话](repl.md)》，在 `Session` 上读行、写出；feature `repl` 打开时终端上有行编辑）；`FILE` 是文件名去掉 `.tn` 的模块，`import` 按它所在的目录找，别的在模块 `program`，按当前目录找；警告和错误写到 stderr（出错时退出码 1，用法不对时 2），程序的值照它的 `show` 写到 stdout。`tenon-lang` 的 bin `tenon` 只装 std；宿主装自己的库的 bin 照此叫 `tenon-库名`，用法相同，同在一个 target 目录里不会互相覆盖。
 - **Python**：crate `tenon-py` 的 `tenon_py::module(m, libs)` 把这些入口做成宿主的 Python 模块（《[Python 绑定](python.md)》）。
 - **`testing`**（feature `testing`）：两个 crate 共用的测试运行器。`lang_files(&LangFiles { dir, libs })` 是不用 libtest 的测试的 `main`：`dir` 下每个 `.tn` 的每段程序在一个子进程里读、查、跑，结果和 `# expect` 行比较（`UPDATE_GOLDEN=1` 重写）；`golden(&Golden { dir, root, name, command, cut })` 在 `root` 里跑 `dir/cases.txt` 的每个命令行，和 `dir/out/` 的快照比较；`[repl]` 一组的每行是一个文件，它的行从 stdin 喂给 `repl`。
@@ -354,7 +354,7 @@ fn past() -> bool {
 ### 10.1 `tenonc` 和 `tenon_rust` 的函数
 
 - `tenonc FILE.tn [-o OUT.rs] [--ir] [--main]`：只装 std，读、查 `FILE`（模块是文件名去掉 `.tn`，`import` 按它所在的目录找），把它的 Rust 模块写到 stdout 或 `OUT.rs`；`--ir` 写出它的 IR（`ir::dump`），`--main` 写出一个 crate 的 `main.rs`：运行程序，值照它的 `show` 写到 stdout，错误写成 `error: ...` 到 stderr、退出码 1，同 `tenon`。`tenonc` 自己出错时写 `error: ...`，退出码 1；用法不对时 2。
-- `tenon_rust::read(source)`：在模块 `program` 里读、查一段源（`import` 按当前目录找）。`compile(&compiled)`：检查好的程序的 Rust 模块（`ir::compile`，再 `generate`）。`generate(&program)`：所有权那一遍之后的 IR 的 Rust 模块。`main_source(module)`：放着 `module` 的 `main.rs`（`--main` 写的）。`ALLOW`：生成的代码不守的 lint，放在装它的模块或 crate 上。
+- `tenon_rust::read(source)`：在模块 `program` 里读、查一段源（`import` 按当前目录找；`source` 同 `Program::read` 的，`impl Into<Text>`；`build` 把读到的程序文件的 `String` 移进来，不泄漏也不复制）。`compile(&compiled)`：检查好的程序的 Rust 模块（`ir::compile`，再 `generate`）。`generate(&program)`：所有权那一遍之后的 IR 的 Rust 模块。`main_source(module)`：放着 `module` 的 `main.rs`（`--main` 写的）。`ALLOW`：生成的代码不守的 lint，放在装它的模块或 crate 上。
 
 <a id="build-rs"></a>
 ### 10.2 `build.rs` 的写法和生成的模块
