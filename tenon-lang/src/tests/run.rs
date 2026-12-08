@@ -4,7 +4,7 @@ use crate::Compiled;
 
 fn passes(source: &str) -> Compiled {
     let mut p = Program::new();
-    p.read(source).unwrap();
+    p.read(source.to_string()).unwrap();
     p.finish().unwrap().0
 }
 

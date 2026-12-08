@@ -9,7 +9,7 @@ fn main() {
         return;
     }
     let statement = runs.then(|| cli::statement(&cli.expr));
-    let (program, warnings) = cli::parse(&cli, statement.as_deref()).unwrap_or_else(|e| {
+    let (program, warnings) = cli::parse(&cli, statement).unwrap_or_else(|e| {
         eprintln!("error: {e}");
         std::process::exit(1)
     });

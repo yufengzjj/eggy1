@@ -11,13 +11,14 @@ mod generate;
 
 pub use generate::generate;
 
-use tenon_lang::{Compiled, Error, Library, Program};
+use tenon_lang::{Compiled, Error, Library, Program, Text};
 
 /// The lints the generated code does not keep to, for the module or crate that holds it.
 pub const ALLOW: &str = "unused, unreachable_code, unreachable_patterns, non_snake_case, non_camel_case_types, clippy::all";
 
-/// Reads and checks the program `source`, its imports relative to the current directory.
-pub fn read(source: &str) -> Result<Compiled, Error> {
+/// Reads and checks the program `source` (a `String` moved in, a `&'static str` borrowed), its
+/// imports relative to the current directory.
+pub fn read(source: impl Into<Text>) -> Result<Compiled, Error> {
     let mut prog = Program::new();
     prog.read(source)?;
     prog.finish().map(|(c, _)| c)
@@ -55,7 +56,7 @@ pub struct Build<'a> {
 pub fn declared(name: &'static str, sources: &[(&'static str, &str)], opens: &[&'static str]) -> Result<Library, Error> {
     let mut lib = Library::declared(name);
     for (module, path) in sources {
-        lib.source(module, read_file(path)?, "");
+        lib.source(module, read_file(path)?.leak(), "");
     }
     for module in opens {
         lib.opens(module);
@@ -64,10 +65,13 @@ pub fn declared(name: &'static str, sources: &[(&'static str, &str)], opens: &[&
 }
 
 /// The text of the file `path`, which the build script is run again for when it changes.
-fn read_file(path: &str) -> Result<&'static str, Error> {
+fn read_file(path: &str) -> Result<String, Error> {
     println!("cargo:rerun-if-changed={path}");
     let text = std::fs::read_to_string(path).map_err(|e| Error::new(format!("cannot read {path}: {}", e.kind())))?;
-    Ok(Box::leak(text.replace("\r\n", "\n").into_boxed_str()))
+    Ok(match text.contains('\r') {
+        true => text.replace("\r\n", "\n"),
+        false => text,
+    })
 }
 
 /// Reads and checks each program of `b` with its libraries installed, and writes its Rust module

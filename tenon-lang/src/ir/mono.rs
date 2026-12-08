@@ -52,7 +52,7 @@ pub fn mono(p: &Program) -> Result<Program, Error> {
 struct Mono<'p> {
     p: &'p Program,
     out: Vec<Option<FnDef>>,
-    keys: FastMap<(FnId, String), FnId>,
+    keys: FastMap<(FnId, Vec<Ty>), FnId>,
     count: Vec<usize>,
     queue: Vec<(FnId, FnId, Vec<Ty>, Vec<DictExpr>)>,
 }
@@ -60,18 +60,20 @@ struct Mono<'p> {
 impl Mono<'_> {
     /// The instance of `f` of `types` with `dicts`, made later where it is new.
     fn instance(&mut self, f: FnId, types: Vec<Ty>, dicts: Vec<DictExpr>) -> Result<FnId, String> {
-        let key = (f, types.iter().map(super::dump::ty_text).collect::<Vec<_>>().join(","));
+        let key = (f, types);
         if let Some(id) = self.keys.get(&key) {
             return Ok(*id);
         }
+        let (f, types) = key;
         let g = self.p.function(f);
         self.count[f as usize] += 1;
         if self.count[f as usize] > MAX_INSTANCES || types.iter().any(|t| depth(t) > MAX_DEPTH) {
-            return Err(format!("{} is called with ever larger types ({}): a function that calls itself with other types is not made monomorphic", g.name, key.1));
+            let shown = types.iter().map(super::dump::ty_text).collect::<Vec<_>>().join(",");
+            return Err(format!("{} is called with ever larger types ({shown}): a function that calls itself with other types is not made monomorphic", g.name));
         }
         let id = self.out.len() as FnId;
         self.out.push(None);
-        self.keys.insert(key, id);
+        self.keys.insert((f, types.clone()), id);
         self.queue.insert(0, (id, f, types, dicts));
         Ok(id)
     }

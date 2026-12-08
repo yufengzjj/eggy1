@@ -489,7 +489,7 @@ fn prepass_u8(egg: &str) -> String {
     let egg = tenon_lang::quoted(egg);
     let head = "(import \"mba\")\nmba.num_type = \"u8\"\n";
     let code = format!("{head}(parse num_type {egg}) |> (prepass prepass_steps)");
-    match tenon_lang::run(&code, &tenon_lang::Options::default()).map(|o| o.value) {
+    match tenon_lang::run(code.clone(), &tenon_lang::Options::default()).map(|o| o.value) {
         Ok(Some(tenon_lang::Value::Seq(g))) => crate::cand::Cand::from_ref(&g[0]).term().to_string(),
         r => panic!("{code}: {}", r.err().map(|e| e.to_string()).unwrap_or_default()),
     }

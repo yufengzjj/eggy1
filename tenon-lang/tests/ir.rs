@@ -44,7 +44,7 @@ fn lowered(dir: &Path) -> (usize, Vec<(String, String)>) {
         let text = std::fs::read_to_string(p).unwrap().replace("\r\n", "\n");
         for (i, src) in programs(&text).iter().enumerate() {
             let mut prog = Program::new();
-            let Ok((c, _)) = prog.read(src).and_then(|_| prog.finish()) else { continue };
+            let Ok((c, _)) = prog.read(src.clone()).and_then(|_| prog.finish()) else { continue };
             count += 1;
             if let Err(e) = ir::compile(&c) {
                 let dump = match (failed.len() < 8, ir::lower(&c)) {
@@ -78,7 +78,7 @@ fn snapshots_of_the_benchmark_programs() {
     for (name, d) in [("fib", "tests/bench"), ("junc", "tests/bench"), ("tree", "tests/bench"), ("tuples", "tests/bench"), ("methods", "tests/ir")] {
         let src = std::fs::read_to_string(dir(d).join(format!("{name}.tn"))).unwrap().replace("\r\n", "\n");
         let mut prog = Program::new();
-        prog.read(&src).unwrap_or_else(|e| panic!("{name}: {e}"));
+        prog.read(src).unwrap_or_else(|e| panic!("{name}: {e}"));
         let (c, _) = prog.finish().unwrap_or_else(|e| panic!("{name}: {e}"));
         let poly = ir::lower(&c).unwrap_or_else(|e| panic!("{name}: {e}"));
         let owned = ir::compile(&c).unwrap_or_else(|e| panic!("{name}: {e}"));

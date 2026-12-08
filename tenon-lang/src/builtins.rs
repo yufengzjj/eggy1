@@ -60,11 +60,11 @@ fn one(e: &super::reader::Extern, module: Sym) -> Result<Sig, String> {
             params.push(Param { name: *n, ty: Ty::Nothing, rep: Rep::One, tail: false, literal: true });
             continue;
         }
-        let ty = Ty::parse_in(t, Some(&mut vars)).map_err(|e| format!("{name}: {e}, in {n}:{t}"))?;
+        let ty = Ty::parse_sym(*t, Some(&mut vars)).map_err(|e| format!("{name}: {e}, in {n}:{t}"))?;
         params.push(Param { name: *n, ty, rep: if *many { Rep::Many } else { Rep::One }, tail: e.tails.contains(&i), literal: e.literals.contains(&i) });
     }
     let result = match &e.result {
-        Some(r) => Some(Ty::parse_in(r, Some(&mut vars)).map_err(|e| format!("{name}: {e}"))?),
+        Some(r) => Some(Ty::parse_sym(*r, Some(&mut vars)).map_err(|e| format!("{name}: {e}"))?),
         None => None,
     };
     let mut wheres = Vec::new();

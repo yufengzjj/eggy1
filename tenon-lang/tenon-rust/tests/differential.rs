@@ -77,7 +77,7 @@ fn cases(dir: &Path, found: &mut Found) {
         for (i, src) in programs(&text).iter().enumerate() {
             let name = format!("{file} [{}]", i + 1);
             let mut prog = Program::new();
-            let Ok((c, _)) = prog.read(src).and_then(|_| prog.finish()) else { continue };
+            let Ok((c, _)) = prog.read(src.clone()).and_then(|_| prog.finish()) else { continue };
             found.checked += 1;
             let printed = Rc::new(RefCell::new(Vec::new()));
             let sink = printed.clone();

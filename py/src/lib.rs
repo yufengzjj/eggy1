@@ -12,7 +12,7 @@ fn cli(num_type: &str, iter_limit: usize, restarts: usize, time_limit: Option<u6
 #[pyo3(signature = (expr, num_type = "i64", iter_limit = 10, restarts = 2, time_limit = None, program = None))]
 fn simplify_cut(
     py: Python<'_>,
-    expr: &str,
+    expr: String,
     num_type: &str,
     iter_limit: usize,
     restarts: usize,
@@ -20,7 +20,6 @@ fn simplify_cut(
     program: Option<String>,
 ) -> PyResult<(String, bool)> {
     let cli = cli(num_type, iter_limit, restarts, time_limit, program);
-    let expr = expr.to_string();
     py.detach(move || eggy1::simplify_cut(&expr, &cli)).map_err(tenon_py::Error::new_err)
 }
 
@@ -29,7 +28,7 @@ fn simplify_cut(
 #[pyo3(signature = (expr, num_type = "i64", iter_limit = 10, restarts = 2, time_limit = None, program = None))]
 fn simplify(
     py: Python<'_>,
-    expr: &str,
+    expr: String,
     num_type: &str,
     iter_limit: usize,
     restarts: usize,

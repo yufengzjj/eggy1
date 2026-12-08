@@ -54,7 +54,7 @@ fn run(file: &str, ir: bool, main: bool) -> Result<String, String> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::env::set_current_dir(dir).map_err(|e| format!("cannot enter {}: {}", dir.display(), e.kind()))?;
     }
-    let read = prog.read(&text).and_then(|_| prog.finish());
+    let read = prog.read(text).and_then(|_| prog.finish());
     if let Some(d) = source {
         let _ = std::env::set_current_dir(d);
     }

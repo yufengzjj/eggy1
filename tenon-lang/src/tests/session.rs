@@ -9,7 +9,7 @@ fn session() -> Session {
 
 /// What `text` fed to `s` shows; the error's message where it fails.
 fn shown(s: &mut Session, text: &str) -> String {
-    match s.feed(text) {
+    match s.feed(text.to_string()) {
         Ok(r) => r.shown.unwrap_or_default(),
         Err(e) => format!("error: {e}"),
     }
@@ -155,10 +155,10 @@ fn names_and_listings() {
 
 /// What `s` gives for each of `items`, its program, its own module's listing and the names it
 /// sees.
-fn transcript(s: &mut Session, items: &[&str]) -> Vec<String> {
+fn transcript(s: &mut Session, items: &[&'static str]) -> Vec<String> {
     let mut out: Vec<String> = items
         .iter()
-        .map(|i| match s.feed(i) {
+        .map(|i| match s.feed(*i) {
             Ok(r) => format!("{i} => {:?} {:?}", r.shown, r.warnings),
             Err(e) => format!("{i} => error: {e}"),
         })
@@ -229,7 +229,7 @@ fn a_failed_type_trait_or_impl_item_leaves_no_trace() {
     let mut s = session();
     transcript(&mut s, GOOD);
     for f in FAILING {
-        s.feed(f).ok();
+        s.feed(*f).ok();
     }
     let mut again = transcript(&mut s, &GOOD[4..]);
     let mut fresh_again = transcript(&mut { let mut t = session(); transcript(&mut t, GOOD); t }, &GOOD[4..]);
@@ -248,7 +248,7 @@ fn a_statement_shows_as_one_line() {
     let statements: Vec<&str> = shown.lines().filter(|l| !l.starts_with("(def") && !l.starts_with('#')).collect();
     assert_eq!(statements, ["4 |> dbl", "2 |> inc |> id + 1 |> k = 3 |> dbl", "j = 1", "(a = 3)", "(b = 4) |> b + a"], "a local binding first in a statement keeps its parentheses");
     let mut again = Session::new(vec![crate::std::library(), super::table::library()]).unwrap();
-    again.feed(&shown).unwrap();
+    again.feed(shown.clone()).unwrap();
     assert_eq!(again.show(), shown, "the program shown reads back to itself");
     assert!(again.info("a").unwrap().contains("variable of the statements so far"), "a stays a local variable");
 }

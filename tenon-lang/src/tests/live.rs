@@ -49,7 +49,7 @@ fn on_own_thread(f: impl FnOnce() + Send + 'static) {
 
 fn compile_and_run(text: &str) -> String {
     let mut p = Program::new();
-    p.read(text).unwrap_or_else(|e| panic!("{e}"));
+    p.read(text.to_string()).unwrap_or_else(|e| panic!("{e}"));
     let (c, _) = p.finish().unwrap_or_else(|e| panic!("{e}"));
     let r = execute(&c, &Options::default()).unwrap_or_else(|e| panic!("{e}"));
     r.written.unwrap_or_default()
@@ -97,7 +97,7 @@ fn a_session_with_redefinitions_leaves_nothing_once_dropped() {
                 "a |> (union id (id + 1)) |> inc |> (twice inc)".into(),
                 format!("(size_of{i} a) + (area{i} sdot{i}) + (scale 1)"),
             ] {
-                s.feed(&item).unwrap_or_else(|e| panic!("{item}: {e}"));
+                s.feed(item.clone()).unwrap_or_else(|e| panic!("{item}: {e}"));
             }
         };
         let mut warm = Session::new(vec![crate::std::library(), super::table::library()]).unwrap();
@@ -119,7 +119,7 @@ fn the_definitions_and_implementations_of_a_program_go_with_it() {
     super::install();
     on_own_thread(|| {
         let mut p = Program::new();
-        p.read(&program("d")).unwrap();
+        p.read(program("d")).unwrap();
         let (c, _) = p.finish().unwrap();
         execute(&c, &Options::default()).unwrap();
         let own = |d: &&std::sync::Arc<crate::defs::Def>| d.module == "program";
@@ -175,7 +175,7 @@ fn failed_items_fed_again_and_again_leave_nothing() {
         let failing: Vec<String> = super::session::FAILING.iter().map(|f| named_apart(f)).collect();
         let fail_all = |s: &mut Session| {
             for f in &failing {
-                assert!(s.feed(f).is_err(), "{f}");
+                assert!(s.feed(f.clone()).is_err(), "{f}");
             }
         };
         fail_all(&mut s);
@@ -203,7 +203,7 @@ fn redefinitions_fed_again_and_again_keep_one_of_each() {
                 format!("(def (rinc n:num) n + {i})"),
                 "(def (ruse n:num) (rtw n) |> rinc)".into(),
             ] {
-                s.feed(&item).unwrap_or_else(|e| panic!("{item}: {e}"));
+                s.feed(item.clone()).unwrap_or_else(|e| panic!("{item}: {e}"));
             }
         };
         feed_all(&mut s, 0);

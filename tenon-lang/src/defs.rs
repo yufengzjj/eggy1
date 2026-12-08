@@ -6,7 +6,7 @@ use super::elab::{Elab, Stages, list, seq_of};
 use super::names::{get, step as resolve};
 
 use super::infer::ParamUse;
-use super::lexer::{Tok, lex};
+use super::lexer::{Token, lex};
 use super::sym::{Full, Name, Sym};
 use super::syntax::{DefItem, Head, Node};
 use super::tuples::fill;
@@ -682,7 +682,7 @@ pub(crate) fn declared(item: &DefItem, slot: usize) -> Def {
 /// and of `case`.
 pub(crate) const RESERVED: [&str; 10] = ["extern", "def", "case", "type", "trait", "impl", "where", "infix", "prefix", "literal"];
 
-pub(crate) fn definition(s: &str, toks: Option<&[Tok<'_>]>, defs: &Defs, used: &mut Vec<Sym>, redefines: bool) -> Result<Definition, String> {
+pub(crate) fn definition(s: &str, toks: Option<&[Token<'_>]>, defs: &Defs, used: &mut Vec<Sym>, redefines: bool) -> Result<Definition, String> {
     let go = || {
         let lexed;
         let toks = match toks {
@@ -699,9 +699,9 @@ pub(crate) fn definition(s: &str, toks: Option<&[Tok<'_>]>, defs: &Defs, used: &
 }
 
 fn elaborate(
-    item: &DefItem, s: &str, toks: &[Tok<'_>], defs: &Defs, used: &mut Vec<Sym>, redefines: bool,
+    item: &DefItem, s: &str, toks: &[Token<'_>], defs: &Defs, used: &mut Vec<Sym>, redefines: bool,
 ) -> Result<Definition, String> {
-    let r = read(item, toks, defs, redefines)?;
+    let r = read(item, toks, s, defs, redefines)?;
     let types = match r.kind {
         DefKind::Inline => r.head_types()?,
         DefKind::Run => {
@@ -723,11 +723,11 @@ fn elaborate(
 /// its body read and checked once as that of a def that runs on its own, its steps without data
 /// flow between them, and generalized; and what the calls in it need of the implementations.
 fn role_sig(
-    item: &DefItem, s: &str, toks: &[Tok<'_>], defs: &Defs, role: Role, what: &str,
+    item: &DefItem, s: &str, toks: &[Token<'_>], defs: &Defs, role: Role, what: &str,
 ) -> Result<(RoleSig, Vec<super::traits::Ob>), String> {
     let mut plain = item.clone();
     plain.head.kind = DefKind::Run;
-    let r = read(&plain, toks, defs, false)?;
+    let r = read(&plain, toks, s, defs, false)?;
     let types = super::flow::check_defs(&[r.check()])?.pop().expect("the types of the definition");
     let d = r.finish(types, &mut Vec::new())?;
     let mut sig = make_sig(&d);
@@ -772,7 +772,7 @@ pub(crate) fn method_definition(s: &str, defs: &Defs, sig: &Sig, inside: &str, u
             }
         }
         item.head.types = want.iter().cloned().map(Some).collect();
-        let mut r = read_as(&item, &toks, defs, false, true).map_err(|e| e.replacen(&format!("def ({head})"), &what, 1))?;
+        let mut r = read_as(&item, &toks, s, defs, false, true).map_err(|e| e.replacen(&format!("def ({head})"), &what, 1))?;
         r.what = what.clone();
         r.link = true;
         if sig.result != Ty::Nothing {
@@ -851,13 +851,13 @@ pub(crate) struct Read<'a> {
 }
 
 /// Reads the definition item `item` lexed as `toks` (`definition`), up to the check of its types.
-pub(crate) fn read<'a>(item: &DefItem, toks: &'a [Tok<'a>], defs: &'a Defs, redefines: bool) -> Result<Read<'a>, String> {
-    read_as(item, toks, defs, redefines, false)
+pub(crate) fn read<'a>(item: &DefItem, toks: &'a [Token<'a>], s: &'a str, defs: &'a Defs, redefines: bool) -> Result<Read<'a>, String> {
+    read_as(item, toks, s, defs, redefines, false)
 }
 
 /// `read`; for the `def` of a method of an implementation (`method`), which is no name of its
 /// module, without the checks of its name.
-fn read_as<'a>(item: &DefItem, toks: &'a [Tok<'a>], defs: &'a Defs, redefines: bool, method: bool) -> Result<Read<'a>, String> {
+fn read_as<'a>(item: &DefItem, toks: &'a [Token<'a>], s: &'a str, defs: &'a Defs, redefines: bool, method: bool) -> Result<Read<'a>, String> {
     let Head { kind, name, params, types, .. } = &item.head;
     let (kind, name) = (*kind, *name);
     let head: String = std::iter::once(super::lexer::written_name(&name)).chain(params.iter().map(|p| p.as_str())).collect::<Vec<_>>().join(" ");
@@ -925,7 +925,7 @@ fn read_as<'a>(item: &DefItem, toks: &'a [Tok<'a>], defs: &'a Defs, redefines: b
             return Err(format!("{what}: parameter {n} is written twice"));
         }
     }
-    let mut p = Elab::new(toks, defs);
+    let mut p = Elab::new(toks, s, defs);
     if let Some(b) = &item.body {
         b.assigned(&mut p.assigned);
     }

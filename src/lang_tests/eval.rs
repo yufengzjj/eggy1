@@ -37,7 +37,7 @@ fn run_settings_come_from_the_command_line() {
 fn restarts_less_one_counts_the_later_rounds() {
     let rounds = |m: usize| {
         let cli = crate::Cli { max_restarts: m, ..Default::default() };
-        let (p, _) = crate::cli::parse(&cli, Some("(less_one restarts)\n")).unwrap();
+        let (p, _) = crate::cli::parse(&cli, Some("(less_one restarts)\n".into())).unwrap();
         match tenon_lang::execute(&p, &tenon_lang::Options::default()).unwrap().value {
             Some(tenon_lang::Value::Word(n)) => n,
             _ => panic!("not a number"),
@@ -51,7 +51,7 @@ fn restarts_less_one_counts_the_later_rounds() {
 #[test]
 fn steps_past_the_limit_are_counted() {
     crate::install();
-    let skipped = |s: &str| tenon_lang::run(&format!("(import \"mba\")\n{s}"), &tenon_lang::Options::default()).map(|_| crate::builtin_passes::skips()).unwrap();
+    let skipped = |s: &str| tenon_lang::run(format!("(import \"mba\")\n{s}"), &tenon_lang::Options::default()).map(|_| crate::builtin_passes::skips()).unwrap();
     assert_eq!(skipped("(parse num_type \"x\") |> rewrite |> (time_limit = 0 |> all_of)"), 0, "a step past the limit that is no mba built-in runs");
     assert_eq!(skipped("(parse num_type \"x\") |> time_limit = 0 |> rewrite |> rewrite"), 2, "each step skipped past the limit counts");
     assert_eq!(skipped("(parse num_type \"x\") |> (time_limit = 0 |> rewrite)"), 1, "a program counts the steps it skipped");

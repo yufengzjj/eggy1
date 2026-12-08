@@ -6,7 +6,7 @@ use super::ast::{Pipe, Slot};
 use super::defs::{Def, DefKind, Definition, Defs, Named, sig_of};
 use super::hash::FastMap;
 use super::program::Compiled;
-use super::lexer::{NO_EXTERN, NO_FOREIGN, NO_RUST, Tok, code_depth, lex};
+use super::lexer::{NO_EXTERN, NO_FOREIGN, NO_RUST, Tok, Token, code_depth, lex};
 use super::elab::{TopNames, parse_assign_on, parse_statement};
 use super::error::Error;
 use super::types::Ty;
@@ -39,13 +39,16 @@ impl Default for Program {
 impl Program {
     /// A program with no items yet but those of the prelude, in the module `program`.
     pub fn new() -> Program {
-        Program::named(PROGRAM)
+        Program::of_module(Sym::of_static(PROGRAM))
     }
 
     /// A program with no items yet but those of the prelude, whose own module is `module`.
     pub fn named(module: &str) -> Program {
+        Program::of_module(Sym::of(module))
+    }
+
+    fn of_module(module: Sym) -> Program {
         let mut passes = prelude_read().0.clone();
-        let module = Sym::of(module);
         passes.globals.space.own = module;
         std::sync::Arc::make_mut(&mut passes.globals.space.loaded).push((module, String::new(), "the program".into()));
         Program { passes, defs: prelude(), state: Lets::default() }
@@ -53,13 +56,13 @@ impl Program {
 
     /// A program read from the file `path`, in the module its name without `.tn` names.
     pub fn of_file(path: &std::path::Path) -> Result<Program, Error> {
-        Ok(Program::named(&module_of(path).map_err(Error::new)?))
+        Ok(Program::of_module(module_of(path).map_err(Error::new)?))
     }
 
     /// The top-level items of `text` added in order; it imports files relative to the current
-    /// directory.
-    pub fn read(&mut self, text: &str) -> Result<(), Error> {
-        let text: Text = std::sync::Arc::new(std::borrow::Cow::Owned(text.to_string()));
+    /// directory. The text is kept as given: a `String` moved in, a `&'static str` borrowed.
+    pub fn read(&mut self, text: impl Into<Text>) -> Result<(), Error> {
+        let text = text.into();
         self.parsing(|p, defs, state| p.apply_source(&text, defs, state, false)).map_err(Error::new)
     }
 
@@ -134,7 +137,7 @@ impl Program {
 
 impl Compiled {
     /// A form of a program: `(def ...)`.
-    pub(crate) fn form(&mut self, item: &str, toks: Option<&[Tok<'_>]>, defs: &mut Defs, lets: &mut Lets) -> Result<(), String> {
+    pub(crate) fn form(&mut self, item: &str, toks: Option<&[Token<'_>]>, defs: &mut Defs, lets: &mut Lets) -> Result<(), String> {
         if item.starts_with("(extern") {
             return Err(NO_EXTERN.into());
         }
@@ -235,7 +238,7 @@ impl Compiled {
         let mut reads = Vec::with_capacity(read.len());
         for (k, item, _) in &read {
             super::names::read_at((text_at, *k));
-            reads.push(super::names::checked(|| super::defs::read(item, toks(*k).expect("lexed before"), defs, false)).map_err(|e| (*k, e))?);
+            reads.push(super::names::checked(|| super::defs::read(item, toks(*k).expect("lexed before"), items[*k].1, defs, false)).map_err(|e| (*k, e))?);
         }
         let checks: Vec<_> = reads.iter().map(|r| r.check()).collect();
         let check = || super::names::checked(|| super::flow::check_defs(&checks));
@@ -357,11 +360,11 @@ impl Compiled {
     }
 
     /// One top-level item; an error a lookup of a name met ends it (`names::checked`).
-    fn item(&mut self, item: &str, toks: Option<&[Tok<'_>]>, defs: &mut Defs, lets: &mut Lets) -> Result<(), String> {
+    fn item(&mut self, item: &str, toks: Option<&[Token<'_>]>, defs: &mut Defs, lets: &mut Lets) -> Result<(), String> {
         super::names::checked(|| self.item_read(item, toks, defs, lets))
     }
 
-    fn item_read(&mut self, item: &str, toks: Option<&[Tok<'_>]>, defs: &mut Defs, lets: &mut Lets) -> Result<(), String> {
+    fn item_read(&mut self, item: &str, toks: Option<&[Token<'_>]>, defs: &mut Defs, lets: &mut Lets) -> Result<(), String> {
         match head(item) {
             Some("import") => return self.import_item(item, defs, lets),
             _ if lets.registered() && declared_only(item) => return Ok(()),
@@ -384,7 +387,6 @@ impl Compiled {
                     }
                 };
                 let (fixity, syms) = super::reader::fixity_item(toks)?;
-                let syms: Vec<Sym> = syms.iter().map(|s| Sym::of(s)).collect();
                 return super::names::with_mut(|s| s.declare(fixity, &syms));
             }
             Some("literal") => {
@@ -396,9 +398,9 @@ impl Compiled {
                         &lexed
                     }
                 };
-                let item = super::reader::literal_item(toks)?;
+                let item = super::reader::literal_item(toks, item)?;
                 let binds = literal_binds(&item)?;
-                super::names::with_mut(|s| s.bind_literals(binds, item.written()));
+                super::names::with_mut(|s| s.bind_literals(binds, item.written));
                 return Ok(());
             }
             Some("impl") => return self.impl_item(item, toks, defs, lets),
@@ -420,7 +422,7 @@ impl Compiled {
                 }
             };
             // `NAME = A |> B` with a new name is a statement that binds a local variable.
-            if super::reader::statement(toks).is_ok_and(|p| p.stages.len() > 1) {
+            if super::reader::statement(toks, item).is_ok_and(|p| p.stages.len() > 1) {
                 return self.statement(item, Some(toks), defs, lets);
             }
         }
@@ -434,7 +436,7 @@ impl Compiled {
     }
 
     /// `(impl ...)`: the implementation, its methods' definitions held in the program.
-    fn impl_item(&mut self, item: &str, toks: Option<&[Tok<'_>]>, defs: &Defs, lets: &mut Lets) -> Result<(), String> {
+    fn impl_item(&mut self, item: &str, toks: Option<&[Token<'_>]>, defs: &Defs, lets: &mut Lets) -> Result<(), String> {
         let r = super::traits::impl_item(item, toks, defs, self.defs.len(), lets.registered(), &mut lets.used)?;
         for (d, o) in r.defs {
             self.push_def(d);
@@ -445,7 +447,7 @@ impl Compiled {
     }
 
     /// A statement: its steps join the program's.
-    fn statement(&mut self, item: &str, toks: Option<&[Tok<'_>]>, defs: &Defs, lets: &mut Lets) -> Result<(), String> {
+    fn statement(&mut self, item: &str, toks: Option<&[Token<'_>]>, defs: &Defs, lets: &mut Lets) -> Result<(), String> {
         let tops = parse_statement(item, toks, defs, &mut lets.top, &mut lets.used)?;
         self.program.extend(tops.into_iter().enumerate().map(|(k, t)| Top { joins: k > 0, ..t }));
         Ok(())
@@ -453,7 +455,7 @@ impl Compiled {
 
     /// `(import "PATH")`, or `(import @qualified "PATH")`.
     fn import_item(&mut self, item: &str, defs: &mut Defs, lets: &mut Lets) -> Result<(), String> {
-        let toks = lex(item)?;
+        let toks: Vec<Tok> = lex(item)?.into_iter().map(|t| t.tok).collect();
         match toks.as_slice() {
             [Tok::Open, Tok::Name(_), Tok::Str(path), Tok::Close] => self.import(&super::lexer::string_text(path), false, defs, lets),
             [Tok::Open, Tok::Name(_), Tok::At, Tok::Name(q), Tok::Str(path), Tok::Close] if *q == "qualified" => self.import(&super::lexer::string_text(path), true, defs, lets),
@@ -474,9 +476,9 @@ impl Compiled {
         let (key, text, dir, module, registered) = if file.is_file() {
             let text = std::fs::read_to_string(&file).map_err(|e| format!("import \"{path}\": {e}"))?;
             let key = std::fs::canonicalize(&file).map_or_else(|_| file.display().to_string(), |f| f.display().to_string());
-            (key, std::sync::Arc::new(std::borrow::Cow::Owned(text)), file.parent().map(std::path::Path::to_path_buf), Sym::of(&module_of(&file)?), false)
+            (key, Text::from(text), file.parent().map(std::path::Path::to_path_buf), module_of(&file)?, false)
         } else if let Some(text) = importable(path) {
-            (path.to_string(), std::sync::Arc::new(std::borrow::Cow::Borrowed(text)), None, Sym::of(path), true)
+            (path.to_string(), Text::from(text), None, Sym::of(path), true)
         } else {
             return Err(format!("import \"{path}\": no file {} and no source named {path}", file.display()));
         };
@@ -672,7 +674,7 @@ static PRELUDE: std::sync::LazyLock<Result<(Compiled, Defs), String>> = std::syn
             passes.seqs.push(Sym::of_static(m));
             lets.top = TopNames::start(passes.seqs.len());
             let seq = passes.seqs.len();
-            let r = passes.apply_source(&std::sync::Arc::new(std::borrow::Cow::Borrowed(text)), &mut defs, &mut lets, true).and_then(|_| passes.check_module(seq, &defs));
+            let r = passes.apply_source(&Text::from(text), &mut defs, &mut lets, true).and_then(|_| passes.check_module(seq, &defs));
             r.map_err(|e| format!("the source of {m}: {e}"))?;
             lets.importing.pop();
         }
@@ -696,11 +698,11 @@ fn prelude_read() -> &'static (Compiled, Defs) {
 }
 
 /// The module a file `path` is read as: its name without `.tn`.
-fn module_of(path: &std::path::Path) -> Result<String, String> {
-    let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+fn module_of(path: &std::path::Path) -> Result<Sym, String> {
+    let name = path.file_name().map_or(std::borrow::Cow::Borrowed(""), |n| n.to_string_lossy());
     let module = name.strip_suffix(".tn").unwrap_or(&name);
     match super::names::is_part(module) {
-        true => Ok(module.to_string()),
+        true => Ok(Sym::of(module)),
         false => Err(format!("the module name of \"{name}\" is {module}, not a name: rename the file")),
     }
 }
@@ -757,8 +759,35 @@ pub(crate) fn shown(item: &str) -> String {
     out
 }
 
-/// A source text read, kept once: the written forms of its literals are parts of it.
-pub(crate) type Text = std::sync::Arc<std::borrow::Cow<'static, str>>;
+/// A source text read, kept once: the written forms of its literals are parts of it. A
+/// `String` is moved in, a `&'static str` borrowed.
+#[derive(Clone, PartialEq)]
+pub struct Text(std::sync::Arc<std::borrow::Cow<'static, str>>);
+
+impl From<String> for Text {
+    fn from(s: String) -> Text {
+        Text(std::sync::Arc::new(std::borrow::Cow::Owned(s)))
+    }
+}
+
+impl From<&'static str> for Text {
+    fn from(s: &'static str) -> Text {
+        Text(std::sync::Arc::new(std::borrow::Cow::Borrowed(s)))
+    }
+}
+
+impl From<std::borrow::Cow<'static, str>> for Text {
+    fn from(s: std::borrow::Cow<'static, str>) -> Text {
+        Text(std::sync::Arc::new(s))
+    }
+}
+
+impl std::ops::Deref for Text {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
 
 thread_local! {
     static READING: std::cell::RefCell<Option<Text>> = const { std::cell::RefCell::new(None) };
@@ -800,7 +829,7 @@ impl Written {
 
 impl From<&str> for Written {
     fn from(w: &str) -> Written {
-        Written::of(std::sync::Arc::new(std::borrow::Cow::Owned(w.to_string())), 0, w.len())
+        Written::of(Text::from(w.to_string()), 0, w.len())
     }
 }
 
@@ -857,7 +886,7 @@ fn declared_only(item: &str) -> bool {
 }
 
 /// An item lexed.
-type Lexed<'a> = Result<std::borrow::Cow<'a, [Tok<'a>]>, String>;
+type Lexed<'a> = Result<std::borrow::Cow<'a, [Token<'a>]>, String>;
 
 /// What an item of a source text defines, for the order of its items (`order`).
 #[derive(Clone, PartialEq)]
@@ -920,7 +949,7 @@ fn order(items: &[(usize, &str)], lexed: &[Lexed<'_>], defs: &Defs) -> Result<(V
             }
         } else if let Some(f) = top_assignment(item).map(|(name, _)| Sym::of(name)).and_then(|name| super::names::defined(name).ok().map(|f| (name, f))).filter(|(name, f)| {
             let known = assigned.contains_key(f) || parsed_defines(*f) || super::names::qualified(name).is_some() || super::names::with(|s| s.sees(*name));
-            known || !super::reader::statement(toks).is_ok_and(|p| p.stages.len() > 1)
+            known || !super::reader::statement(toks, item).is_ok_and(|p| p.stages.len() > 1)
         }) {
             assigned.insert(f.1, ());
             (Defines::Global(f.1), 0)
@@ -974,7 +1003,7 @@ fn order(items: &[(usize, &str)], lexed: &[Lexed<'_>], defs: &Defs) -> Result<(V
             let mut ns: Vec<Full> = Vec::new();
             let mut prefixed = String::new();
             for t in body {
-                match t {
+                match &t.tok {
                     Tok::Name(m) if !local(m) => ns.extend(defined(m)),
                     Tok::Sym(m, _) if operators => {
                         ns.extend(defined(m));
@@ -1229,39 +1258,39 @@ impl Lets {
 fn literal_binds(item: &super::reader::LiteralItem) -> Result<super::names::Binds, String> {
     use super::lexer::NumForm;
     use super::names::Binds;
-    use super::reader::LiteralItem;
-    let w = item.written();
-    let ty = |t: &str| super::types::Ty::parse_in(t, None).map_err(|e| format!("{w}: {e}"));
-    let conv = |f: &str| {
-        let m = super::names::split(f).0;
-        if !super::names::with(|s| s.is_loaded_text(m) || s.own == m) {
-            return Err(format!("{w}: no module {m}"));
+    use super::reader::Literals;
+    let w = || shown(item.written.as_str());
+    let ty = |t: Sym| super::types::Ty::parse_sym(t, None).map_err(|e| format!("{}: {e}", w()));
+    let conv = |f: Full| {
+        let m = f.module;
+        if !super::names::with(|s| s.is_loaded(m) || s.own == m) {
+            return Err(format!("{}: no module {m}", w()));
         }
-        let b = Full::find(f).and_then(super::builtins::builtin).ok_or_else(|| format!("{w}: unknown function {f}"))?;
+        let b = super::builtins::builtin(f).ok_or_else(|| format!("{}: unknown function {f}", w()))?;
         match b.sig.converts_literals() {
             true => Ok(b.sig.result.clone()),
-            false => Err(format!("{w}: {f} converts no literals: a function that does is a @pure extern with one @literal parameter")),
+            false => Err(format!("{}: {f} converts no literals: a function that does is a @pure extern with one @literal parameter", w())),
         }
     };
-    Ok(match item {
-        LiteralItem::Numbers(n, t) => {
-            let t = ty(t)?;
+    Ok(match &item.binds {
+        Literals::Numbers(n, t) => {
+            let t = ty(*t)?;
             let c = match n {
                 NumForm::Integer => super::rep::Carrier::Word,
                 NumForm::Float => super::rep::Carrier::Float,
             };
             if t.carrier() != Some(c) {
-                return Err(format!("{w}: {t} is not carried by {}, as {} literals without a suffix are", c.name(), n.word()));
+                return Err(format!("{}: {t} is not carried by {}, as {} literals without a suffix are", w(), c.name(), n.word()));
             }
             Binds::Numbers(*n, t)
         }
-        LiteralItem::Suffix(n, s, f) => Binds::Suffix(*n, Sym::of(s), Full::of_text(f), conv(f)?),
-        LiteralItem::Strings(t, f) => {
-            let (t, r) = (ty(t)?, conv(f)?);
+        Literals::Suffix(n, s, f) => Binds::Suffix(*n, *s, *f, conv(*f)?),
+        Literals::Strings(t, f) => {
+            let (t, r) = (ty(*t)?, conv(*f)?);
             if r != t {
-                return Err(format!("{w}: {f} gives {r}, not {t}"));
+                return Err(format!("{}: {f} gives {r}, not {t}", w()));
             }
-            Binds::Strings(t, Full::of_text(f))
+            Binds::Strings(t, *f)
         }
     })
 }

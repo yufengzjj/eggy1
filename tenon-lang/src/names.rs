@@ -108,7 +108,7 @@ pub(crate) struct Declared {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct LitBinding {
     pub(crate) binds: Binds,
-    pub(crate) written: String,
+    pub(crate) written: super::source::Written,
     pub(crate) module: Sym,
     pub(crate) at: Place,
     pub(crate) item: usize,
@@ -196,14 +196,15 @@ impl Space {
                     LitKind::Suffix(_, x) => format!("the literal suffix {x} is"),
                     LitKind::Str => "string literals are".to_string(),
                 };
-                Err(format!("{written}: {what} bound twice here: {} {} and {} {}", a.module, a.written, b.module, b.written))
+                let shown = |b: &LitBinding| super::source::shown(b.written.as_str());
+                Err(format!("{written}: {what} bound twice here: {} {} and {} {}", a.module, shown(a), b.module, shown(b)))
             }
             (None, Some(_)) => unreachable!(),
         }
     }
 
     /// Records the `(literal ...)` item read, which binds `binds` and is written `written`.
-    pub(crate) fn bind_literals(&mut self, binds: Binds, written: String) {
+    pub(crate) fn bind_literals(&mut self, binds: Binds, written: super::source::Written) {
         let item = self.next_item();
         let b = LitBinding { binds, written, module: self.own, at: self.at, item };
         std::sync::Arc::make_mut(&mut self.literals).push(b);
@@ -285,7 +286,7 @@ impl Space {
             }
         }
         let mut out: Vec<(usize, String)> = items.iter().map(|(i, f, syms)| (*i, f.item(&syms.join(" ")))).collect();
-        out.extend(self.literals.iter().filter(|b| b.module == m).map(|b| (b.item, b.written.clone())));
+        out.extend(self.literals.iter().filter(|b| b.module == m).map(|b| (b.item, super::source::shown(b.written.as_str()))));
         out.sort_by_key(|(i, _)| *i);
         out.into_iter().map(|(_, w)| w).collect()
     }

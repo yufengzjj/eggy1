@@ -5,7 +5,7 @@
 use super::ast::{Cell, Pipe};
 use super::builtins::Impl;
 use super::error::Error;
-use super::lexer::Tok;
+use super::lexer::{Tok, Token};
 use super::rep::Carrier;
 use super::eval::{Run, Last, Steps, Value};
 use super::source::{Written, shown};
@@ -860,7 +860,7 @@ fn next_seq() -> u64 {
 /// trait made before its declarations were read (`registered_trait`).
 pub(crate) fn trait_item(item: &str, defs: &super::defs::Defs, registered: bool) -> Result<(), String> {
     let toks = super::lexer::lex(item)?;
-    let super::reader::TraitDecl { attrs, rust, name, params, methods } = super::reader::trait_item(&toks)?;
+    let super::reader::TraitDecl { attrs, rust, name, params, methods } = super::reader::trait_item(&toks, item)?;
     let rusts = rust.iter().chain(methods.iter().filter_map(|m| m.rust.as_ref())).map(|_| Sym::RUST);
     if !registered && let Some(a) = attrs.into_iter().chain(rusts).next() {
         return Err(format!("trait {name}: @{a} is written only in the sources the language and the host register"));
@@ -934,11 +934,11 @@ fn method_sigs(name: &str, module: Sym, letter: char, methods: &[super::reader::
             if *many {
                 return Err(format!("{}: a method's parameter is written once, not {n}:{t}...", m.name));
             }
-            let ty = Ty::parse_in(t, Some(&mut vars)).map_err(|e| known_in(e, item))?;
+            let ty = Ty::parse_sym(*t, Some(&mut vars)).map_err(|e| known_in(e, item))?;
             params.push(Param { name: *n, ty, rep: Rep::One, tail: false, literal: false });
         }
         let result = match &m.result {
-            Some(r) => Ty::parse_in(r, Some(&mut vars)).map_err(|e| known_in(e, item))?,
+            Some(r) => Ty::parse_sym(*r, Some(&mut vars)).map_err(|e| known_in(e, item))?,
             None => return Err(format!("{}: a method gives a value: write its type after ({} ...)", m.name, m.name)),
         };
         if let Some(c) = vars.get(1) {
@@ -978,7 +978,7 @@ static REGISTERED: std::sync::LazyLock<Result<Vec<Arc<Trait>>, String>> = std::s
         for (n, _, item) in &s.items.traits {
             let read = || -> Result<Arc<Trait>, String> {
                 let toks = super::lexer::lex(item)?;
-                let super::reader::TraitDecl { attrs, rust, name, params, methods } = super::reader::trait_item_static(&toks)?;
+                let super::reader::TraitDecl { attrs, rust, name, params, methods } = super::reader::trait_item_static(&toks, item)?;
                 let letter = letter_of(&name, &params)?;
                 let sigs = method_sigs(&name, Sym::of_static(module), letter, &methods, item)?;
                 let rust = match rust {
@@ -1130,15 +1130,15 @@ pub(crate) fn spaced(item: &str) -> bool {
 
 /// Whether the tokens `toks` of a sub-item start `(extern`, as its text does where it is not
 /// `spaced`.
-pub(crate) fn starts_extern(toks: &[Tok<'_>]) -> bool {
-    matches!(toks.get(1), Some(Tok::Name(n) | Tok::Path(n) | Tok::Sym(n, _)) if n.starts_with("extern"))
+pub(crate) fn starts_extern(toks: &[Token<'_>]) -> bool {
+    matches!(toks.get(1).map(|t| &t.tok), Some(Tok::Name(n) | Tok::Path(n) | Tok::Sym(n, _)) if n.starts_with("extern"))
 }
 
 /// The tokens of the items `inner_items` finds in the item lexed as `toks`.
-pub(crate) fn inner_tokens<'a, 's>(toks: &'a [Tok<'s>], skip: usize) -> Vec<&'a [Tok<'s>]> {
+pub(crate) fn inner_tokens<'a, 's>(toks: &'a [Token<'s>], skip: usize) -> Vec<&'a [Token<'s>]> {
     let (mut out, mut depth, mut start, mut seen) = (Vec::new(), 0i32, 0, 0);
     for (i, t) in toks.iter().enumerate() {
-        match t {
+        match t.tok {
             Tok::Open => {
                 if depth == 1 {
                     start = i;
@@ -1170,7 +1170,7 @@ pub(crate) struct Read {
 /// Reads the item `(impl ...)` of the module of the parse under way, its `def` methods to be
 /// held from the place `slot` of the program; `registered` where the source may write
 /// `extern` methods; the names of the functions its methods use are added to `used`.
-pub(crate) fn impl_item(item: &str, toks: Option<&[Tok<'_>]>, defs: &super::defs::Defs, slot: usize, registered: bool, used: &mut Vec<Sym>) -> Result<Read, String> {
+pub(crate) fn impl_item(item: &str, toks: Option<&[Token<'_>]>, defs: &super::defs::Defs, slot: usize, registered: bool, used: &mut Vec<Sym>) -> Result<Read, String> {
     let head_part = impl_head_part(item);
     // Where a string in the head could set its parentheses apart from the text's, the parts are lexed apart.
     let toks = toks.filter(|_| !head_part.contains('"'));
@@ -1182,7 +1182,7 @@ pub(crate) fn impl_item(item: &str, toks: Option<&[Tok<'_>]>, defs: &super::defs
             &lexed[..]
         }
     };
-    let (attrs, tname, head_text) = super::reader::impl_head(head_toks)?;
+    let (attrs, tname, head_text) = super::reader::impl_head(head_toks, if toks.is_some() { item } else { head_part })?;
     let own = super::names::own();
     let tr = match lookup(tname)? {
         Some(t) => t,
@@ -1192,7 +1192,7 @@ pub(crate) fn impl_item(item: &str, toks: Option<&[Tok<'_>]>, defs: &super::defs
         }
     };
     let mut letters = Vec::new();
-    let head = Ty::parse_in(&head_text, Some(&mut letters)).map_err(|e| known_in(e, item))?;
+    let head = Ty::parse_sym(head_text, Some(&mut letters)).map_err(|e| known_in(e, item))?;
     let shown_text = std::cell::OnceCell::new();
     let shown = || shown_text.get_or_init(|| format!("(impl ({} {head_text}))", tr.shown())).as_str();
     let marked = match &attrs[..] {
@@ -1222,12 +1222,12 @@ pub(crate) fn impl_item(item: &str, toks: Option<&[Tok<'_>]>, defs: &super::defs
     }
     let seq = next_seq();
     let names: Vec<&str> = tr.methods.iter().map(|b| b.name.as_str()).collect();
-    let mut written: Vec<Option<(usize, std::borrow::Cow<[Tok<'_>]>, Option<&super::reader::Extern>)>> = vec![None; tr.methods.len()];
+    let mut written: Vec<Option<(usize, std::borrow::Cow<[Token<'_>]>, Option<&super::reader::Extern>)>> = vec![None; tr.methods.len()];
     let texts = std::cell::OnceCell::new();
     let text = |j: usize| texts.get_or_init(|| inner_items(item, 1))[j];
     let parts = toks.map(|t| inner_tokens(t, 1));
     let spaced = spaced(item);
-    let is_extern = |j: usize, stoks: &[Tok<'_>]| match parts.is_some() && !spaced {
+    let is_extern = |j: usize, stoks: &[Token<'_>]| match parts.is_some() && !spaced {
         true => starts_extern(stoks),
         false => text(j).starts_with("(extern"),
     };
@@ -1239,24 +1239,32 @@ pub(crate) fn impl_item(item: &str, toks: Option<&[Tok<'_>]>, defs: &super::defs
             None => std::borrow::Cow::Owned(super::lexer::lex(text(j))?),
         };
         let found = || format!("expected (def (METHOD PARAM ...) BODY) in {}, found {}", shown(), super::source::shown(text(j)));
-        let name = match stoks.get(1) {
+        let (method, prefix) = match stoks.get(1).map(|t| &t.tok) {
             Some(Tok::Name(k)) if *k == "def" || *k == "extern" => {
                 let i = super::reader::after_attrs(&stoks, 2);
-                let prefix = stoks[2..i].windows(2).any(|w| w[0] == Tok::At && matches!(&w[1], Tok::Name(a) if *a == "prefix"));
-                match (stoks.get(i), stoks.get(i + 1)) {
-                    (Some(Tok::Open), Some(Tok::Name(n))) => std::borrow::Cow::Borrowed(*n),
-                    (Some(Tok::Open), Some(Tok::Sym(n, _))) if prefix => std::borrow::Cow::Owned(super::lexer::prefix_key(n)),
-                    (Some(Tok::Open), Some(Tok::Sym(n, _))) => std::borrow::Cow::Borrowed(*n),
+                let prefix = stoks[2..i].windows(2).any(|w| w[0].tok == Tok::At && matches!(&w[1].tok, Tok::Name(a) if *a == "prefix"));
+                match (stoks.get(i).map(|t| &t.tok), stoks.get(i + 1).map(|t| &t.tok)) {
+                    (Some(Tok::Open), Some(Tok::Name(n))) => (*n, false),
+                    (Some(Tok::Open), Some(Tok::Sym(n, _))) => (*n, prefix),
                     _ => return Err(found()),
                 }
             }
             _ => return Err(found()),
         };
-        let Some(k) = names.iter().position(|n| *n == name) else {
+        let is = |n: &str| match prefix {
+            true => n.strip_suffix(super::lexer::PREFIX_MARK) == Some(method),
+            false => n == method,
+        };
+        let name = || match prefix {
+            true => format!("{method}{}", super::lexer::PREFIX_MARK),
+            false => method.to_string(),
+        };
+        let Some(k) = names.iter().position(|n| is(n)) else {
+            let name = name();
             return Err(format!("{name} is no method of {}; its methods: {}", tr.shown(), names.join(" ")));
         };
         if written[k].is_some() {
-            return Err(format!("{} writes {name} twice", shown()));
+            return Err(format!("{} writes {} twice", shown(), name()));
         }
         let e = match is_extern(j, &stoks) {
             true => read.as_mut().and_then(Iterator::next),
@@ -1279,7 +1287,11 @@ pub(crate) fn impl_item(item: &str, toks: Option<&[Tok<'_>]>, defs: &super::defs
             if !registered {
                 return Err(super::lexer::NO_EXTERN.into());
             }
-            methods.push(extern_method(|| text(j), &stoks, read, b.sig, &head, &letters, &tr, head_text, &own)?);
+            let src = match &stoks {
+                std::borrow::Cow::Borrowed(_) => item,
+                std::borrow::Cow::Owned(_) => text(j),
+            };
+            methods.push(extern_method(|| text(j), &stoks, src, read, b.sig, &head, &letters, &tr, head_text, &own)?);
             continue;
         }
         let sig = instance(b.sig, &head);
@@ -1310,16 +1322,16 @@ fn instance(s: &Sig, head: &Ty) -> Sig {
     Sig { name: s.name, module: s.module, params: s.params.iter().map(param).collect(), last: s.last.as_ref().map(param), result: on(&s.result), pure: s.pure, doc: s.doc.clone(), wheres: Vec::new(), settles: s.settles.clone() }
 }
 
-/// The `extern` method whose text `sub` gives, lexed `toks`, `read` where `install` read it, of
+/// The `extern` method whose text `sub` gives, lexed `toks` from `src`, `read` where `install` read it, of
 /// the implementation of `tr` for `head_ty`, written `head`, whose signature is to be `trait_sig`
 /// for it, its letters `letters`.
 #[allow(clippy::too_many_arguments)]
-fn extern_method<'s>(sub: impl Fn() -> &'s str, toks: &[Tok<'_>], read: Option<&super::reader::Extern>, trait_sig: &Sig, head_ty: &Ty, letters: &[char], tr: &Trait, head: Sym, own: &str) -> Result<Method, String> {
+fn extern_method<'s>(sub: impl Fn() -> &'s str, toks: &[Token<'_>], src: &str, read: Option<&super::reader::Extern>, trait_sig: &Sig, head_ty: &Ty, letters: &[char], tr: &Trait, head: Sym, own: &str) -> Result<Method, String> {
     let parsed;
     let e = match read {
         Some(e) => e,
         None => {
-            parsed = super::reader::extern_item(toks)?;
+            parsed = super::reader::extern_item(toks, src)?;
             &parsed
         }
     };
@@ -1329,10 +1341,10 @@ fn extern_method<'s>(sub: impl Fn() -> &'s str, toks: &[Tok<'_>], read: Option<&
     let mut vars = letters.to_vec();
     let mut params = Vec::new();
     for (n, t, many) in &e.params {
-        params.push(Param { name: *n, ty: Ty::parse_in(t, Some(&mut vars))?, rep: if *many { Rep::Many } else { Rep::One }, tail: false, literal: false });
+        params.push(Param { name: *n, ty: Ty::parse_sym(*t, Some(&mut vars))?, rep: if *many { Rep::Many } else { Rep::One }, tail: false, literal: false });
     }
     let result = match &e.result {
-        Some(r) => Ty::parse_in(r, Some(&mut vars))?,
+        Some(r) => Ty::parse_sym(*r, Some(&mut vars))?,
         None => Ty::Nothing,
     };
     let last = if super::lexer::is_operator_name(&e.name) { None } else { params.pop() };
@@ -1394,12 +1406,12 @@ pub(crate) fn method_sig(full: Full) -> Option<&'static Sig> {
 /// type `head` (its letters `letters`) whose tags carry `tags` (the alias itself where it refers
 /// to itself): by the tag, then by the implementations for the types they carry. An alias of
 /// the same type with an implementation `@derive` made has that one; none is made again.
-pub(crate) fn derive(w: &str, alias: &str, head: &Ty, letters: &[char], tags: Vec<(Sym, Option<Ty>)>) -> Result<Option<Arc<ImplDef>>, String> {
-    let tr = match lookup(Sym::of(w))? {
+pub(crate) fn derive(w: Sym, alias: &str, head: &Ty, letters: &[char], tags: Vec<(Sym, Option<Ty>)>) -> Result<Option<Arc<ImplDef>>, String> {
+    let tr = match lookup(w)? {
         Some(t) => t,
         None => {
             let known: Vec<String> = super::names::with(|s| s.traits.values().map(|t| t.name.to_string()).collect());
-            return Err(super::warn::unknown(format!("unknown trait {w}"), w, known.iter().map(String::as_str)));
+            return Err(super::warn::unknown(format!("unknown trait {w}"), &w, known.iter().map(String::as_str)));
         }
     };
     if tr.core.is_none() {

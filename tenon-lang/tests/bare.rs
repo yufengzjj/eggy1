@@ -86,7 +86,7 @@ fn install() {
 fn run(source: &str) -> Result<(String, Option<String>), String> {
     install();
     let mut prog = Program::new();
-    prog.read(source).map_err(|e| e.to_string())?;
+    prog.read(source.to_string()).map_err(|e| e.to_string())?;
     let (c, _) = prog.finish().map_err(|e| e.to_string())?;
     let out = Rc::new(RefCell::new(String::new()));
     let o = out.clone();

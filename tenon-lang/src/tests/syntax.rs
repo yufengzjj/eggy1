@@ -13,7 +13,7 @@ pub(super) fn compiled(source: &str) -> Result<Compiled, String> {
     super::install();
     let mut p = Program::new();
     let flow = "(import \"tests/lang/imports/flow.tn\")";
-    p.read(&format!("(import \"table\")\n{flow}\n{source}")).map_err(|e| e.to_string())?;
+    p.read(format!("(import \"table\")\n{flow}\n{source}")).map_err(|e| e.to_string())?;
     p.finish().map(|(c, _)| c).map_err(|e| e.to_string())
 }
 
@@ -195,10 +195,18 @@ fn numbers_and_hyphens() {
 
 #[test]
 fn a_slash_between_names_divides() {
-    assert!(lex("semi_shapes").unwrap() == [Tok::Name("semi_shapes".into())] && lex("a/b").unwrap().len() == 3, "names have no /");
+    let toks = |s| lex(s).unwrap().into_iter().map(|t| t.tok).collect::<Vec<_>>();
+    assert!(toks("semi_shapes") == [Tok::Name("semi_shapes")] && toks("a/b").len() == 3, "names have no /");
     let spaced = |before, after| crate::lexer::Spacing { before, after };
-    assert_eq!(lex("a+-b").unwrap()[1], Tok::Sym("+-".into(), spaced(false, false)), "a run of symbols is one token");
-    assert_eq!(lex("x |> num.+. -y").unwrap()[1..], [Tok::Pipe, Tok::Sym("num.+.".into(), spaced(true, true)), Tok::Sym("-".into(), spaced(true, false)), Tok::Name("y".into())]);
+    assert_eq!(toks("a+-b")[1], Tok::Sym("+-", spaced(false, false)), "a run of symbols is one token");
+    assert_eq!(toks("x |> num.+. -y")[1..], [Tok::Pipe, Tok::Sym("num.+.", spaced(true, true)), Tok::Sym("-", spaced(true, false)), Tok::Name("y")]);
+}
+
+#[test]
+fn tokens_know_where_they_are_written() {
+    let spans = |s| lex(s).unwrap().into_iter().map(|t| (t.start, t.end)).collect::<Vec<_>>();
+    assert_eq!(spans("x |> num.+. -y"), [(0, 1), (2, 4), (5, 11), (12, 13), (13, 14)]);
+    assert_eq!(spans("(f # note\n\u{a0}-> ...)"), [(0, 1), (1, 2), (12, 14), (15, 18), (18, 19)]);
 }
 
 #[test]

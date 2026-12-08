@@ -24,7 +24,7 @@ fn declarations() {
     assert_eq!(get("union").unwrap().each(), None);
     assert!(get("assert").unwrap().gives_nothing());
     assert!(get("load").is_none() && get("main").is_none());
-    assert!(get(&crate::lexer::prefix_key("!")).unwrap().is_op() && get("!").is_none() && get("&&").is_none());
+    assert!(get(&crate::lexer::prefix_sym(crate::sym::Sym::of("!"))).unwrap().is_op() && get("!").is_none() && get("&&").is_none());
     assert_eq!(all().iter().filter(|s| s.is_op()).map(|s| s.to_string()).collect::<Vec<_>>(), ["@prefix (! a:num) num"]);
     assert_eq!(get("num.==").unwrap().to_string(), "(== x:a y:a) num where a: eq");
     assert!(all().iter().all(|s| !s.doc.is_empty()));

@@ -1045,7 +1045,7 @@ pub fn simplify_cut(expr: &str, cli: &Cli) -> Result<(String, bool), String> {
     if let Some(s) = compiled::settings(cli, expr) {
         return compiled::run(&s);
     }
-    let (program, _) = cli::parse(cli, Some(&cli::statement(expr)))?;
+    let (program, _) = cli::parse(cli, Some(cli::statement(expr)))?;
     match tenon_lang::execute(&program, &tenon_lang::Options::default()).map_err(|e| e.to_string())? {
         tenon_lang::Ran { value: Some(tenon_lang::Value::Str(t)), .. } => Ok((t.to_string(), builtin_passes::skips() > 0)),
         _ => Err("the program gave no text".into()),

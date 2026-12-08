@@ -55,10 +55,10 @@ pub fn statement(expr: &str) -> String {
 
 /// The program `cli` stands for, read and checked: `preamble`, the items of `--program`, then
 /// `statement` when given; and its warnings.
-pub fn parse(cli: &Cli, statement: Option<&str>) -> Result<(Compiled, Vec<String>), String> {
+pub fn parse(cli: &Cli, statement: Option<String>) -> Result<(Compiled, Vec<String>), String> {
     crate::install();
     let mut prog = Program::new();
-    for text in [Some(preamble(cli).as_str()), cli.program.as_deref(), statement].into_iter().flatten() {
+    for text in [Some(preamble(cli)), cli.program.clone(), statement].into_iter().flatten() {
         prog.read(text).map_err(|e| e.to_string())?;
     }
     prog.finish().map_err(|e| e.to_string())

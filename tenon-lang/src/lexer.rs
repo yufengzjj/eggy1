@@ -178,12 +178,8 @@ pub(crate) fn sym_tok(s: &str, spacing: Spacing) -> Tok<'_> {
 /// What a prefix operator's function is keyed by beside the infix one of the same symbol.
 pub(crate) const PREFIX_MARK: char = '\'';
 
-/// The name of the function the symbol `s` (`M.SYM` too) names written before its operand.
-pub(crate) fn prefix_key(s: &str) -> String {
-    format!("{s}{PREFIX_MARK}")
-}
-
-/// `prefix_key` interned.
+/// The name of the function the symbol `s` (`M.SYM` too) names written before its operand,
+/// interned.
 pub(crate) fn prefix_sym(s: super::sym::Sym) -> super::sym::Sym {
     thread_local! {
         static KEYS: std::cell::RefCell<super::hash::FastMap<super::sym::Sym, super::sym::Sym>> = Default::default();
@@ -203,7 +199,7 @@ pub(crate) fn is_operator_name(name: &str) -> bool {
     n.starts_with(|c: char| symbol_char(c))
 }
 
-/// Whether `name` is the key of a function written before its operand (`prefix_key`).
+/// Whether `name` is the key of a function written before its operand (`prefix_sym`).
 pub(crate) fn is_prefix(name: &str) -> bool {
     name.ends_with(PREFIX_MARK)
 }
@@ -229,9 +225,28 @@ pub(crate) fn name_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
 
-pub(crate) fn lex(s: &str) -> Result<Vec<Tok<'_>>, String> {
+/// A token and the bytes `start..end` of the text it is lexed from that it is written with.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Token<'s> {
+    pub(crate) tok: Tok<'s>,
+    pub(crate) start: u32,
+    pub(crate) end: u32,
+}
+
+/// The token of the text `s`, a name alone.
+pub(crate) fn name_token(s: &str) -> Token<'_> {
+    Token { tok: Tok::Name(s), start: 0, end: s.len() as u32 }
+}
+
+pub(crate) fn lex(s: &str) -> Result<Vec<Token<'_>>, String> {
+    let mut out = Vec::with_capacity(s.len() / 4 + 4);
+    lex_into(s, &mut out)?;
+    Ok(out)
+}
+
+/// The tokens of `s` added to `out`.
+pub(crate) fn lex_into<'s>(s: &'s str, out: &mut Vec<Token<'s>>) -> Result<(), String> {
     let cs = s.as_bytes();
-    let mut out = Vec::with_capacity(cs.len() / 4 + 4);
     let mut i = 0;
     let space_at = |k: usize| k >= cs.len() || cs[k].is_ascii_whitespace() || cs[k] == b'#' || cs[k] >= 0x80 && s[k..].chars().next().is_some_and(char::is_whitespace);
     let space_before = |k: usize| k == 0 || cs[k - 1].is_ascii_whitespace() || cs[k - 1] >= 0x80 && s[..k].chars().next_back().is_some_and(char::is_whitespace);
@@ -287,10 +302,10 @@ pub(crate) fn lex(s: &str) -> Result<Vec<Tok<'_>>, String> {
             _ if s.split('\n').any(|l| code_part(l).contains("(extern")) => return Err(NO_EXTERN.into()),
             _ => return Err(format!("unexpected character {:?} in pipeline", s[i..].chars().next().unwrap())),
         };
-        out.push(tok);
+        out.push(Token { tok, start: i as u32, end: (i + len) as u32 });
         i += len;
     }
-    Ok(out)
+    Ok(())
 }
 
 /// The length of the run of symbol characters `s` starts with.

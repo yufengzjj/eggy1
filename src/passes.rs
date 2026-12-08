@@ -15,7 +15,7 @@ pub(crate) static DEFAULT: std::sync::LazyLock<Compiled> = std::sync::LazyLock::
 pub(crate) fn read(source: &str) -> Result<Compiled, String> {
     crate::install();
     let mut prog = Program::new();
-    prog.read(&format!("(import \"mba\")\n{source}")).map_err(|e| e.to_string())?;
+    prog.read(format!("(import \"mba\")\n{source}")).map_err(|e| e.to_string())?;
     prog.finish().map(|(c, _)| c).map_err(|e| e.to_string())
 }
 
@@ -132,7 +132,7 @@ mod tests {
             ("minimal_max_vars", 31),
         ];
         let checked = |name: &str, value: &str| {
-            tenon_lang::run(&format!("(import \"mba\")\nmba.{name} = {value}\n(parse num_type \"x - y\") |> check_limits"), &tenon_lang::Options::default()).err()
+            tenon_lang::run(format!("(import \"mba\")\nmba.{name} = {value}\n(parse num_type \"x - y\") |> check_limits"), &tenon_lang::Options::default()).err()
         };
         for (name, cap) in caps {
             let msg = format!("{name} is at most {cap}");
@@ -179,7 +179,7 @@ mod tests {
         prog.read(defs).unwrap();
         let unused: Vec<String> = prog.finish().unwrap().1.into_iter().filter(|w| w.contains("never used")).collect();
         assert_eq!(unused, ["(def (simplify g) ...) is never used: it runs only where a later item calls it"], "mba.tn uses its definitions but the one a program calls");
-        let (_, warnings) = crate::cli::parse(&crate::Cli::default(), Some(&crate::cli::statement("x"))).unwrap();
+        let (_, warnings) = crate::cli::parse(&crate::Cli::default(), Some(crate::cli::statement("x"))).unwrap();
         assert_eq!(warnings, Vec::<String>::new(), "nor does the program of the command line");
     }
 

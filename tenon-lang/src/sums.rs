@@ -7,7 +7,7 @@ use super::builtins::{Builtin, Impl};
 use super::defs::Defs;
 use super::eval::{Last, Value};
 use super::sym::{Fresh, Full, Name, Sym};
-use super::syntax::{Node, Syn};
+use super::syntax::{Node, Syn, TypeToks};
 use super::types::{Hint, Param, Rep, Sig, Sum, Ty};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -219,7 +219,8 @@ pub(crate) fn read_postfix() -> &'static Result<Option<Postfix>, String> {
             let module = s.module;
             for (n, _, item) in &s.items.types {
                 let read = || -> Result<Option<Postfix>, String> {
-                    let t = super::reader::type_item(&super::lexer::lex(item)?)?;
+                    let toks = super::lexer::lex(item)?;
+                    let t = super::reader::type_item(&toks, item)?;
                     if !t.postfix {
                         return Ok(None);
                     }
@@ -251,11 +252,11 @@ pub(crate) fn no_postfix() -> String {
 /// The `Postfix` of the item `t` of the module `module`: an alias of one parameter naming a sum
 /// of two tags, one carrying that parameter and one carrying nothing.
 fn postfix_of(t: &super::reader::TypeItem, module: &str) -> Result<Postfix, String> {
-    let name = &t.name;
+    let name = t.name;
     let bad = || format!("{name}: @postfix is on a type of one parameter naming two tags, one carrying the parameter and one nothing, as in ({name} a) <none | some: a>");
     let [p] = &t.params[..] else { return Err(bad()) };
     let letter: Vec<char> = p.chars().collect();
-    let (ty, recursive) = Ty::parse_alias(&t.body, name, &letter)?;
+    let (ty, recursive) = Ty::read_alias(&t.body, &name, &letter)?;
     let tags = match &ty {
         Ty::Sum(s) if !recursive => &s.tags,
         _ => return Err(bad()),
@@ -265,7 +266,7 @@ fn postfix_of(t: &super::reader::TypeItem, module: &str) -> Result<Postfix, Stri
         [(_, Some(Ty::Var(0))), (_, None)] => 0,
         _ => return Err(bad()),
     };
-    Ok(Postfix { alias: Full::new(Sym::of(module), Sym::of(name)), value: tags[value_at].0, empty: tags[1 - value_at].0, value_at })
+    Ok(Postfix { alias: Full::new(Sym::of(module), name), value: tags[value_at].0, empty: tags[1 - value_at].0, value_at })
 }
 
 /// The tags of the `@postfix` alias: the one that carries nothing, and the one that carries the
@@ -296,14 +297,14 @@ fn inhabited(t: &Ty, depth: u32) -> bool {
 /// implementations its `@derive` attributes make.
 pub(crate) fn item(item: &str, defs: &Defs, registered: bool) -> Result<Vec<Arc<super::traits::ImplDef>>, String> {
     let toks = super::lexer::lex(item)?;
-    let super::reader::TypeItem { name, params, body, derives, postfix: marked, default } = super::reader::type_item(&toks)?;
+    let super::reader::TypeItem { name, params, body, derives, postfix: marked, default } = super::reader::type_item(&toks, item)?;
     let own = super::names::own();
     if !super::names::is_part(&name) {
         return Err(format!("a type is defined in its own module: write (type {} ...)", super::names::split(&name).1));
     }
     let written = match params.is_empty() {
-        true => name.clone(),
-        false => format!("({name} {})", params.join(" ")),
+        true => name.to_string(),
+        false => format!("({name} {})", params.iter().map(|p| p.as_str()).collect::<Vec<_>>().join(" ")),
     };
     let letters: Vec<char> = params.iter().filter_map(|p| p.chars().next()).collect();
     if let Some(p) = params.iter().enumerate().find(|(i, p)| !(p.len() == 1 && p.as_bytes()[0].is_ascii_lowercase()) || params[..*i].contains(p)).map(|(_, p)| p) {
@@ -317,13 +318,13 @@ pub(crate) fn item(item: &str, defs: &Defs, registered: bool) -> Result<Vec<Arc<
     }
     let default = default.map(|f| match super::names::qualified(&f) {
         Some((m, n)) => Full::new(Sym::of(m), Sym::of(n)),
-        None => Full::new(own, Sym::of(&f)),
+        None => Full::new(own, f),
     });
-    let full = Full::new(own, Sym::of(&name));
+    let full = Full::new(own, name);
     if super::names::with(|s| s.aliases.contains_key(&full)) {
         return Err(format!("type {name} is defined twice in module {own}"));
     }
-    let (ty, recursive) = Ty::parse_alias(&body, &name, &letters).map_err(|e| match e.split_once("; known:") {
+    let (ty, recursive) = Ty::read_alias(&body, &name, &letters).map_err(|e| match e.split_once("; known:") {
         Some((a, b)) if e.starts_with("unknown type") => format!("{a} in {}; known:{b}", super::source::shown(item)),
         None if e.starts_with("unknown type") => format!("{e} in {}", super::source::shown(item)),
         _ => e,
@@ -387,7 +388,7 @@ pub(crate) fn item(item: &str, defs: &Defs, registered: bool) -> Result<Vec<Arc<
         if derives[..i].contains(w) {
             return Err(format!("{written} derives {w} twice"));
         }
-        made.extend(super::traits::derive(w, &written, &ty, &letters, derived.clone())?);
+        made.extend(super::traits::derive(*w, &written, &ty, &letters, derived.clone())?);
     }
     Ok(made)
 }
@@ -451,7 +452,7 @@ pub(crate) fn shown(c: &Cases, args: &[Pipe], arg: &dyn Fn(&Pipe) -> String) -> 
 struct Pat<'s> {
     tag: Option<(Full, Arc<Alias>, usize)>,
     /// The names bound, each with the type written for it, which makes it a function variable.
-    binds: Vec<(Sym, Option<&'s str>)>,
+    binds: Vec<(Sym, Option<&'s TypeToks<'s>>)>,
     tuple: bool,
     text: String,
 }
@@ -514,13 +515,13 @@ impl<'a> super::elab::Elab<'a> {
             Node::Paren(_) => match x.head_stage().map(|s| &s.items[..]) {
                 Some([t, v]) => match (&t.node, &v.node) {
                     (Node::Name(t), Node::Name(v)) => (*t, vec![(*v, None)], false),
-                    (Node::Name(t), Node::Typed(v, ty)) => (*t, vec![(*v, Some(ty.as_str()))], false),
+                    (Node::Name(t), Node::Typed(v, ty)) => (*t, vec![(*v, Some(ty))], false),
                     (Node::Name(t), Node::Tuple(ps)) => {
                         let mut ns = Vec::new();
                         for p in ps {
                             match p.single().map(|x| &x.node) {
                                 Some(Node::Name(n)) => ns.push((*n, None)),
-                                Some(Node::Typed(n, ty)) => ns.push((*n, Some(ty.as_str()))),
+                                Some(Node::Typed(n, ty)) => ns.push((*n, Some(ty))),
                                 _ => return Err(format!("expected a name in ({t} (a, b, ...)), found {}", self.tok(p.stages[0].items[0].at))),
                             }
                         }
@@ -541,7 +542,7 @@ impl<'a> super::elab::Elab<'a> {
             let all: Vec<&str> = super::names::with(|s| s.tags.keys().map(|k| k.name.as_str()).collect());
             return Err(super::warn::unknown(format!("unknown name {tag}"), &tag, all));
         };
-        let written = |(n, t): &(Sym, Option<&str>)| t.map_or_else(|| n.to_string(), |t| format!("{n}:{t}"));
+        let written = |(n, t): &(Sym, Option<&TypeToks>)| t.map_or_else(|| n.to_string(), |t| format!("{n}:{}", t.text()));
         let text = match (binds.as_slice(), tuple) {
             ([], _) => tag.to_string(),
             (_, true) => format!("({tag} ({}))", binds.iter().map(written).collect::<Vec<_>>().join(", ")),
@@ -553,7 +554,7 @@ impl<'a> super::elab::Elab<'a> {
 
     /// The variable a branch of a `case` (written `pat`) binds as `n`: a value variable, or a
     /// function variable where the function type `t` is written for it.
-    fn branch_slot(&mut self, n: Sym, t: Option<&str>, pat: &str) -> Result<Slot, String> {
+    fn branch_slot(&mut self, n: Sym, t: Option<&TypeToks>, pat: &str) -> Result<Slot, String> {
         self.local_name(n)?;
         let Some(t) = t else {
             if !self.values.contains(&n) {
@@ -561,9 +562,9 @@ impl<'a> super::elab::Elab<'a> {
             }
             return Ok(Slot::Local(n.into(), Holds::Value));
         };
-        let ty = match Ty::parse(t) {
+        let ty = match Ty::read(t) {
             Ok(ty) if ty.is_function() => ty,
-            _ => return Err(format!("{n}:{t} in {pat}: a name there takes a type where it holds a function value, as in (some f:num->num)")),
+            _ => return Err(format!("{n}:{} in {pat}: a name there takes a type where it holds a function value, as in (some f:num->num)", t.text())),
         };
         if let Some(k) = self.local_kind(n).filter(|k| *k != "function") {
             return Err(format!("{n} is a {k} variable, so it cannot hold a function value"));

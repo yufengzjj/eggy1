@@ -59,7 +59,7 @@ pub use rep::{Apply, Arg, Carrier, Data, DictArgs, EachArg, HostArg, HostRet, Na
 pub use step::{Cond, RunCond, RunStep, Step, Tail, TailParam};
 pub use run::{Options, Outcome, Ran, execute, execute_then, run};
 pub use session::{Reply, Session};
-pub use source::Program;
+pub use source::{Program, Text};
 pub use sym::{Full, Sym};
 pub use types::{Param, Sig, Ty};
 pub use value::{Foreign, Obj};

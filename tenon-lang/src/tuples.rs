@@ -177,25 +177,28 @@ impl<'a> Elab<'a> {
     /// `(a, b, ...) = t`: each name bound to its position of the tuple `t`, a value variable,
     /// or a function variable where a function type is written for it (`(h:term->num, k) =
     /// t`).
-    pub(crate) fn unpack(&mut self, names: &[(Sym, Option<String>)], rhs: &Syn) -> Result<Pipe, String> {
+    pub(crate) fn unpack(&mut self, names: &[(Sym, Option<super::syntax::TypeToks>)], rhs: &Syn) -> Result<Pipe, String> {
         for (i, (n, _)) in names.iter().enumerate() {
             if names[..i].iter().any(|(m, _)| m == n) {
                 let before: Vec<&str> = names[..i].iter().map(|(m, _)| m.as_str()).collect();
                 return Err(format!("{n} is written twice in ({}, {n}, ...) = ...", before.join(", ")));
             }
         }
-        let lhs = format!("({})", names.iter().map(|(n, t)| t.as_ref().map_or_else(|| n.to_string(), |t| format!("{n}:{t}"))).collect::<Vec<_>>().join(", "));
+        let lhs = || format!("({})", names.iter().map(|(n, t)| t.as_ref().map_or_else(|| n.to_string(), |t| format!("{n}:{}", t.text()))).collect::<Vec<_>>().join(", "));
         let e = match &rhs.node {
             Node::Name(_) | Node::Tuple(_) | Node::Paren(_) => self.tuple_subject(rhs)?,
-            _ => return Err(format!("{lhs} = ... takes a tuple, as in {lhs} = (1, t), a variable that holds one or a call of a function that gives one; found {}", self.tok(rhs.at))),
+            _ => {
+                let lhs = lhs();
+                return Err(format!("{lhs} = ... takes a tuple, as in {lhs} = (1, t), a variable that holds one or a call of a function that gives one; found {}", self.tok(rhs.at)));
+            }
         };
         let mut slots = Vec::new();
         for (i, (n, t)) in names.iter().enumerate() {
             let holds = match t {
                 None => Holds::Value,
-                Some(t) => match Ty::parse(t) {
+                Some(t) => match Ty::read(t) {
                     Ok(ty) if ty.is_function() => Holds::Fn(ty, Default::default()),
-                    _ => return Err(format!("{n}:{t} in {lhs} = ...: a name there takes a type where it holds a function value, as in (h:num->num, k) = ...")),
+                    _ => return Err(format!("{n}:{} in {} = ...: a name there takes a type where it holds a function value, as in (h:num->num, k) = ...", t.text(), lhs())),
                 },
             };
             let kind = if matches!(holds, Holds::Fn(..)) { "function" } else { "value" };
@@ -203,7 +206,7 @@ impl<'a> Elab<'a> {
                 return Err(format!("{n} is a {k} variable, so it cannot hold position {i} of {}", show_tuple_taken(&e)));
             }
             if var_index(*n).is_some() {
-                return Err(format!("{n} is a global variable; {lhs} = ... binds local variables"));
+                return Err(format!("{n} is a global variable; {} = ... binds local variables", lhs()));
             }
             self.local_name(*n)?;
             match &holds {

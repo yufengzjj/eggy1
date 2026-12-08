@@ -34,7 +34,7 @@ fn compiled_programs_give_what_the_closure_compilation_gives() {
         let text = std::fs::read_to_string(path).unwrap();
         let closure = run(|o| {
             let mut p = Program::new();
-            p.read(&text)?;
+            p.read(text.clone())?;
             let (c, _) = p.finish()?;
             execute(&c, o).map(|r| r.written)
         });

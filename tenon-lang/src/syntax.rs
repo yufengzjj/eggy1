@@ -30,9 +30,9 @@ pub(crate) enum Node<'t> {
     Paren(Pipeline<'t>),
     /// `(a, b, ...)`: the positions of a tuple.
     Tuple(Vec<Pipeline<'t>>),
-    Assign(Lhs, Box<Syn<'t>>),
-    /// `NAME:TYPE` in a pattern of a `case` (`(some f:num->num)`), the type as written.
-    Typed(Sym, String),
+    Assign(Lhs<'t>, Box<Syn<'t>>),
+    /// `NAME:TYPE` in a pattern of a `case` (`(some f:num->num)`).
+    Typed(Sym, TypeToks<'t>),
 }
 
 /// An operand or an operator of `Node::Ops`, each operator with its token.
@@ -40,19 +40,41 @@ pub(crate) enum Node<'t> {
 pub(crate) enum OpPart<'t> {
     Operand(std::rc::Rc<Syn<'t>>),
     /// A symbol before its operand; `loose` where it stands after an operand of the same step
-    /// with white space before it (`a -b`), with that operand as an error writes it.
-    Prefix { sym: Sym, at: usize, loose: Option<String> },
+    /// with white space before it (`a -b`): the token that operand starts at.
+    Prefix { sym: Sym, at: usize, loose: Option<usize> },
     Infix { sym: Sym, at: usize },
 }
 
 /// The left side of an assignment.
 #[derive(Clone, Debug)]
-pub(crate) enum Lhs {
+pub(crate) enum Lhs<'t> {
     Name(Sym),
-    /// `NAME:TYPE`, the type as written.
-    Typed(Sym, String),
+    /// `NAME:TYPE`.
+    Typed(Sym, TypeToks<'t>),
     /// `(a, b, ...)`, each name with the type written for it (`(h:term->num, k)`).
-    Names(Vec<(Sym, Option<String>)>),
+    Names(Vec<(Sym, Option<TypeToks<'t>>)>),
+}
+
+/// A type as written: its tokens, from the one it starts in to the one it ends in (the first
+/// may start with the `:` of `:<`, the last end with the `=` of `?=`), the text they are lexed
+/// from and the bytes `start..end` of it the type takes, its text, which messages write.
+#[derive(Clone, Debug)]
+pub(crate) struct TypeToks<'t> {
+    pub(crate) toks: &'t [super::lexer::Token<'t>],
+    pub(crate) src: &'t str,
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+}
+
+impl<'t> TypeToks<'t> {
+    /// The type `toks` lexed from all of `src`.
+    pub(crate) fn whole(toks: &'t [super::lexer::Token<'t>], src: &'t str) -> TypeToks<'t> {
+        TypeToks { toks, src, start: 0, end: src.len() }
+    }
+
+    pub(crate) fn text(&self) -> &'t str {
+        &self.src[self.start..self.end]
+    }
 }
 
 /// The items of a step written side by side (`fix 3 p` in `(repeat 3 p)`), and the token that

@@ -100,7 +100,7 @@ impl Default for Options {
 }
 
 /// Reads, checks and runs the program `source`.
-pub fn run(source: &str, options: &Options) -> Result<Outcome, Error> {
+pub fn run(source: impl Into<crate::source::Text>, options: &Options) -> Result<Outcome, Error> {
     let mut prog = Program::new();
     prog.read(source)?;
     let (passes, warnings) = prog.finish()?;
@@ -135,5 +135,5 @@ pub(crate) fn written(env: &Run, value: Option<&Value>, shows: super::ast::Cell)
 /// The value the program `source` gives.
 #[cfg(test)]
 pub(crate) fn value(source: &str) -> Result<Option<Value>, Error> {
-    run(source, &Options::default()).map(|o| o.value)
+    run(source.to_string(), &Options::default()).map(|o| o.value)
 }

@@ -86,7 +86,7 @@ fn signed(t: Option<&Ty>) -> bool {
     tenon_lang::installed().rust_type(e.name()).is_some_and(|r| ids.contains(&r.id))
 }
 
-fn compile(module: &str, source: &str) -> Result<(Compiled, Vec<String>), tenon_lang::Error> {
+fn compile(module: &str, source: String) -> Result<(Compiled, Vec<String>), tenon_lang::Error> {
     let mut p = tenon_lang::Program::named(module);
     p.read(source)?;
     p.finish()
@@ -129,7 +129,7 @@ struct Program {
 impl Program {
     #[new]
     #[pyo3(signature = (source, module = "program"))]
-    fn new(source: &str, module: &str) -> PyResult<Program> {
+    fn new(source: String, module: &str) -> PyResult<Program> {
         let (compiled, warnings) = compile(module, source).map_err(error)?;
         Ok(Program { compiled, warnings })
     }
@@ -156,14 +156,14 @@ impl Program {
 /// Reads, checks and runs `source`; gives its value.
 #[pyfunction]
 #[pyo3(signature = (source, max_depth = None, output = None))]
-fn run(py: Python<'_>, source: &str, max_depth: Option<u32>, output: Option<Py<PyAny>>) -> PyResult<Py<PyAny>> {
+fn run(py: Python<'_>, source: String, max_depth: Option<u32>, output: Option<Py<PyAny>>) -> PyResult<Py<PyAny>> {
     Program::new(source, "program")?.run(py, max_depth, output)
 }
 
 /// Reads and checks `source`; gives its warnings.
 #[pyfunction]
 #[pyo3(signature = (source, module = "program"))]
-fn check(source: &str, module: &str) -> PyResult<Vec<String>> {
+fn check(source: String, module: &str) -> PyResult<Vec<String>> {
     compile(module, source).map(|(_, w)| w).map_err(error)
 }
 
@@ -198,7 +198,7 @@ impl Session {
 
     /// Reads, checks and runs the items of `text`; gives the value its statements gave.
     #[pyo3(signature = (text, output = None))]
-    fn feed(&mut self, py: Python<'_>, text: &str, output: Option<Py<PyAny>>) -> PyResult<Py<PyAny>> {
+    fn feed(&mut self, py: Python<'_>, text: String, output: Option<Py<PyAny>>) -> PyResult<Py<PyAny>> {
         let failed = Rc::default();
         self.session.set_output(Some(channel(output, &failed)));
         let r = self.session.feed(text);

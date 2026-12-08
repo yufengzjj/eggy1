@@ -1,6 +1,8 @@
 //! The types of Tenon and the signatures of functions: `Ty`, `Param`, `Sig`.
 
+use super::reader::TypeCx;
 use super::rep::Carrier;
+use super::syntax::TypeToks;
 use super::sym::{Full, Sym};
 use std::fmt;
 use std::sync::{Arc, LazyLock};
@@ -67,7 +69,7 @@ impl ForeignType {
     }
 
     /// `NAME`, or `(NAME PARAM ...)`.
-    fn written(&self) -> String {
+    pub(crate) fn written(&self) -> String {
         match self.params.is_empty() {
             true => self.name.to_string(),
             false => format!("({} {})", self.name, self.params.iter().map(|p| p.as_str()).collect::<Vec<_>>().join(" ")),
@@ -102,7 +104,7 @@ static FOREIGN: LazyLock<Result<Vec<ForeignType>, String>> = LazyLock::new(|| {
 /// The foreign type the item `item` of the source of `module` declares, after the types
 /// `before`.
 pub(crate) fn foreign_type(item: &str, module: Sym, doc: Option<String>, before: &[ForeignType]) -> Result<ForeignType, String> {
-    let super::reader::ForeignItem { attrs, name, params, carrier, .. } = super::reader::foreign_item(&super::lexer::lex(item)?)?;
+    let super::reader::ForeignItem { attrs, name, params, carrier, .. } = super::reader::foreign_item(&super::lexer::lex(item)?, item)?;
     let doc = doc.ok_or_else(|| format!("{name} has no description: write one comment line right before it"))?;
     if before.iter().any(|t| name == t.name) {
         return Err(format!("type {name} is declared twice"));
@@ -498,35 +500,67 @@ impl Ty {
 
     /// Reads `num`, `[term]->[term]`, `term->[term]->num`, `num->(num->num)`, `(num, [term])`,
     /// `term?`, `(table term num)`: a type a program writes, without type variables.
+    #[cfg(test)]
     pub(crate) fn parse(s: &str) -> Result<Ty, String> {
         Ty::parse_in(s, None)
     }
 
     /// `parse`, where `vars` is given the letters of the type variables of the declaration
     /// read, which a type may hold.
+    #[cfg(test)]
     pub(crate) fn parse_in(s: &str, vars: Option<&mut Vec<char>>) -> Result<Ty, String> {
-        let mut r = TypeReader { at: 0, s, vars, this: None, recursive: false };
-        let (ty, _) = r.ty()?;
-        match r.peek() {
-            None => Ok(ty),
-            Some(_) => Err(r.unknown(s)),
-        }
+        let toks = super::lexer::lex(s).map_err(|_| format!("unknown type {s}; known: {}", known_types()))?;
+        Ty::read_in(&TypeToks::whole(&toks, s), vars)
     }
 
-    /// The body `s` of the alias `name` with the parameters `params` (as variables in order),
-    /// and whether it refers to itself (`RecVar(0)`).
-    pub(crate) fn parse_alias(s: &str, name: &str, params: &[char]) -> Result<(Ty, bool), String> {
-        let mut vars = params.to_vec();
-        let mut r = TypeReader { at: 0, s, vars: Some(&mut vars), this: Some((name, params.len())), recursive: false };
-        let (ty, _) = r.ty()?;
-        if r.peek().is_some() {
-            return Err(r.unknown(s));
+    /// `parse_in` of an interned text: the type of a registered declaration, kept as its source
+    /// text; lexed into tokens kept for the thread.
+    pub(crate) fn parse_sym(s: Sym, vars: Option<&mut Vec<char>>) -> Result<Ty, String> {
+        thread_local! {
+            static TOKS: std::cell::Cell<Vec<super::lexer::Token<'static>>> = const { std::cell::Cell::new(Vec::new()) };
         }
-        let recursive = r.recursive;
+        let s = s.as_str();
+        if super::names::is_part(s) {
+            return Ty::read_in(&TypeToks::whole(&[super::lexer::name_token(s)], s), vars);
+        }
+        let mut toks = TOKS.take();
+        toks.clear();
+        let read = match super::lexer::lex_into(s, &mut toks) {
+            Ok(()) => Ty::read_in(&TypeToks::whole(&toks, s), vars),
+            Err(_) => Err(format!("unknown type {s}; known: {}", known_types())),
+        };
+        TOKS.set(toks);
+        read
+    }
+
+    /// The type `t` as written, without type variables.
+    pub(crate) fn read(t: &TypeToks<'_>) -> Result<Ty, String> {
+        Ty::read_in(t, None)
+    }
+
+    /// `read`, where `vars` is given the letters of the type variables of the declaration read.
+    pub(crate) fn read_in(t: &TypeToks<'_>, vars: Option<&mut Vec<char>>) -> Result<Ty, String> {
+        super::reader::read_type(t, &mut TypeCx { vars, this: None, recursive: false }).map(|(ty, _)| ty)
+    }
+
+    /// The body `t` of the alias `name` with the parameters `params` (as variables in order),
+    /// and whether it refers to itself (`RecVar(0)`).
+    pub(crate) fn read_alias(t: &TypeToks<'_>, name: &str, params: &[char]) -> Result<(Ty, bool), String> {
+        let mut vars = params.to_vec();
+        let mut cx = TypeCx { vars: Some(&mut vars), this: Some((name, params.len())), recursive: false };
+        let (ty, _) = super::reader::read_type(t, &mut cx)?;
+        let recursive = cx.recursive;
         if vars.len() > params.len() {
             return Err(format!("unknown type {}", vars[params.len()]));
         }
         Ok((ty, recursive))
+    }
+
+    /// `read_alias` of the text `s`.
+    #[cfg(test)]
+    pub(crate) fn parse_alias(s: &str, name: &str, params: &[char]) -> Result<(Ty, bool), String> {
+        let toks = super::lexer::lex(s)?;
+        Ty::read_alias(&TypeToks::whole(&toks, s), name, params)
     }
 
     /// The tuple type of `ts`.
@@ -597,280 +631,6 @@ fn letter(i: usize) -> String {
     match u8::try_from(i).ok().filter(|i| *i < 26) {
         Some(i) => char::from(b'a' + i).to_string(),
         None => format!("t{i}"),
-    }
-}
-
-/// What a name in a type names besides a foreign type.
-enum Named {
-    /// The alias whose body is read, which has that many parameters.
-    This(usize),
-    Alias(Arc<super::sums::Alias>),
-}
-
-/// The reader of a type written: names, `[X]`, `X?`, `(A)`, `(A, B, ...)`, `(NAME A ...)` and
-/// `A->B`; whitespace separates the arguments of a foreign type.
-struct TypeReader<'s, 'v> {
-    at: usize,
-    s: &'s str,
-    vars: Option<&'v mut Vec<char>>,
-    /// The alias whose body is read and how many parameters it has: its name is a reference to
-    /// itself.
-    this: Option<(&'s str, usize)>,
-    recursive: bool,
-}
-
-impl<'s> TypeReader<'s, '_> {
-    fn unknown(&self, w: &str) -> String {
-        format!("unknown type {w}; known: {}", known_types())
-    }
-
-    /// The next character that is no whitespace, which it moves to.
-    fn peek(&mut self) -> Option<char> {
-        let cs = self.s.as_bytes();
-        while cs.get(self.at).is_some_and(u8::is_ascii_whitespace) {
-            self.at += 1;
-        }
-        cs.get(self.at).map(|c| *c as char)
-    }
-
-    /// `A` or `A->B`, and whether it is a function in parentheses, which as a result is a
-    /// function given whole.
-    fn ty(&mut self) -> Result<(Ty, bool), String> {
-        let (first, closed) = self.postfix()?;
-        self.peek();
-        if !self.s[self.at..].starts_with("->") {
-            return Ok((first, closed));
-        }
-        self.at += 2;
-        let result = match self.ty()? {
-            (f, true) => Ty::Returned(Arc::new(f)),
-            (r, false) => r,
-        };
-        Ok((Ty::func(first, result), false))
-    }
-
-    /// An atom and the `?` after it.
-    fn postfix(&mut self) -> Result<(Ty, bool), String> {
-        let (mut t, mut closed) = self.atom()?;
-        while self.peek() == Some('?') {
-            self.at += 1;
-            t = Ty::opt(t)?;
-            closed = false;
-        }
-        Ok((t, closed))
-    }
-
-    fn atom(&mut self) -> Result<(Ty, bool), String> {
-        let start = self.at;
-        match self.peek() {
-            Some('(') => {
-                self.at += 1;
-                if let Some(t) = self.applied(start)? {
-                    return Ok((t, false));
-                }
-                let mut ts = vec![self.ty()?.0];
-                while self.peek() == Some(',') {
-                    self.at += 1;
-                    ts.push(self.ty()?.0);
-                }
-                if self.peek() != Some(')') {
-                    return Err(self.unknown(self.s));
-                }
-                self.at += 1;
-                match ts.len() {
-                    1 => {
-                        let t = ts.pop().unwrap();
-                        let closed = matches!(t, Ty::Fn(..));
-                        Ok((t, closed))
-                    }
-                    _ => Ok((Ty::tuple(ts)?, false)),
-                }
-            }
-            Some('[') => {
-                self.at += 1;
-                let (e, _) = self.ty()?;
-                if self.peek() != Some(']') {
-                    return Err(self.unknown(self.s));
-                }
-                self.at += 1;
-                Ok((Ty::list(e)?, false))
-            }
-            Some('<') => {
-                self.at += 1;
-                Ok((self.sum()?, false))
-            }
-            _ => {
-                let w = self.name();
-                if let Some(e) = Elem::named(w) {
-                    return Ok((self.foreign(e, Vec::new(), start)?, false));
-                }
-                match self.named(w)? {
-                    Some(n) => Ok((self.applied_alias(n, Vec::new(), start)?, false)),
-                    None => Ok((self.word(w)?, false)),
-                }
-            }
-        }
-    }
-
-    /// `<tag: T | tag2 | ...>` after its `<`.
-    fn sum(&mut self) -> Result<Ty, String> {
-        let start = self.at - 1;
-        let mut tags: Vec<(Sym, Option<Ty>)> = Vec::new();
-        loop {
-            if tags.is_empty() && self.peek() == Some('>') {
-                return Err(format!("a sum has one or more tags: {}", &self.s[start..=self.at]));
-            }
-            let n = self.name();
-            if !super::names::is_part(n) {
-                return Err(self.unknown(self.s));
-            }
-            if n == "_" {
-                return Err(format!("_ is no tag, it is the branch of case for the tags not written: {}", self.s));
-            }
-            let t = match self.peek() {
-                Some(':') => {
-                    self.at += 1;
-                    Some(self.ty()?.0)
-                }
-                _ => None,
-            };
-            if tags.iter().any(|(m, _)| *m == n) {
-                return Err(format!("tag {n} appears twice in {}", self.s));
-            }
-            tags.push((Sym::of(n), t));
-            match self.peek() {
-                Some('|') => self.at += 1,
-                Some('>') => {
-                    self.at += 1;
-                    break;
-                }
-                _ => return Err(self.unknown(self.s)),
-            }
-        }
-        tags.sort_by(|a, b| a.0.cmp(&b.0));
-        Ok(Ty::Sum(Arc::new(Sum { tags: tags.into(), hint: Hint::default() })))
-    }
-
-    /// What the name `w` names besides a foreign type: the alias whose body is read, or an
-    /// alias seen here; `None` for a word or a type variable.
-    fn named(&self, w: &str) -> Result<Option<Named>, String> {
-        let mut cs = w.chars();
-        let letter = match (cs.next(), cs.next()) {
-            (Some(c), None) if c.is_ascii_lowercase() => Some(c),
-            _ => None,
-        };
-        let var = letter.is_some_and(|c| self.vars.as_ref().is_some_and(|v| v.contains(&c) || self.this.is_none()));
-        if w.is_empty() || var {
-            return Ok(None);
-        }
-        if let Some((this, n)) = self.this
-            && (w == this || super::names::split(w).1 == this && super::names::own() == super::names::split(w).0)
-        {
-            return Ok(Some(Named::This(n)));
-        }
-        Ok(super::sums::lookup(w)?.map(Named::Alias))
-    }
-
-    /// The alias `n` given the arguments `args`, written from `start` on.
-    fn applied_alias(&mut self, n: Named, args: Vec<Ty>, start: usize) -> Result<Ty, String> {
-        let count = match &n {
-            Named::This(k) => *k,
-            Named::Alias(a) => a.params.len(),
-        };
-        let texts = || {
-            let found = self.s[start..self.at].trim().to_string();
-            let (name, params) = match &n {
-                Named::This(k) => (self.this.unwrap().0.to_string(), self.vars.as_ref().map(|v| v.iter().take(*k).map(char::to_string).collect::<Vec<_>>()).unwrap_or_default()),
-                Named::Alias(a) => (super::names::with(|s| s.shown_type(a.full())), a.params.iter().map(char::to_string).collect()),
-            };
-            let written = if params.is_empty() { name.clone() } else { format!("({name} {})", params.join(" ")) };
-            (found, name, written)
-        };
-        if args.len() != count {
-            let (found, name, written) = texts();
-            return Err(match count {
-                0 => format!("{name} has no type parameters; found {found}"),
-                1 => format!("{name} has 1 type parameter, as in {written}; found {found}"),
-                k => format!("{name} has {k} type parameters, as in {written}; found {found}"),
-            });
-        }
-        match n {
-            Named::This(_) => {
-                if args.iter().enumerate().any(|(i, t)| *t != Ty::Var(i as u32)) {
-                    let (found, name, written) = texts();
-                    return Err(format!("{name} refers to itself as {found}; a recursive type refers to itself with its parameters as written: {written}"));
-                }
-                self.recursive = true;
-                Ok(Ty::RecVar(0))
-            }
-            Named::Alias(a) => Ok(a.instance(&args)),
-        }
-    }
-
-    /// The name at the current position, which it moves past.
-    fn name(&mut self) -> &'s str {
-        self.peek();
-        let s: &'s str = self.s;
-        let n = s.as_bytes()[self.at..].iter().take_while(|c| c.is_ascii_alphanumeric() || **c == b'_' || **c == b'.').count();
-        self.at += n;
-        &s[self.at - n..self.at]
-    }
-
-    /// After a `(` at `start`: a foreign type written with its arguments, `(NAME A ...)`, up to
-    /// its `)`; `None`, nothing read, where no foreign type's name follows.
-    fn applied(&mut self, start: usize) -> Result<Option<Ty>, String> {
-        let at = self.at;
-        let w = self.name();
-        let follows = matches!(self.peek(), Some(')' | '(' | '[' | '<') | Some('a'..='z' | 'A'..='Z' | '_'));
-        let head = match Elem::named(w) {
-            Some(e) => Some(Err(e)),
-            None if follows => self.named(w)?.map(Ok),
-            None => None,
-        };
-        let Some(head) = head.filter(|_| follows) else {
-            self.at = at;
-            return Ok(None);
-        };
-        let mut args = Vec::new();
-        while !matches!(self.peek(), Some(')') | None) {
-            args.push(self.postfix()?.0);
-        }
-        if self.peek() != Some(')') {
-            return Err(self.unknown(self.s));
-        }
-        self.at += 1;
-        match head {
-            Err(e) => self.foreign(e, args, start).map(Some),
-            Ok(n) => self.applied_alias(n, args, start).map(Some),
-        }
-    }
-
-    /// The foreign type `e` given the arguments `args`, written from `start` on.
-    fn foreign(&self, e: Elem, args: Vec<Ty>, start: usize) -> Result<Ty, String> {
-        let t = e.ty();
-        if args.len() != t.params.len() {
-            let found = self.s[start..self.at].trim();
-            return Err(match t.params.len() {
-                0 => format!("{} has no type parameters; found {found}", t.name),
-                1 => format!("{} has 1 type parameter, as in {}; found {found}", t.name, t.written()),
-                n => format!("{} has {n} type parameters, as in {}; found {found}", t.name, t.written()),
-            });
-        }
-        Ok(Ty::Foreign(e, if args.is_empty() { no_args() } else { args.into() }))
-    }
-
-    fn word(&mut self, w: &str) -> Result<Ty, String> {
-        let mut cs = w.chars();
-        if let (Some(c), None, Some(vars)) = (cs.next(), cs.next(), self.vars.as_mut())
-            && c.is_ascii_lowercase()
-        {
-            let i = vars.iter().position(|v| *v == c).unwrap_or_else(|| {
-                vars.push(c);
-                vars.len() - 1
-            });
-            return Ok(Ty::Var(i as u32));
-        }
-        Err(self.unknown(if w.is_empty() { self.s } else { w }))
     }
 }
 

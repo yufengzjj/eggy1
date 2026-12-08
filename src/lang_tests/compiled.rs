@@ -4,7 +4,7 @@ use crate::{Cli, compiled};
 
 /// What the closure compilation of the command line `cli` gives for `expr`.
 fn closure(expr: &str, cli: &Cli) -> Result<(String, bool), String> {
-    let (program, _) = crate::cli::parse(cli, Some(&crate::cli::statement(expr)))?;
+    let (program, _) = crate::cli::parse(cli, Some(crate::cli::statement(expr)))?;
     match tenon_lang::execute(&program, &tenon_lang::Options::default()).map_err(|e| e.to_string())? {
         tenon_lang::Ran { value: Some(tenon_lang::Value::Str(t)), .. } => Ok((t.to_string(), crate::builtin_passes::skips() > 0)),
         _ => Err("the program gave no text".into()),

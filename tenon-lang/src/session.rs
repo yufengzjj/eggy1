@@ -5,7 +5,7 @@ use crate::ast::{Holds, Pipe, Slot};
 use crate::check::holds_fn;
 use crate::eval::{StepKind, Value, clear_failed, step_kind, with_output};
 use crate::run::{DEFAULT_MAX_DEPTH, Gives, Top, written};
-use crate::source::{Program, items_of, shown, top_assignment};
+use crate::source::{Program, Text, items_of, shown, top_assignment};
 use crate::types::Ty;
 use crate::vars::{parsing, with_values};
 use crate::{Error, Library, install};
@@ -52,9 +52,10 @@ impl Session {
 
     /// Reads the items of `text` as the next items of the program, checks them and runs their
     /// steps on the value the statements before gave; an error leaves the session as it was.
-    pub fn feed(&mut self, text: &str) -> Result<Reply, Error> {
+    /// The text is kept as given: a `String` moved in, a `&'static str` borrowed.
+    pub fn feed(&mut self, text: impl Into<Text>) -> Result<Reply, Error> {
         let before = self.prog.snapshot();
-        self.feed_after(before, text, text)
+        self.feed_after(before, text.into(), None)
     }
 
     /// The output channel of the items fed from now on, as `Options::output`.
@@ -66,18 +67,21 @@ impl Session {
     pub fn load(&mut self, path: &str) -> Result<Reply, Error> {
         let before = self.prog.snapshot();
         self.prog.forget_file(std::path::Path::new(path));
-        self.feed_after(before, &format!("(import {})", crate::quoted(path)), &format!(":load {path}"))
+        self.feed_after(before, format!("(import {})", crate::quoted(path)).into(), Some(path))
     }
 
-    /// `text` read after `before`; `fed` is how `history` writes it.
-    fn feed_after(&mut self, before: Program, text: &str, fed: &str) -> Result<Reply, Error> {
-        let r = self.prog.read(text).and_then(|_| self.advance(&before, before.passes.program.len()));
+    /// `text` read after `before`; `history` writes it as fed, or as `:load PATH` for `load`.
+    fn feed_after(&mut self, before: Program, text: Text, load: Option<&str>) -> Result<Reply, Error> {
+        let r = self.prog.read(text.clone()).and_then(|_| self.advance(&before, before.passes.program.len()));
         match r {
             Ok(reply) => {
                 if self.prog.passes.defaults > before.passes.defaults {
-                    self.library = items_of(text).ok().and_then(|is| is.into_iter().map(|(_, i)| i).find(|i| i.starts_with("(import")).map(shown));
+                    self.library = items_of(&text).ok().and_then(|is| is.into_iter().map(|(_, i)| i).find(|i| i.starts_with("(import")).map(shown));
                 }
-                self.history += &replayed(fed);
+                match load {
+                    Some(path) => self.history += &format!(":load {path}\n"),
+                    None => replayed(&text, &mut self.history),
+                }
                 Ok(reply)
             }
             Err(e) => {
@@ -169,7 +173,7 @@ impl Session {
         p.forget_previous();
         let top = p.top().clone();
         let from = p.passes.program.len();
-        p.read(expr)?;
+        p.read(expr.to_string())?;
         let c = &p.passes;
         let checked = parsing(&mut c.globals.clone(), || c.check_new(from, &[], &top, false)).map_err(Error::new)?;
         let last = c.program[from..].iter().rfind(|t| t.seq == 0 && (t.gives == Gives::Fn || step_kind(&t.pipe) != StepKind::Nothing));
@@ -223,7 +227,7 @@ impl Session {
         let mut copy = Session { prog: self.prog.snapshot(), globals: self.globals.clone(), left: self.left.clone(), left_values: self.left_values.clone(), history: String::new(), library: None, output: self.output.clone() };
         copy.prog.forget_previous();
         let t = copy.type_of(name)?;
-        let shown = copy.feed(name)?.shown.unwrap_or_default();
+        let shown = copy.feed(name.to_string())?.shown.unwrap_or_default();
         Ok((t, shown))
     }
 
@@ -231,12 +235,12 @@ impl Session {
     /// `kind` (`(def`, or the name of a variable it defines) and defines `n`.
     fn comment(&self, m: &str, n: &str, kind: &str) -> Vec<String> {
         let p = &self.prog.passes;
-        let text = match crate::registry::installed().source(m) {
-            Some(s) => s.text.to_string(),
-            None if p.globals.space.own == m => self.history.clone(),
+        let text: std::borrow::Cow<str> = match crate::registry::installed().source(m) {
+            Some(s) => s.text.into(),
+            None if p.globals.space.own == m => self.history.as_str().into(),
             None => {
-                let file = p.globals.space.loaded.iter().rev().find(|(l, ..)| *l == m).map(|(_, key, _)| key.clone());
-                file.and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default()
+                let file = p.globals.space.loaded.iter().rev().find(|(l, ..)| *l == m).map(|(_, key, _)| key);
+                file.and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default().into()
             }
         };
         let lines: Vec<&str> = text.lines().collect();
@@ -313,14 +317,22 @@ impl Session {
     }
 }
 
-/// `fed` as `history` writes it, with a line end.
-fn replayed(fed: &str) -> String {
-    let lines: Vec<&str> = fed.trim_end_matches('\n').lines().collect();
+/// `fed` added to `history` as it writes it, with a line end.
+fn replayed(fed: &str, history: &mut String) {
+    let fed = fed.trim_end_matches('\n');
+    let lines: Vec<&str> = fed.lines().collect();
     let first = lines.first().map_or("", |l| l.trim());
-    let one = first.starts_with(':') || !first.is_empty() && (1..lines.len()).all(|k| crate::shell::open(&lines[..k].join("\n")));
-    match one {
-        true => format!("{}\n", lines.join("\n")),
-        false => format!(":{{\n{}\n:}}\n", lines.join("\n")),
+    let start = |l: &str| l.as_ptr() as usize - fed.as_ptr() as usize;
+    let one = first.starts_with(':') || !first.is_empty() && lines[1..].iter().all(|l| crate::shell::open(&fed[..start(l)]));
+    if !one {
+        history.push_str(if lines.is_empty() { ":{\n\n" } else { ":{\n" });
+    }
+    for l in &lines {
+        history.push_str(l);
+        history.push('\n');
+    }
+    if !one {
+        history.push_str(":}\n");
     }
 }
 

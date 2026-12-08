@@ -945,7 +945,7 @@ fn run_one() {
 /// The egglog terms of the list the program `code` gives after `(import "mba")` and
 /// `num_type = ty`.
 fn run_default(ty: &str, code: &str) -> Vec<String> {
-    match tenon_lang::run(&format!("(import \"mba\")
+    match tenon_lang::run(format!("(import \"mba\")
 mba.num_type = \"{ty}\"
 {code}"), &tenon_lang::Options::default()) {
         Ok(tenon_lang::Outcome { value: Some(tenon_lang::Value::Seq(g)), .. }) => {

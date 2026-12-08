@@ -50,8 +50,11 @@ fn sections(text: &str) -> Vec<String> {
 /// warnings, value and error to stdout, one per line, tagged `warning: `, `value: ` and `error: `.
 fn run_child(files: &LangFiles, path: &Path, section: usize) {
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display())).replace("\r\n", "\n");
-    let parts = sections(&text);
+    let mut parts = sections(&text);
     let (source, block) = split_block(&parts[section]);
+    let len = source.len();
+    let mut source = parts.swap_remove(section);
+    source.truncate(len);
     let tagged = |tag: &str, text: &str| text.lines().for_each(|l| println!("{tag}: {l}"));
     install((files.libs)()).unwrap_or_else(|e| panic!("{e}"));
     let mut program = Program::new();

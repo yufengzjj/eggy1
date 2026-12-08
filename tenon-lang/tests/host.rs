@@ -14,7 +14,7 @@ fn install() {
 fn read_raw(source: &str) -> Result<Compiled, String> {
     install();
     let mut prog = Program::new();
-    prog.read(source).map_err(|e| e.to_string())?;
+    prog.read(source.to_string()).map_err(|e| e.to_string())?;
     prog.finish().map(|(c, _)| c).map_err(|e| e.to_string())
 }
 
@@ -516,7 +516,7 @@ fn a_shared_node_is_another_memo_key_where_a_program_redefines_what_it_calls() {
     let path = lib.display().to_string().replace('\\', "/");
     let run = |own: &str| {
         let mut p = Program::new();
-        p.read(&format!("(import \"{path}\")\n{own}\n(sym \"ab\") |> list.one |> run")).unwrap_or_else(|e| panic!("{e}"));
+        p.read(format!("(import \"{path}\")\n{own}\n(sym \"ab\") |> list.one |> run")).unwrap_or_else(|e| panic!("{e}"));
         let (c, _) = p.finish().unwrap_or_else(|e| panic!("{e}"));
         execute(&c, &Options::default()).unwrap_or_else(|e| panic!("{e}")).written.unwrap()
     };

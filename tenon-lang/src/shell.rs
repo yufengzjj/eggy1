@@ -59,7 +59,7 @@ pub fn main(libs: Vec<Library>, args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let (compiled, warnings) = match prog.read(&text).and_then(|_| prog.finish()) {
+    let (compiled, warnings) = match prog.read(text).and_then(|_| prog.finish()) {
         Ok(r) => r,
         Err(e) => {
             eprintln!("error: {e}");
@@ -369,7 +369,7 @@ fn run_lines(session: &mut Session, input: &mut dyn Lines, out: &mut dyn Write, 
         }
         let items = std::mem::take(&mut text);
         if !items.trim().is_empty() {
-            timed(st.time, out, err, || session.feed(&items));
+            timed(st.time, out, err, || session.feed(items));
             input.names(&|| session.complete(""));
         }
     }

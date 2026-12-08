@@ -20,7 +20,7 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-fn read(src: &str) -> tenon_lang::Compiled {
+fn read(src: &'static str) -> tenon_lang::Compiled {
     let mut prog = Program::new();
     prog.read(src).unwrap_or_else(|e| panic!("{e}"));
     prog.finish().unwrap_or_else(|e| panic!("{e}")).0
@@ -48,7 +48,7 @@ fn every_checked_program_lowers() {
                 }
             }
         }
-        for (i, src) in programs.iter().enumerate() {
+        for (i, src) in programs.into_iter().enumerate() {
             let mut prog = Program::new();
             let Ok((c, _)) = prog.read(src).and_then(|_| prog.finish()) else { continue };
             count += 1;

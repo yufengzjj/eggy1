@@ -9,7 +9,7 @@ use super::builtins::names;
 use super::names::{get, step as resolve};
 use super::defs::{Call, Defs, Named, def_sig};
 use super::infer::ParamUse;
-use super::lexer::{NO_EXTERN, Tok, lex, show_tok};
+use super::lexer::{NO_EXTERN, Token, lex, show_tok};
 use super::reader::NO_ASSIGN;
 use super::sym::{Full, Name, Sym};
 use super::run::{Gives, Top};
@@ -186,7 +186,9 @@ pub(crate) fn seq_of(mut stages: Vec<Pipe>) -> Pipe {
     if stages.len() == 1 { stages.pop().unwrap() } else { Pipe::Seq(stages) }
 }
 pub(crate) struct Elab<'a> {
-    pub(crate) toks: &'a [Tok<'a>],
+    pub(crate) toks: &'a [Token<'a>],
+    /// The text `toks` are lexed from.
+    pub(crate) src: &'a str,
     pub(crate) defs: &'a Defs,
     /// The names of `defs` expanded.
     pub(crate) used: Vec<Sym>,
@@ -261,9 +263,10 @@ impl TopNames {
 }
 
 impl<'a> Elab<'a> {
-    pub(crate) fn new(toks: &'a [Tok<'a>], defs: &'a Defs) -> Elab<'a> {
+    pub(crate) fn new(toks: &'a [Token<'a>], src: &'a str, defs: &'a Defs) -> Elab<'a> {
         Elab {
             toks,
+            src,
             defs,
             used: Vec::new(),
             params: Vec::new(),
@@ -299,7 +302,7 @@ impl<'a> Elab<'a> {
     }
 
     pub(crate) fn tok(&self, i: usize) -> String {
-        show_tok(self.toks.get(i))
+        show_tok(self.toks.get(i).map(|t| &t.tok))
     }
 
     /// The error for items left after a step: past the end of a top-level statement, or
@@ -922,7 +925,7 @@ impl<'a> Elab<'a> {
         match &x.node {
             Node::Name(n) => self.name_step(*n),
             Node::Paren(_) => self.inside(|e| e.paren_step(x)),
-            Node::Typed(n, t) => Err(format!("expected = after {n}:{t}: a type is written after a name where it binds a variable")),
+            Node::Typed(n, t) => Err(format!("expected = after {n}:{}: a type is written after a name where it binds a variable", t.text())),
             _ => Err(format!("expected a name or (, found {}", self.tok(x.at))),
         }
     }
@@ -1238,8 +1241,8 @@ impl<'a> Elab<'a> {
     }
 
     /// `n:t = f`: the variable `n` bound to the function `f` of that type.
-    fn typed_bind(&mut self, n: Sym, t: &str, rhs: &Syn) -> Result<Pipe, String> {
-        let ty = Ty::parse(t).ok().filter(Ty::is_function).ok_or_else(|| format!("{n}:{t} = ...: a function variable takes a function type, as in num->num or text->text"))?;
+    fn typed_bind(&mut self, n: Sym, t: &super::syntax::TypeToks, rhs: &Syn) -> Result<Pipe, String> {
+        let ty = Ty::read(t).ok().filter(Ty::is_function).ok_or_else(|| format!("{n}:{} = ...: a function variable takes a function type, as in num->num or text->text", t.text()))?;
         self.no_macro_value(rhs, || format!("the function variable {n}"))?;
         let outer = std::mem::replace(&mut self.has_previous, true);
         let f = self.fn_rhs(n, &ty, rhs);
@@ -1532,7 +1535,7 @@ impl<'a> Elab<'a> {
     /// else the item read as a value of a type the check gives.
     pub(crate) fn expr(&mut self, x: &Syn) -> Result<Pipe, String> {
         Ok(match &x.node {
-            Node::Ops(parts) => return self.expr(&*arranged(parts)?),
+            Node::Ops(parts) => return self.expr(&*arranged(parts, &|at| super::reader::item_text(self.toks, self.src, at))?),
             Node::Applied { sym, prefix: false, operands } => self.infix(*sym, operands)?,
             Node::Applied { sym, prefix: true, operands } => self.infix(super::lexer::prefix_sym(*sym), operands)?,
             Node::Num(n) => Pipe::Lit(number(n)?),
@@ -1812,8 +1815,8 @@ pub(crate) fn parse_assign_on(name: Sym, val: &str, defs: &Defs, top: &TopNames,
     let go = || {
         assignable(name)?;
         let toks = lex(val)?;
-        let rhs = super::reader::value(&toks)?;
-        let mut p = Elab::new(&toks, defs);
+        let rhs = super::reader::value(&toks, val)?;
+        let mut p = Elab::new(&toks, val, defs);
         rhs.assigned(&mut p.assigned);
         p.values = top.values.clone();
         p.fns = top.fns.clone();
@@ -1831,7 +1834,7 @@ pub(crate) fn parse_assign_on(name: Sym, val: &str, defs: &Defs, top: &TopNames,
 /// The top-level statement `s` of a program: its steps, each with what it gives; `top` the
 /// local variables the statements before bound, to which it adds its own.
 /// `toks`: `s` lexed, or `None` to lex it here.
-pub(crate) fn parse_statement(s: &str, toks: Option<&[Tok<'_>]>, defs: &Defs, top: &mut TopNames, used: &mut Vec<Sym>) -> Result<Vec<Top>, String> {
+pub(crate) fn parse_statement(s: &str, toks: Option<&[Token<'_>]>, defs: &Defs, top: &mut TopNames, used: &mut Vec<Sym>) -> Result<Vec<Top>, String> {
     let lexed;
     let toks = match toks {
         Some(t) => t,
@@ -1841,8 +1844,8 @@ pub(crate) fn parse_statement(s: &str, toks: Option<&[Tok<'_>]>, defs: &Defs, to
         }
     };
     let go = || {
-        let pl = super::reader::statement(toks)?;
-        let mut p = Elab::new(toks, defs);
+        let pl = super::reader::statement(toks, s)?;
+        let mut p = Elab::new(toks, s, defs);
         pl.assigned(&mut p.assigned);
         p.values = top.values.clone();
         p.fns = top.fns.clone();
@@ -1878,9 +1881,9 @@ fn macro_value(n: &str, place: &str) -> String {
 /// `right` group a row of one level from that side, `none` takes no row, and a prefix operator
 /// takes the infix ones above its level into its operand (`!a < b` is `!(a < b)` for `!` at 3
 /// and `<` at 4).
-fn arranged<'t>(parts: &[super::syntax::OpPart<'t>]) -> Result<Rc<Syn<'t>>, String> {
+fn arranged<'t>(parts: &[super::syntax::OpPart<'t>], before: &dyn Fn(usize) -> String) -> Result<Rc<Syn<'t>>, String> {
     let mut at = 0;
-    let e = arrange(parts, &mut at, 0)?;
+    let e = arrange(parts, &mut at, 0, before)?;
     Ok(e)
 }
 
@@ -1891,7 +1894,7 @@ fn fixity_of(sym: Sym, prefix: bool) -> Result<super::names::Fixity, String> {
     super::names::with(|s| s.fixity_here(sym, prefix))?.ok_or_else(|| format!("{sym} is no {kind} operator here: no visible ({kind} ...) declares it"))
 }
 
-fn arrange<'t>(parts: &[super::syntax::OpPart<'t>], at: &mut usize, min: u8) -> Result<Rc<Syn<'t>>, String> {
+fn arrange<'t>(parts: &[super::syntax::OpPart<'t>], at: &mut usize, min: u8, before: &dyn Fn(usize) -> String) -> Result<Rc<Syn<'t>>, String> {
     use super::names::Assoc;
     use super::syntax::OpPart;
     let mut lhs = match &parts[*at] {
@@ -1900,9 +1903,10 @@ fn arrange<'t>(parts: &[super::syntax::OpPart<'t>], at: &mut usize, min: u8) -> 
             x.clone()
         }
         OpPart::Prefix { sym, at: t, loose } => {
-            if let Some(before) = loose
+            if let Some(b) = loose
                 && super::names::with(|s| s.fixity_here(*sym, false)).ok().flatten().is_some()
             {
+                let before = before(*b);
                 let operand = parts.get(*at + 1).map_or_else(String::new, |p| match p {
                     OpPart::Operand(x) => x.text(),
                     _ => "...".into(),
@@ -1911,7 +1915,7 @@ fn arrange<'t>(parts: &[super::syntax::OpPart<'t>], at: &mut usize, min: u8) -> 
             }
             let f = fixity_of(*sym, true)?;
             *at += 1;
-            let x = arrange(parts, at, f.level + 1)?;
+            let x = arrange(parts, at, f.level + 1, before)?;
             Rc::new(Syn { node: Node::Applied { sym: *sym, prefix: true, operands: vec![x] }, at: *t })
         }
         OpPart::Infix { .. } => unreachable!("an infix operator after an operand"),
@@ -1926,7 +1930,7 @@ fn arrange<'t>(parts: &[super::syntax::OpPart<'t>], at: &mut usize, min: u8) -> 
             Assoc::Right => f.level,
             _ => f.level + 1,
         };
-        let rhs = arrange(parts, at, next)?;
+        let rhs = arrange(parts, at, next, before)?;
         if f.assoc == Assoc::None
             && let Some(OpPart::Infix { sym: o, .. }) = parts.get(*at)
             && fixity_of(*o, false)?.level == f.level

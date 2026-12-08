@@ -197,8 +197,9 @@ pub(crate) struct Items {
     /// The `extern` items read (`read_externs`), in order.
     pub(crate) read: Vec<super::reader::Extern>,
     /// For each of `impls`, its tokens and its `extern` methods read, in order, where it lexes.
-    pub(crate) impl_read: Vec<Option<(Vec<super::lexer::Tok<'static>>, Vec<super::reader::Extern>)>>,
-    /// The line each of `impls` ends on and its text's place in the source.
+    pub(crate) impl_read: Vec<Option<(Vec<super::lexer::Token<'static>>, Vec<super::reader::Extern>)>>,
+    /// The line each of `impls` ends on and its text's place in the source, from its first code
+    /// as `source::items_of` starts it, so that its tokens' places are the item's.
     pub(crate) impl_spans: Vec<(usize, std::ops::Range<usize>)>,
 }
 
@@ -228,7 +229,7 @@ impl Items {
                 continue;
             } else {
                 open = Some(n);
-                from = at(line);
+                from = at(code);
                 kept = Items::bucket(code);
                 decl_doc = doc.take();
                 if kept.is_some() {
@@ -294,12 +295,13 @@ fn read_item<T>(
     text: &'static str,
     span: std::ops::Range<usize>,
     item: &str,
-    of_static: fn(&[super::lexer::Tok<'static>]) -> Result<T, String>,
-    of: fn(&[super::lexer::Tok<'_>]) -> Result<T, String>,
+    of_static: fn(&[super::lexer::Token<'static>], &'static str) -> Result<T, String>,
+    of: fn(&[super::lexer::Token<'_>], &str) -> Result<T, String>,
 ) -> Result<T, String> {
-    match super::lexer::lex(&text[span]) {
-        Ok(t) => of_static(&t),
-        Err(_) => of(&super::lexer::lex(item)?),
+    let src = &text[span];
+    match super::lexer::lex(src) {
+        Ok(t) => of_static(&t, src),
+        Err(_) => of(&super::lexer::lex(item)?, item),
     }
 }
 
@@ -388,7 +390,7 @@ pub fn installed() -> &'static Registry {
 
 /// The tokens `install` lexed of the `impl` item at line `line` of the installed source of
 /// `module`, where that item is `text`, which then spans the same lines.
-pub(crate) fn impl_tokens(module: &str, line: usize, text: &str) -> Option<&'static [super::lexer::Tok<'static>]> {
+pub(crate) fn impl_tokens(module: &str, line: usize, text: &str) -> Option<&'static [super::lexer::Token<'static>]> {
     let items = &INSTALLED.get()?.source(module)?.items;
     let i = items.impls.binary_search_by_key(&line, |(n, ..)| *n).ok()?;
     let (toks, _) = items.impl_read[i].as_ref()?;
@@ -396,7 +398,7 @@ pub(crate) fn impl_tokens(module: &str, line: usize, text: &str) -> Option<&'sta
 }
 
 /// The `extern` methods `install` read of the `impl` item it lexed as `toks`, in order.
-pub(crate) fn impl_externs(toks: &[super::lexer::Tok<'_>]) -> Option<&'static [super::reader::Extern]> {
+pub(crate) fn impl_externs(toks: &[super::lexer::Token<'_>]) -> Option<&'static [super::reader::Extern]> {
     let mut read = INSTALLED.get()?.sources.iter().flat_map(|s| s.items.impl_read.iter().flatten());
     read.find(|(t, _)| std::ptr::eq(&t[..], toks)).map(|(_, e)| &e[..])
 }
@@ -735,10 +737,11 @@ fn read_names(
     }
     for ((n, _, item), (_, span)) in items.impls.iter().zip(&items.impl_spans) {
         let head_part = super::traits::impl_head_part(item);
-        let whole = lex(&text[span.clone()]).ok().filter(|_| !head_part.contains('"'));
+        let src = &text[span.clone()];
+        let whole = lex(src).ok().filter(|_| !head_part.contains('"'));
         let (_, tr, head) = match &whole {
-            Some(t) => impl_head_static(t),
-            None => impl_head(&lex(head_part).map_err(at(*n))?),
+            Some(t) => impl_head_static(t, src),
+            None => impl_head(&lex(head_part).map_err(at(*n))?, head_part),
         }
         .map_err(at(*n))?;
         let tr = match super::names::qualified(&tr) {
@@ -761,8 +764,11 @@ fn read_names(
                 continue;
             }
             let mut e = match &parts {
-                Some(p) => extern_item_static(p[j]),
-                None => extern_item(&lex(texts.as_ref().expect("the items as written")[j]).map_err(at(*n))?),
+                Some(p) => extern_item_static(p[j], src),
+                None => {
+                    let sub = texts.as_ref().expect("the items as written")[j];
+                    extern_item(&lex(sub).map_err(at(*n))?, sub)
+                }
             }
             .map_err(at(*n))?;
             if e.path.is_none() && super::lexer::is_operator_name(&e.name) {

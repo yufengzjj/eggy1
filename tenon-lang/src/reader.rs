@@ -3,84 +3,156 @@
 //! assigns, and expressions bind tighter than the side by side items (`(any mul > 1)`).
 
 use super::defs::{DefKind, Role};
-use super::lexer::{self, NumForm, Spacing, Tok, prefix_key, show_tok, sym_tok};
-use super::sym::Sym;
-use super::syntax::{DefItem, Head, Lhs, Node, OpPart, Pipeline, Stage, Syn};
-use super::types::Ty;
+use super::lexer::{self, NumForm, Spacing, Tok, Token, show_tok, sym_tok};
+use super::sym::{Full, Sym};
+use super::syntax::{DefItem, Head, Lhs, Node, OpPart, Pipeline, Stage, Syn, TypeToks};
+use super::types::{Elem, Ty};
+use std::sync::Arc;
 
 pub(crate) const NO_ASSIGN: &str = "an assignment is a step; compare with ==";
 
 struct Reader<'t> {
-    toks: &'t [Tok<'t>],
+    toks: &'t [Token<'t>],
+    /// The text `toks` are lexed from, which gives a type's text as written.
+    src: &'t str,
+    /// The text a message of a type read writes: the type's, or `src`.
+    whole: &'t str,
     at: usize,
     /// Reading a pattern of a `case`, where `NAME:TYPE` binds a function variable.
     pattern: bool,
     /// What is left of the symbol run at `at` where a type took the start of it (`:<` in
-    /// `g:<none | some: a>`).
-    rest: Option<Tok<'t>>,
-    /// Whether the item read follows an operand in its step.
-    loose: bool,
-    /// `toks` where they are a registered source's, whose names are interned without a copy.
-    statics: Option<&'t [Tok<'static>]>,
+    /// `g:<none | some: a>`), and where in `src` it starts.
+    rest: Option<(Tok<'t>, usize)>,
+    /// The token the item before starts at, where the item read follows one in its step.
+    loose: Option<usize>,
+    /// `toks` and `src` where they are a registered source's, whose names are interned without a
+    /// copy.
+    statics: Option<(&'t [Token<'static>], &'static str)>,
 }
 
 impl<'t> Reader<'t> {
-    fn of_static(toks: &'t [Tok<'static>]) -> Reader<'t> {
-        Reader { toks, at: 0, pattern: false, rest: None, loose: false, statics: Some(toks) }
+    fn new(toks: &'t [Token<'t>], src: &'t str) -> Reader<'t> {
+        Reader { toks, src, whole: src, at: 0, pattern: false, rest: None, loose: None, statics: None }
+    }
+
+    fn of_static(toks: &'t [Token<'static>], src: &'static str) -> Reader<'t> {
+        Reader { toks, src, whole: src, at: 0, pattern: false, rest: None, loose: None, statics: Some((toks, src)) }
+    }
+
+    fn tok(&self, i: usize) -> Option<&'t Tok<'t>> {
+        self.toks.get(i).map(|t| &t.tok)
     }
 }
 
-/// The pipeline `toks` hold, a top-level statement or the text of a pipeline.
-pub(crate) fn statement<'t>(toks: &'t [Tok<'t>]) -> Result<Pipeline<'t>, String> {
-    let mut r = Reader { toks, at: 0, pattern: false, rest: None, loose: false, statics: None };
+/// What a type's names are read by: the letters of the type variables of the declaration read,
+/// and the alias whose body is read with its number of parameters, whose name refers to itself
+/// (`recursive` set where it does).
+pub(crate) struct TypeCx<'v> {
+    pub(crate) vars: Option<&'v mut Vec<char>>,
+    pub(crate) this: Option<(&'v str, usize)>,
+    pub(crate) recursive: bool,
+}
+
+/// What a name in a type names besides a foreign type.
+enum Named {
+    /// The alias whose body is read, which has that many parameters.
+    This(usize),
+    Alias(Arc<super::sums::Alias>),
+}
+
+/// The type `t` holds, its names read by `cx`, and whether it is a function in parentheses.
+pub(crate) fn read_type(t: &TypeToks<'_>, cx: &mut TypeCx<'_>) -> Result<(Ty, bool), String> {
+    let mut r = Reader::new(t.toks, t.src);
+    r.whole = t.text();
+    if let Some(Token { tok: Tok::Sym(s, sp), start, .. }) = t.toks.first()
+        && t.start > *start as usize
+    {
+        r.rest = Some((sym_tok(&s[t.start - *start as usize..], Spacing { before: false, after: sp.after }), t.start));
+    }
+    let read = r.ty(Some(cx), "a type")?;
+    let done = match &r.rest {
+        Some((_, at)) => r.at + 1 == t.toks.len() && *at == t.end,
+        None => r.at == t.toks.len() && t.toks.last().is_none_or(|l| l.end as usize <= t.end),
+    };
+    match done {
+        true => Ok(read),
+        false => Err(r.unknown_whole()),
+    }
+}
+
+/// The error of the type `w`, which names no type.
+fn unknown(w: &str) -> String {
+    format!("unknown type {w}; known: {}", super::types::known_types())
+}
+
+/// The type variable the word `w` is where `cx` takes new ones.
+fn word(cx: &mut TypeCx<'_>, w: &str) -> Result<Ty, String> {
+    let mut cs = w.chars();
+    if let (Some(c), None, Some(vars)) = (cs.next(), cs.next(), cx.vars.as_mut())
+        && c.is_ascii_lowercase()
+    {
+        let i = vars.iter().position(|v| *v == c).unwrap_or_else(|| {
+            vars.push(c);
+            vars.len() - 1
+        });
+        return Ok(Ty::Var(i as u32));
+    }
+    Err(unknown(w))
+}
+
+/// The pipeline `toks` hold, a top-level statement or the text of a pipeline, lexed from `src`.
+pub(crate) fn statement<'t>(toks: &'t [Token<'t>], src: &'t str) -> Result<Pipeline<'t>, String> {
+    let mut r = Reader::new(toks, src);
     let p = r.pipeline()?;
     r.end()?;
     Ok(p)
 }
 
-/// The right side of an assignment `toks` hold.
-pub(crate) fn value<'t>(toks: &'t [Tok<'t>]) -> Result<Syn<'t>, String> {
-    let mut r = Reader { toks, at: 0, pattern: false, rest: None, loose: false, statics: None };
+/// The right side of an assignment `toks` hold, lexed from `src`.
+pub(crate) fn value<'t>(toks: &'t [Token<'t>], src: &'t str) -> Result<Syn<'t>, String> {
+    let mut r = Reader::new(toks, src);
     let e = r.rhs()?;
     r.end()?;
     Ok(e)
 }
 
+/// The item that starts at the token `at` of `toks` (lexed from `src`) as an error writes it
+/// (`Syn::text`).
+pub(crate) fn item_text(toks: &[Token<'_>], src: &str, at: usize) -> String {
+    let mut r = Reader::new(toks, src);
+    r.at = at;
+    r.item().map_or_else(|_| show_tok(r.tok(at)), |x| x.text())
+}
+
 /// The definition item `toks` hold, `s` its text.
-pub(crate) fn definition<'t>(toks: &'t [Tok<'t>], s: &str) -> Result<DefItem<'t>, String> {
-    let mut r = Reader { toks, at: 0, pattern: false, rest: None, loose: false, statics: None };
+pub(crate) fn definition<'t>(toks: &'t [Token<'t>], s: &'t str) -> Result<DefItem<'t>, String> {
+    let mut r = Reader::new(toks, s);
     let head = r.head(s, true)?;
-    let body = match r.toks.get(r.at) {
+    let body = match r.tok(r.at) {
         Some(Tok::Close) => None,
         _ => Some(r.pipeline()?),
     };
     r.expect(Tok::Close, ")")?;
     r.end()?;
     if let Some(role) = head.role {
-        let written: Vec<_> = std::iter::once(&head.name).chain(&head.params).map(|s| s.as_str()).collect();
-        let what = format!("def {} ({})", role.attr(), written.join(" "));
+        let what = || {
+            let written: Vec<_> = std::iter::once(&head.name).chain(&head.params).map(|s| s.as_str()).collect();
+            format!("def {} ({})", role.attr(), written.join(" "))
+        };
         if head.params.len() != role.arity() {
-            return Err(format!("{what}: {}", role.shape()));
+            return Err(format!("{}: {}", what(), role.shape()));
         }
         if body.is_none() {
-            return Err(format!("{what}: a {} def has a body, the value it gives", role.attr()));
+            return Err(format!("{}: a {} def has a body, the value it gives", what(), role.attr()));
         }
     }
     Ok(DefItem { head, body })
 }
 
 /// The key of the function the operator `name` names written before its operand (`@prefix`).
-fn prefixed(name: &str, what: &str) -> Result<String, String> {
-    match lexer::is_operator_name(name) {
-        true => Ok(prefix_key(name)),
-        false => Err(format!("{what} @prefix ({name} ...): only an operator's name is written before its operand")),
-    }
-}
-
-/// `prefixed` of an interned name.
 fn prefixed_sym(name: Sym, what: &str) -> Result<Sym, String> {
     match lexer::is_operator_name(&name) {
-        true => Ok(Sym::of_fmt(format_args!("{name}{}", lexer::PREFIX_MARK))),
+        true => Ok(lexer::prefix_sym(name)),
         false => Err(format!("{what} @prefix ({name} ...): only an operator's name is written before its operand")),
     }
 }
@@ -129,14 +201,14 @@ pub(crate) struct TraitDecl {
     pub(crate) methods: Vec<MethodDecl>,
 }
 
-/// The `trait` item `toks` hold, `(trait [@ATTR] (NAME a) METHOD ...)`.
-pub(crate) fn trait_item(toks: &[Tok<'_>]) -> Result<TraitDecl, String> {
-    trait_of(Reader { toks, at: 0, pattern: false, rest: None, loose: false, statics: None })
+/// The `trait` item `toks` hold, `(trait [@ATTR] (NAME a) METHOD ...)`, lexed from `src`.
+pub(crate) fn trait_item(toks: &[Token<'_>], src: &str) -> Result<TraitDecl, String> {
+    trait_of(Reader::new(toks, src))
 }
 
 /// `trait_item` of a registered source's tokens.
-pub(crate) fn trait_item_static(toks: &[Tok<'static>]) -> Result<TraitDecl, String> {
-    trait_of(Reader::of_static(toks))
+pub(crate) fn trait_item_static(toks: &[Token<'static>], src: &'static str) -> Result<TraitDecl, String> {
+    trait_of(Reader::of_static(toks, src))
 }
 
 fn trait_of(mut r: Reader<'_>) -> Result<TraitDecl, String> {
@@ -180,14 +252,14 @@ fn trait_of(mut r: Reader<'_>) -> Result<TraitDecl, String> {
 }
 
 /// The head of the `impl` item `toks` hold, `(impl @ATTR ... (TRAIT TYPE) ...)`: its attributes,
-/// the trait's name and the type as written.
-pub(crate) fn impl_head(toks: &[Tok<'_>]) -> Result<(Vec<Sym>, Sym, Sym), String> {
-    impl_head_of(Reader { toks, at: 0, pattern: false, rest: None, loose: false, statics: None })
+/// the trait's name and the type as written; `src` the text `toks` are lexed from.
+pub(crate) fn impl_head(toks: &[Token<'_>], src: &str) -> Result<(Vec<Sym>, Sym, Sym), String> {
+    impl_head_of(Reader::new(toks, src))
 }
 
 /// `impl_head` of a registered source's tokens.
-pub(crate) fn impl_head_static(toks: &[Tok<'static>]) -> Result<(Vec<Sym>, Sym, Sym), String> {
-    impl_head_of(Reader::of_static(toks))
+pub(crate) fn impl_head_static(toks: &[Token<'static>], src: &'static str) -> Result<(Vec<Sym>, Sym, Sym), String> {
+    impl_head_of(Reader::of_static(toks, src))
 }
 
 fn impl_head_of(mut r: Reader<'_>) -> Result<(Vec<Sym>, Sym, Sym), String> {
@@ -204,26 +276,27 @@ fn impl_head_of(mut r: Reader<'_>) -> Result<(Vec<Sym>, Sym, Sym), String> {
         return Err(bad(&r));
     }
     let name = r.name_sym("a trait name after (impl (")?;
+    let start = r.pos();
     let ty = match r.plain_type() {
         Some(t) if matches!(r.peek(), Some(Tok::Close) | None) => t,
-        Some(t) => r.type_args(t.to_string())?,
+        Some(_) => r.type_args(start)?,
         None => {
-            let t = r.type_atom("a type after the trait")?;
-            r.type_args(t)?
+            r.postfix(None, "a type after the trait")?;
+            r.type_args(start)?
         }
     };
     r.expect(Tok::Close, ") after the type of the impl")?;
     Ok((attrs, name, ty))
 }
 
-/// The `extern` declaration `toks` hold.
-pub(crate) fn extern_item(toks: &[Tok<'_>]) -> Result<Extern, String> {
-    Reader { toks, at: 0, pattern: false, rest: None, loose: false, statics: None }.extern_item()
+/// The `extern` declaration `toks` hold, lexed from `src`.
+pub(crate) fn extern_item(toks: &[Token<'_>], src: &str) -> Result<Extern, String> {
+    Reader::new(toks, src).extern_item()
 }
 
 /// `extern_item` of a registered source's tokens.
-pub(crate) fn extern_item_static(toks: &[Tok<'static>]) -> Result<Extern, String> {
-    Reader::of_static(toks).extern_item()
+pub(crate) fn extern_item_static(toks: &[Token<'static>], src: &'static str) -> Result<Extern, String> {
+    Reader::of_static(toks, src).extern_item()
 }
 
 /// A `foreign` item as read: its attributes, the Rust path after `@rust`, the type's name, its
@@ -237,14 +310,14 @@ pub(crate) struct ForeignItem {
 }
 
 /// The `foreign` item `toks` hold, `(foreign [@ATTR ...] NAME CARRIER)` or
-/// `(foreign [@ATTR ...] (NAME PARAM ...) CARRIER)`.
-pub(crate) fn foreign_item(toks: &[Tok<'_>]) -> Result<ForeignItem, String> {
-    foreign_of(Reader { toks, at: 0, pattern: false, rest: None, loose: false, statics: None })
+/// `(foreign [@ATTR ...] (NAME PARAM ...) CARRIER)`, lexed from `src`.
+pub(crate) fn foreign_item(toks: &[Token<'_>], src: &str) -> Result<ForeignItem, String> {
+    foreign_of(Reader::new(toks, src))
 }
 
 /// `foreign_item` of a registered source's tokens.
-pub(crate) fn foreign_item_static(toks: &[Tok<'static>]) -> Result<ForeignItem, String> {
-    foreign_of(Reader::of_static(toks))
+pub(crate) fn foreign_item_static(toks: &[Token<'static>], src: &'static str) -> Result<ForeignItem, String> {
+    foreign_of(Reader::of_static(toks, src))
 }
 
 fn foreign_of(mut r: Reader<'_>) -> Result<ForeignItem, String> {
@@ -278,9 +351,9 @@ fn foreign_of(mut r: Reader<'_>) -> Result<ForeignItem, String> {
 
 /// The declaration item `toks` hold, `(infix left|right|none N SYM ...)` or
 /// `(prefix N SYM ...)`: how its operators group and bind, and their symbols.
-pub(crate) fn fixity_item(toks: &[Tok<'_>]) -> Result<(super::names::Fixity, Vec<String>), String> {
+pub(crate) fn fixity_item(toks: &[Token<'_>]) -> Result<(super::names::Fixity, Vec<Sym>), String> {
     use super::names::{Assoc, Fixity};
-    let mut r = Reader { toks, at: 0, pattern: false, rest: None, loose: false, statics: None };
+    let mut r = Reader::new(toks, "");
     let shape = "(infix left|right|none N SYM ...) or (prefix N SYM ...), N a digit 0-9";
     let bad = |r: &Reader| format!("expected {shape}, found {}", r.found());
     let prefix = match (r.next().as_deref(), r.next().as_deref()) {
@@ -307,15 +380,16 @@ pub(crate) fn fixity_item(toks: &[Tok<'_>]) -> Result<(super::names::Fixity, Vec
             return Err(bad(&r));
         }
     };
-    let mut syms = Vec::new();
+    let mut syms: Vec<Sym> = Vec::new();
     while let Some(Tok::Sym(s, _)) = r.peek() {
         if super::names::qualified(s).is_some() {
             return Err(format!("{s}: a declaration names the operators of its own module, without one"));
         }
-        if syms.iter().any(|x| x == s) {
+        let sym = r.sym_at(r.at, s);
+        if syms.contains(&sym) {
             return Err(format!("{s} is written twice in one declaration"));
         }
-        syms.push(s.to_string());
+        syms.push(sym);
         r.bump();
     }
     if syms.is_empty() || r.peek() != Some(&Tok::Close) {
@@ -326,44 +400,38 @@ pub(crate) fn fixity_item(toks: &[Tok<'_>]) -> Result<(super::names::Fixity, Vec
     Ok((Fixity { assoc, level }, syms))
 }
 
-/// A `(literal ...)` item as written: the type of the literals it binds, written as a name, and
-/// for a suffix or a string the function that converts them, written `MODULE.FN`.
+/// A `(literal ...)` item: the type of the literals it binds, written as a name, and for a
+/// suffix or a string the function that converts them, written `MODULE.FN`; and its text.
+pub(crate) struct LiteralItem {
+    pub(crate) binds: Literals,
+    pub(crate) written: super::source::Written,
+}
+
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum LiteralItem {
+pub(crate) enum Literals {
     /// `(literal integer TYPE)`, `(literal float TYPE)`.
-    Numbers(NumForm, String),
+    Numbers(NumForm, Sym),
     /// `(literal integer SUFFIX MODULE.FN)`, `(literal float SUFFIX MODULE.FN)`.
-    Suffix(NumForm, String, String),
+    Suffix(NumForm, Sym, Full),
     /// `(literal string TYPE MODULE.FN)`.
-    Strings(String, String),
+    Strings(Sym, Full),
 }
 
-impl LiteralItem {
-    /// The item as written.
-    pub(crate) fn written(&self) -> String {
-        match self {
-            LiteralItem::Numbers(n, t) => format!("(literal {} {t})", n.word()),
-            LiteralItem::Suffix(n, s, f) => format!("(literal {} {s} {f})", n.word()),
-            LiteralItem::Strings(t, f) => format!("(literal string {t} {f})"),
-        }
-    }
-}
-
-/// The `(literal ...)` item `toks` hold.
-pub(crate) fn literal_item(toks: &[Tok<'_>]) -> Result<LiteralItem, String> {
+/// The `(literal ...)` item `toks` hold, lexed from `item`.
+pub(crate) fn literal_item(toks: &[Token<'_>], item: &str) -> Result<LiteralItem, String> {
     let shape = "(literal integer TYPE), (literal integer SUFFIX MODULE.FN), (literal float TYPE), (literal float SUFFIX MODULE.FN) or (literal string TYPE MODULE.FN)";
     let names: Option<Vec<&str>> = match toks {
-        [Tok::Open, inner @ .., Tok::Close] => inner
+        [first, inner @ .., last] if first.tok == Tok::Open && last.tok == Tok::Close => inner
             .iter()
-            .map(|t| match t {
-                Tok::Name(n) => Some(*n),
+            .map(|t| match t.tok {
+                Tok::Name(n) => Some(n),
                 _ => None,
             })
             .collect(),
         _ => None,
     };
     let full = |f: &str| match super::names::qualified(f) {
-        Some(_) => Ok(f.to_string()),
+        Some(_) => Ok(Full::of_text(f)),
         None => Err(format!("{f}: the function that converts literals is written MODULE.FN")),
     };
     let form = |n: &str| match n {
@@ -371,21 +439,23 @@ pub(crate) fn literal_item(toks: &[Tok<'_>]) -> Result<LiteralItem, String> {
         _ => NumForm::Integer,
     };
     let plain = |w: &str, what: &str| match super::names::is_part(w) {
-        true => Ok(w.to_string()),
+        true => Ok(Sym::of(w)),
         false => Err(format!("{w}: {what} is a name without a module")),
     };
-    match names.as_deref() {
-        Some(["literal", n @ ("integer" | "float"), t]) => Ok(LiteralItem::Numbers(form(n), t.to_string())),
-        Some(["literal", n @ ("integer" | "float"), s, f]) => Ok(LiteralItem::Suffix(form(n), plain(s, "a suffix")?, full(f)?)),
-        Some(["literal", "string", t, f]) => Ok(LiteralItem::Strings(t.to_string(), full(f)?)),
-        _ => Err(format!("expected {shape}, found {}", toks.iter().map(|t| show_tok(Some(t))).collect::<Vec<_>>().join(" ").replace("( ", "(").replace(" )", ")"))),
-    }
+    let binds = match names.as_deref() {
+        Some(["literal", n @ ("integer" | "float"), t]) => Literals::Numbers(form(n), Sym::of(t)),
+        Some(["literal", n @ ("integer" | "float"), s, f]) => Literals::Suffix(form(n), plain(s, "a suffix")?, full(f)?),
+        Some(["literal", "string", t, f]) => Literals::Strings(Sym::of(t), full(f)?),
+        _ => return Err(format!("expected {shape}, found {}", toks.iter().map(|t| show_tok(Some(&t.tok))).collect::<Vec<_>>().join(" ").replace("( ", "(").replace(" )", ")"))),
+    };
+    Ok(LiteralItem { binds, written: super::source::written(item) })
 }
 
 /// The position of the token after the attributes `@ATTR ...` of an item from `at`, a
 /// `@rust PATH` with its path.
-pub(crate) fn after_attrs(toks: &[Tok<'_>], at: usize) -> usize {
-    let mut r = Reader { toks, at, pattern: false, rest: None, loose: false, statics: None };
+pub(crate) fn after_attrs(toks: &[Token<'_>], at: usize) -> usize {
+    let mut r = Reader::new(toks, "");
+    r.at = at;
     while r.peek() == Some(&Tok::At) {
         r.bump();
         if let Some(Tok::Name(n)) = r.next().as_deref()
@@ -398,13 +468,13 @@ pub(crate) fn after_attrs(toks: &[Tok<'_>], at: usize) -> usize {
 }
 
 /// The Rust path of the item `(rust PATH)` `toks` hold.
-pub(crate) fn rust_item(toks: &[Tok<'_>]) -> Result<Sym, String> {
-    rust_of(Reader { toks, at: 0, pattern: false, rest: None, loose: false, statics: None })
+pub(crate) fn rust_item(toks: &[Token<'_>], src: &str) -> Result<Sym, String> {
+    rust_of(Reader::new(toks, src))
 }
 
 /// `rust_item` of a registered source's tokens.
-pub(crate) fn rust_item_static(toks: &[Tok<'static>]) -> Result<Sym, String> {
-    rust_of(Reader::of_static(toks))
+pub(crate) fn rust_item_static(toks: &[Token<'static>], src: &'static str) -> Result<Sym, String> {
+    rust_of(Reader::of_static(toks, src))
 }
 
 fn rust_of(mut r: Reader<'_>) -> Result<Sym, String> {
@@ -418,16 +488,16 @@ fn rust_of(mut r: Reader<'_>) -> Result<Sym, String> {
 }
 
 /// The head of the definition item `item` lexed as `toks`, and the position of the token after it.
-pub(crate) fn head_at(toks: &[Tok<'_>], item: &str) -> Option<(Head, usize)> {
-    let mut r = Reader { toks, at: 0, pattern: false, rest: None, loose: false, statics: None };
+pub(crate) fn head_at(toks: &[Token<'_>], item: &str) -> Option<(Head, usize)> {
+    let mut r = Reader::new(toks, item);
     let h = r.head(item, false).ok()?;
     Some((h, r.at))
 }
 
-/// The `type` item `toks` hold, `(type NAME STRUCT)` or `(type (NAME PARAM ...) STRUCT)`: the
-/// alias's name, its parameters and the type it names, as written.
-pub(crate) fn type_item(toks: &[Tok<'_>]) -> Result<TypeItem, String> {
-    let mut r = Reader { toks, at: 0, pattern: false, rest: None, loose: false, statics: None };
+/// The `type` item `toks` hold, `(type NAME STRUCT)` or `(type (NAME PARAM ...) STRUCT)`, lexed
+/// from `src`: the alias's name, its parameters and the type it names, as written.
+pub(crate) fn type_item<'t>(toks: &'t [Token<'t>], src: &'t str) -> Result<TypeItem<'t>, String> {
+    let mut r = Reader::new(toks, src);
     let bad = |r: &Reader| format!("expected (type NAME <...>) or (type (NAME PARAM ...) <...>), found {}", r.found());
     if r.next().as_deref() != Some(&Tok::Open) || !matches!(r.next().as_deref(), Some(Tok::Name(n)) if *n == "type") {
         return Err(bad(&r));
@@ -435,22 +505,22 @@ pub(crate) fn type_item(toks: &[Tok<'_>]) -> Result<TypeItem, String> {
     let (mut derives, mut postfix, mut default) = (Vec::new(), false, None);
     while r.peek() == Some(&Tok::At) {
         r.bump();
-        match r.name("an attribute after @")?.as_str() {
-            "derive" => derives.push(r.name("a trait after @derive")?),
+        match r.name_sym("an attribute after @")?.as_str() {
+            "derive" => derives.push(r.name_sym("a trait after @derive")?),
             "postfix" if postfix => return Err("a type has @postfix once".into()),
             "postfix" => postfix = true,
             "default" if default.is_some() => return Err("a type has @default once".into()),
-            "default" => default = Some(r.name("the function after @default")?),
+            "default" => default = Some(r.name_sym("the function after @default")?),
             a => return Err(format!("unknown attribute @{a} of a type; known: @derive @postfix @default")),
         }
     }
     let (name, params) = match r.peek() {
         Some(Tok::Open) => {
             r.bump();
-            let name = r.name("a type name after (type (")?;
+            let name = r.name_sym("a type name after (type (")?;
             let mut params = Vec::new();
             while r.peek() != Some(&Tok::Close) {
-                params.push(r.name(|| format!("a type parameter or ) in (type ({name} ...)"))?);
+                params.push(r.name_sym(|| format!("a type parameter or ) in (type ({name} ...)"))?);
             }
             r.bump();
             if params.is_empty() {
@@ -458,10 +528,10 @@ pub(crate) fn type_item(toks: &[Tok<'_>]) -> Result<TypeItem, String> {
             }
             (name, params)
         }
-        Some(Tok::Name(_)) => (r.name("a type name")?, Vec::new()),
+        Some(Tok::Name(_)) => (r.name_sym("a type name")?, Vec::new()),
         _ => return Err(bad(&r)),
     };
-    let body = r.type_text()?;
+    let body = r.type_toks("a type after :")?;
     r.expect(Tok::Close, || format!(") after the type {name} names"))?;
     r.end()?;
     Ok(TypeItem { name, params, body, derives, postfix, default })
@@ -469,13 +539,13 @@ pub(crate) fn type_item(toks: &[Tok<'_>]) -> Result<TypeItem, String> {
 
 /// An item `(type ...)` as read: its name, parameters, body, the traits of its `@derive`s,
 /// whether it has `@postfix`, and the function its `@default` names.
-pub(crate) struct TypeItem {
-    pub name: String,
-    pub params: Vec<String>,
-    pub body: String,
-    pub derives: Vec<String>,
+pub(crate) struct TypeItem<'t> {
+    pub name: Sym,
+    pub params: Vec<Sym>,
+    pub body: TypeToks<'t>,
+    pub derives: Vec<Sym>,
     pub postfix: bool,
-    pub default: Option<String>,
+    pub default: Option<Sym>,
 }
 
 fn starts_item(t: Option<&Tok<'_>>) -> bool {
@@ -518,7 +588,7 @@ fn call_first(mut p: Pipeline<'_>, at: usize) -> Pipeline<'_> {
 
 impl<'t> Reader<'t> {
     fn peek(&self) -> Option<&Tok<'t>> {
-        self.rest.as_ref().or_else(|| self.toks.get(self.at))
+        self.rest.as_ref().map(|r| &r.0).or_else(|| self.tok(self.at))
     }
 
     fn bump(&mut self) {
@@ -541,7 +611,7 @@ impl<'t> Reader<'t> {
             }
             _ => return false,
         };
-        self.rest = Some(rest);
+        self.rest = Some((rest, self.pos() + s.len()));
         true
     }
 
@@ -560,8 +630,8 @@ impl<'t> Reader<'t> {
 
     fn next(&mut self) -> Option<std::borrow::Cow<'t, Tok<'t>>> {
         let t = match self.rest.take() {
-            Some(t) => Some(std::borrow::Cow::Owned(t)),
-            None => self.toks.get(self.at).map(std::borrow::Cow::Borrowed),
+            Some((t, _)) => Some(std::borrow::Cow::Owned(t)),
+            None => self.tok(self.at).map(std::borrow::Cow::Borrowed),
         };
         self.at += 1;
         t
@@ -574,22 +644,15 @@ impl<'t> Reader<'t> {
         }
     }
 
-    fn name(&mut self, what: impl Expected) -> Result<String, String> {
-        match self.next().as_deref() {
-            Some(Tok::Name(n)) => Ok(n.to_string()),
-            x => Err(format!("expected {}, found {}", what.text(), show_tok(x))),
-        }
-    }
-
     /// The name the token at `at`, whose text is `n`, writes, interned.
     fn sym_at(&self, at: usize, n: &str) -> Sym {
-        match self.statics.and_then(|t| t.get(at)) {
+        match self.statics.and_then(|(t, _)| t.get(at)).map(|t| &t.tok) {
             Some(Tok::Name(s) | Tok::Path(s) | Tok::Sym(s, _)) => Sym::of_static(s),
             _ => Sym::of(n),
         }
     }
 
-    /// `name`, interned.
+    /// The name at the reader, interned.
     fn name_sym(&mut self, what: impl Expected) -> Result<Sym, String> {
         let at = self.rest.is_none().then_some(self.at);
         match self.next().as_deref() {
@@ -603,12 +666,11 @@ impl<'t> Reader<'t> {
 
     /// `defined_name`, interned.
     fn defined_name_sym(&mut self, what: impl Expected) -> Result<Sym, String> {
-        let at = self.at;
-        let fresh = self.rest.is_none();
+        let (at, fresh) = (self.at, self.rest.is_none());
         let name = self.defined_name(what)?;
-        Ok(match self.toks.get(at) {
-            Some(Tok::Name(n) | Tok::Sym(n, _)) if fresh && *n == name => self.sym_at(at, n),
-            _ => Sym::of(&name),
+        Ok(match fresh {
+            true => self.sym_at(at, name),
+            false => Sym::of(name),
         })
     }
 
@@ -617,8 +679,8 @@ impl<'t> Reader<'t> {
         if self.rest.is_some() {
             return None;
         }
-        let Some(Tok::Name(n)) = self.toks.get(self.at) else { return None };
-        match self.toks.get(self.at + 1) {
+        let Some(Tok::Name(n)) = self.tok(self.at) else { return None };
+        match self.tok(self.at + 1) {
             Some(Tok::Arrow) => return None,
             Some(Tok::Sym(s, _)) if s.starts_with("->") || s.starts_with('?') => return None,
             _ => {}
@@ -628,28 +690,46 @@ impl<'t> Reader<'t> {
         Some(s)
     }
 
-    /// `type_text`, interned.
+    /// The type at the reader, read past: its text as written, interned.
     fn type_sym_text(&mut self) -> Result<Sym, String> {
         if let Some(s) = self.plain_type() {
             return Ok(s);
         }
-        Ok(Sym::of(&self.type_text()?))
+        let start = self.pos();
+        self.ty(None, "a type after :")?;
+        Ok(self.text_sym(start, self.end_pos()))
     }
 
-    /// The type `ty` of an impl's head followed by its type arguments, up to its `)`.
-    fn type_args(&mut self, mut ty: String) -> Result<Sym, String> {
-        while !matches!(self.peek(), Some(Tok::Close) | None) {
-            ty = format!("{ty} {}", self.type_atom("a type")?);
+    /// The text `start..end` of the source, interned.
+    fn text_sym(&self, start: usize, end: usize) -> Sym {
+        match self.statics {
+            Some((_, src)) => Sym::of_static(&src[start..end]),
+            None => Sym::of(&self.src[start..end]),
         }
-        Ok(Sym::of(&ty))
+    }
+
+    /// The type of an impl's head, written from `start`, with its type arguments, up to its `)`.
+    fn type_args(&mut self, start: usize) -> Result<Sym, String> {
+        while !matches!(self.peek(), Some(Tok::Close) | None) {
+            self.postfix(None, "a type")?;
+        }
+        Ok(self.text_sym(start, self.end_pos()))
+    }
+
+    /// The type at the reader, read past: its tokens and its text as written.
+    fn type_toks(&mut self, what: &str) -> Result<TypeToks<'t>, String> {
+        let (first, start) = (self.at, self.pos());
+        self.ty(None, what)?;
+        let last = if self.rest.is_some() { self.at } else { self.at - 1 };
+        Ok(TypeToks { toks: &self.toks[first..=last], src: self.src, start, end: self.end_pos() })
     }
 
     /// The name a definition or declaration defines: a name, or an operator's symbol, which
     /// white space parts from what follows.
-    fn defined_name(&mut self, what: impl Expected) -> Result<String, String> {
+    fn defined_name(&mut self, what: impl Expected) -> Result<&'t str, String> {
         let (name, glued) = match self.next().as_deref() {
-            Some(Tok::Name(n)) => (n.to_string(), false),
-            Some(Tok::Sym(n, sp)) => (n.to_string(), !sp.after),
+            Some(Tok::Name(n)) => (*n, false),
+            Some(Tok::Sym(n, sp)) => (*n, !sp.after),
             t => return Err(format!("expected {}, found {}", what.text(), show_tok(t))),
         };
         match self.peek() {
@@ -686,17 +766,11 @@ impl<'t> Reader<'t> {
                 _ => self.pattern,
             };
             let outer = std::mem::replace(&mut self.pattern, pattern);
-            self.loose = !items.is_empty();
+            self.loose = items.last().map(|x| x.at);
             let x = self.item();
-            self.loose = false;
+            self.loose = None;
             self.pattern = outer;
-            let mut x = x?;
-            if let Node::Ops(parts) = &mut x.node
-                && let Some(OpPart::Prefix { loose: Some(before), .. }) = parts.first_mut()
-            {
-                *before = items.last().map_or_else(String::new, Syn::text);
-            }
-            items.push(x);
+            items.push(x?);
         }
         Ok(Stage { items, end: self.at })
     }
@@ -704,7 +778,7 @@ impl<'t> Reader<'t> {
     /// Whether the token after a name at `at` writes its type: `:`, or a symbol run that starts
     /// with it right after the name (`g:<none | some: a>`).
     fn typed_at(&self, at: usize) -> bool {
-        match self.toks.get(at) {
+        match self.tok(at) {
             Some(Tok::Colon) => true,
             Some(Tok::Sym(s, sp)) => s.starts_with(':') && !sp.before,
             _ => false,
@@ -713,19 +787,18 @@ impl<'t> Reader<'t> {
 
     fn item(&mut self) -> Result<Syn<'t>, String> {
         let at = self.at;
-        let toks = self.toks;
-        if let Some(Tok::Name(n)) = toks.get(self.at)
+        if let Some(Tok::Name(n)) = self.tok(self.at)
             && self.rest.is_none()
             && self.typed_at(self.at + 1)
         {
             let s = self.sym_at(self.at, n);
             self.bump();
             self.type_sym(":");
-            let t = self.type_text()?;
+            let t = self.type_toks("a type after :")?;
             if self.pattern && matches!(self.peek(), Some(Tok::Close | Tok::Comma)) {
                 return Ok(Syn { node: Node::Typed(s, t), at });
             }
-            self.expect(Tok::Assign, || format!("= after {n}:{t}"))?;
+            self.expect(Tok::Assign, || format!("= after {n}:{}", t.text()))?;
             let rhs = self.rhs()?;
             return Ok(Syn { node: Node::Assign(Lhs::Typed(s, t), Box::new(rhs)), at });
         }
@@ -750,7 +823,7 @@ impl<'t> Reader<'t> {
 
     /// `(a:TYPE, b, ...)` before `=`, a type written for some name, read up to the `=`;
     /// `None`, nothing read, for anything else.
-    fn typed_names(&mut self) -> Option<Vec<(Sym, Option<String>)>> {
+    fn typed_names(&mut self) -> Option<Vec<(Sym, Option<TypeToks<'t>>)>> {
         let start = self.at;
         let names = self.typed_names_at();
         if names.is_none() {
@@ -760,15 +833,14 @@ impl<'t> Reader<'t> {
         names
     }
 
-    fn typed_names_at(&mut self) -> Option<Vec<(Sym, Option<String>)>> {
+    fn typed_names_at(&mut self) -> Option<Vec<(Sym, Option<TypeToks<'t>>)>> {
         if self.peek() != Some(&Tok::Open) {
             return None;
         }
         self.bump();
-        let toks = self.toks;
         let mut names = Vec::new();
         loop {
-            let Some(Tok::Name(n)) = toks.get(self.at) else { return None };
+            let Some(Tok::Name(n)) = self.tok(self.at) else { return None };
             if self.rest.is_some() {
                 return None;
             }
@@ -778,7 +850,7 @@ impl<'t> Reader<'t> {
             let t = match typed {
                 true => {
                     self.type_sym(":");
-                    Some(self.type_text().ok()?)
+                    Some(self.type_toks("a type after :").ok()?)
                 }
                 false => None,
             };
@@ -794,14 +866,14 @@ impl<'t> Reader<'t> {
     }
 
     /// The names of `(a, b, ...) = ...`.
-    fn names(&self, ps: &[Pipeline<'t>]) -> Result<Vec<(Sym, Option<String>)>, String> {
+    fn names(&self, ps: &[Pipeline<'t>]) -> Result<Vec<(Sym, Option<TypeToks<'t>>)>, String> {
         let mut names = Vec::new();
         for p in ps {
             match p.single() {
                 Some(Syn { node: Node::Name(n), .. }) => names.push((*n, None)),
                 _ => {
                     let at = p.stages[0].items[0].at;
-                    return Err(format!("expected a name in (a, b, ...) = ..., found {}", show_tok(self.toks.get(at))));
+                    return Err(format!("expected a name in (a, b, ...) = ..., found {}", show_tok(self.tok(at))));
                 }
             }
         }
@@ -821,18 +893,18 @@ impl<'t> Reader<'t> {
     fn ops(&mut self) -> Result<Syn<'t>, String> {
         let at = self.at;
         let mut parts = Vec::new();
-        let mut loose = std::mem::take(&mut self.loose);
+        let mut loose = self.loose.take();
         loop {
-            while let Some(Tok::Sym(sym, sp)) = self.toks.get(self.at).filter(|_| self.rest.is_none()) {
+            while let Some(Tok::Sym(sym, sp)) = self.tok(self.at).filter(|_| self.rest.is_none()) {
                 if sp.after {
-                    return Err(format!("write {sym}{}: a prefix operator stands right before its operand", written_next(self.toks.get(self.at + 1))));
+                    return Err(format!("write {sym}{}: a prefix operator stands right before its operand", written_next(self.tok(self.at + 1))));
                 }
-                parts.push(OpPart::Prefix { sym: Sym::of(sym), at: self.at, loose: std::mem::take(&mut loose).then(String::new) });
+                parts.push(OpPart::Prefix { sym: self.sym_at(self.at, sym), at: self.at, loose: loose.take() });
                 self.bump();
             }
-            loose = false;
+            loose = None;
             let x = self.atom()?;
-            let infix = match self.toks.get(self.at).filter(|_| self.rest.is_none()) {
+            let infix = match self.tok(self.at).filter(|_| self.rest.is_none()) {
                 Some(Tok::Sym(sym, sp)) if !(sp.before && !sp.after) => Some((sym, sp)),
                 _ => None,
             };
@@ -845,10 +917,10 @@ impl<'t> Reader<'t> {
             };
             parts.push(OpPart::Operand(std::rc::Rc::new(x)));
             if !sp.before && sp.after {
-                let before = show_tok(self.toks.get(self.at - 1));
-                return Err(format!("write {before} {sym} {}: an infix operator has space on both sides or neither", written_next(self.toks.get(self.at + 1))));
+                let before = show_tok(self.tok(self.at - 1));
+                return Err(format!("write {before} {sym} {}: an infix operator has space on both sides or neither", written_next(self.tok(self.at + 1))));
             }
-            parts.push(OpPart::Infix { sym: Sym::of(sym), at: self.at });
+            parts.push(OpPart::Infix { sym: self.sym_at(self.at, sym), at: self.at });
             self.bump();
         }
         Ok(Syn { node: Node::Ops(parts), at })
@@ -856,7 +928,7 @@ impl<'t> Reader<'t> {
 
     fn atom(&mut self) -> Result<Syn<'t>, String> {
         let at = self.at;
-        let node = match self.toks.get(self.at) {
+        let node = match self.tok(self.at) {
             Some(Tok::Num(n)) => Node::Num(*n),
             Some(Tok::Str(s)) => Node::Str(s),
             Some(Tok::Name(n)) if *n == "where" => return Err("a program writes no constraints: the check gives them".into()),
@@ -900,66 +972,291 @@ impl<'t> Reader<'t> {
         Ok(Syn { node, at })
     }
 
-    /// A type written after `:`: a name, a list type `[X]`, a tuple type `(A, B, ...)`, `X?`,
-    /// or `A->B`.
-    fn type_text(&mut self) -> Result<String, String> {
-        let mut t = self.type_atom("a type after :")?;
-        while self.type_sym("->") {
-            t = format!("{t}->{}", self.type_atom("a type after ->")?);
+    /// Where the reader is in `src`: where the token at it, or what is left of it, starts.
+    fn pos(&self) -> usize {
+        match &self.rest {
+            Some((_, at)) => *at,
+            None => self.toks.get(self.at).map_or(self.src.len(), |t| t.start as usize),
         }
-        Ok(t)
     }
 
-    fn type_atom(&mut self, what: &str) -> Result<String, String> {
-        let list = self.peek() == Some(&Tok::OpenList);
-        let open = self.peek() == Some(&Tok::Open);
-        let mut t = match () {
-            _ if list => {
-                self.bump();
-                let e = self.type_text()?;
-                self.expect(Tok::CloseList, "] after a list type")?;
-                format!("[{e}]")
-            }
-            _ if self.type_sym("<") => {
-                if self.at_type_sym(">") {
-                    return Err("a sum has one or more tags: <>".into());
-                }
-                let mut tags = Vec::new();
-                loop {
-                    let mut tag = self.name("a tag in <...>")?;
-                    if self.type_sym(":") {
-                        tag = format!("{tag}: {}", self.type_text()?);
-                    }
-                    tags.push(tag);
-                    if self.type_sym("|") {
-                        continue;
-                    }
-                    if self.type_sym(">") {
-                        break;
-                    }
-                    return Err(format!("expected | or > in <...>, found {}", self.found()));
-                }
-                format!("<{}>", tags.join(" | "))
-            }
-            _ if open => {
-                self.bump();
-                let mut ts = vec![self.type_text()?];
-                while !matches!(self.peek(), Some(Tok::Comma | Tok::Close) | None) && !self.at_type_sym(",") {
-                    let a = self.type_atom("a type argument")?;
-                    *ts.last_mut().unwrap() += &format!(" {a}");
-                }
-                while self.type_sym(",") {
-                    ts.push(self.type_text()?);
-                }
-                self.expect(Tok::Close, ") after a tuple type")?;
-                format!("({})", ts.join(", "))
-            }
-            _ => self.name(what)?,
-        };
-        while self.type_sym("?") {
-            t.push('?');
+    /// Where the last token or part of one read ends in `src`.
+    fn end_pos(&self) -> usize {
+        match &self.rest {
+            Some((_, at)) => *at,
+            None => self.at.checked_sub(1).and_then(|i| self.toks.get(i)).map_or(0, |t| t.end as usize),
         }
-        Ok(t)
+    }
+
+    /// The text read from `start` on.
+    fn text_from(&self, start: usize) -> &'t str {
+        self.src.get(start..self.end_pos()).unwrap_or_default().trim()
+    }
+
+    /// The error of a type that does not read: what was expected, where the type is only read
+    /// past, else the type as written.
+    fn bad(&self, read: bool, expected: &str) -> String {
+        match read {
+            true => self.unknown_whole(),
+            false => format!("expected {expected}, found {}", self.found()),
+        }
+    }
+
+    /// The type read, `whole`, as an unknown type.
+    fn unknown_whole(&self) -> String {
+        unknown(self.whole)
+    }
+
+    /// A type: a name, a list type `[X]`, a sum `<...>`, a tuple type `(A, B, ...)`, a foreign
+    /// type or an alias with its arguments `(NAME A ...)`, `X?`, or `A->B`; and whether it is a
+    /// function in parentheses, which as a result is a function given whole. Without `cx` it is
+    /// only read past, an error naming what was expected (`what` for its first part); with it,
+    /// its names are read by `cx` and an error names the type, `src`.
+    fn ty(&mut self, mut cx: Option<&mut TypeCx<'_>>, what: &str) -> Result<(Ty, bool), String> {
+        let (first, closed) = self.postfix(cx.as_deref_mut(), what)?;
+        if !self.type_sym("->") {
+            return Ok((first, closed));
+        }
+        let Some(cx) = cx else {
+            self.ty(None, "a type after ->")?;
+            return Ok((Ty::Nothing, false));
+        };
+        let result = match self.ty(Some(cx), "a type after ->")? {
+            (f, true) => Ty::Returned(Arc::new(f)),
+            (r, false) => r,
+        };
+        Ok((Ty::func(first, result), false))
+    }
+
+    /// An atom and the `?` after it.
+    fn postfix(&mut self, mut cx: Option<&mut TypeCx<'_>>, what: &str) -> Result<(Ty, bool), String> {
+        let (mut t, mut closed) = self.type_atom(cx.as_deref_mut(), what)?;
+        while self.type_sym("?") {
+            if cx.is_some() {
+                t = Ty::opt(t)?;
+            }
+            closed = false;
+        }
+        Ok((t, closed))
+    }
+
+    fn type_atom(&mut self, mut cx: Option<&mut TypeCx<'_>>, what: &str) -> Result<(Ty, bool), String> {
+        let start = self.pos();
+        if let Some(&Tok::Name(w)) = self.tok(self.at).filter(|_| self.rest.is_none()) {
+            self.bump();
+            let Some(cx) = cx else { return Ok((Ty::Nothing, false)) };
+            if let Some(e) = Elem::named(w) {
+                return Ok((self.foreign(e, Vec::new(), start)?, false));
+            }
+            return match self.named(cx, w)? {
+                Some(n) => Ok((self.applied_alias(cx, n, Vec::new(), start)?, false)),
+                None => Ok((word(cx, w)?, false)),
+            };
+        }
+        if self.peek() == Some(&Tok::OpenList) {
+            self.bump();
+            let (e, _) = self.ty(cx.as_deref_mut(), "a type after :")?;
+            if self.peek() != Some(&Tok::CloseList) {
+                return Err(self.bad(cx.is_some(), "] after a list type"));
+            }
+            self.bump();
+            return Ok((if cx.is_some() { Ty::list(e)? } else { Ty::Nothing }, false));
+        }
+        if self.type_sym("<") {
+            return Ok((self.sum(cx, start)?, false));
+        }
+        if self.peek() == Some(&Tok::Open) {
+            self.bump();
+            return self.type_paren(cx, start);
+        }
+        Err(self.bad(cx.is_some(), what))
+    }
+
+    /// After a `(` at `start`: a foreign type or an alias with its arguments, or a tuple type, or
+    /// a type in parentheses, up to its `)`.
+    fn type_paren(&mut self, mut cx: Option<&mut TypeCx<'_>>, start: usize) -> Result<(Ty, bool), String> {
+        if let Some(t) = self.applied(cx.as_deref_mut(), start)? {
+            return Ok((t, false));
+        }
+        let mut ts = vec![self.ty(cx.as_deref_mut(), "a type after :")?.0];
+        while self.type_sym(",") {
+            ts.push(self.ty(cx.as_deref_mut(), "a type after :")?.0);
+        }
+        if self.peek() != Some(&Tok::Close) {
+            return Err(self.bad(cx.is_some(), ") after a tuple type"));
+        }
+        self.bump();
+        if cx.is_none() {
+            return Ok((Ty::Nothing, false));
+        }
+        match ts.len() {
+            1 => {
+                let t = ts.pop().unwrap();
+                let closed = matches!(t, Ty::Fn(..));
+                Ok((t, closed))
+            }
+            _ => Ok((Ty::tuple(ts)?, false)),
+        }
+    }
+
+    /// After a `(` at `start`: a type written with its arguments, `(NAME A ...)`, up to its `)`;
+    /// `None`, nothing read, where no name of one follows: a foreign type's or an alias's where
+    /// `cx` reads names, any otherwise.
+    fn applied(&mut self, mut cx: Option<&mut TypeCx<'_>>, start: usize) -> Result<Option<Ty>, String> {
+        let Some(&Tok::Name(w)) = self.tok(self.at).filter(|_| self.rest.is_none()) else { return Ok(None) };
+        let follows = match self.tok(self.at + 1) {
+            Some(Tok::Close | Tok::Open | Tok::OpenList | Tok::Name(_)) => true,
+            Some(Tok::Sym(s, _)) => s.starts_with('<'),
+            _ => false,
+        };
+        if !follows {
+            return Ok(None);
+        }
+        let head = match cx.as_deref_mut() {
+            None => None,
+            Some(cx) => match Elem::named(w) {
+                Some(e) => Some(Err(e)),
+                None => match self.named(cx, w)? {
+                    Some(n) => Some(Ok(n)),
+                    None => return Ok(None),
+                },
+            },
+        };
+        self.bump();
+        let mut args = Vec::new();
+        while !matches!(self.peek(), Some(Tok::Close) | None) {
+            args.push(self.postfix(cx.as_deref_mut(), "a type argument")?.0);
+        }
+        if self.peek() != Some(&Tok::Close) {
+            return Err(self.bad(cx.is_some(), ") after a tuple type"));
+        }
+        self.bump();
+        match (head, cx) {
+            (Some(Err(e)), Some(_)) => self.foreign(e, args, start).map(Some),
+            (Some(Ok(n)), Some(cx)) => self.applied_alias(cx, n, args, start).map(Some),
+            _ => Ok(Some(Ty::Nothing)),
+        }
+    }
+
+    /// `<tag: T | tag2 | ...>` after its `<`, written from `start`.
+    fn sum(&mut self, mut cx: Option<&mut TypeCx<'_>>, start: usize) -> Result<Ty, String> {
+        if self.at_type_sym(">") {
+            if cx.is_none() {
+                return Err("a sum has one or more tags: <>".into());
+            }
+            self.type_sym(">");
+            return Err(format!("a sum has one or more tags: {}", self.text_from(start)));
+        }
+        let mut tags: Vec<(Sym, Option<Ty>)> = Vec::new();
+        loop {
+            let (at, w) = match self.peek() {
+                Some(Tok::Name(n)) if self.rest.is_none() => (self.at, *n),
+                _ if cx.is_none() => return Err(format!("expected a tag in <...>, found {}", self.found())),
+                _ => return Err(self.unknown_whole()),
+            };
+            if cx.is_some() && !super::names::is_part(w) {
+                return Err(self.unknown_whole());
+            }
+            if cx.is_some() && w == "_" {
+                return Err(format!("_ is no tag, it is the branch of case for the tags not written: {}", self.whole));
+            }
+            self.bump();
+            let t = match self.type_sym(":") {
+                true => Some(self.ty(cx.as_deref_mut(), "a type after :")?.0),
+                false => None,
+            };
+            if cx.is_some() {
+                if tags.iter().any(|(m, _)| *m == w) {
+                    return Err(format!("tag {w} appears twice in {}", self.whole));
+                }
+                tags.push((self.sym_at(at, w), t));
+            }
+            if self.type_sym("|") {
+                continue;
+            }
+            if self.type_sym(">") {
+                break;
+            }
+            return Err(match cx.is_some() {
+                true => self.unknown_whole(),
+                false => format!("expected | or > in <...>, found {}", self.found()),
+            });
+        }
+        if cx.is_none() {
+            return Ok(Ty::Nothing);
+        }
+        tags.sort_by_key(|t| t.0);
+        Ok(Ty::Sum(Arc::new(super::types::Sum { tags: tags.into(), hint: super::types::Hint::default() })))
+    }
+
+    /// What the name `w` names besides a foreign type: the alias whose body is read, or an
+    /// alias seen here; `None` for a word or a type variable.
+    fn named(&self, cx: &TypeCx<'_>, w: &str) -> Result<Option<Named>, String> {
+        let mut cs = w.chars();
+        let letter = match (cs.next(), cs.next()) {
+            (Some(c), None) if c.is_ascii_lowercase() => Some(c),
+            _ => None,
+        };
+        let var = letter.is_some_and(|c| cx.vars.as_ref().is_some_and(|v| v.contains(&c) || cx.this.is_none()));
+        if w.is_empty() || var {
+            return Ok(None);
+        }
+        if let Some((this, n)) = cx.this
+            && (w == this || super::names::split(w).1 == this && super::names::own() == super::names::split(w).0)
+        {
+            return Ok(Some(Named::This(n)));
+        }
+        Ok(super::sums::lookup(w)?.map(Named::Alias))
+    }
+
+    /// The alias `n` given the arguments `args`, written from `start` on.
+    fn applied_alias(&self, cx: &mut TypeCx<'_>, n: Named, args: Vec<Ty>, start: usize) -> Result<Ty, String> {
+        let count = match &n {
+            Named::This(k) => *k,
+            Named::Alias(a) => a.params.len(),
+        };
+        let texts = |cx: &TypeCx<'_>| {
+            let found = self.text_from(start);
+            let (name, params) = match &n {
+                Named::This(k) => (cx.this.map_or_else(String::new, |t| t.0.to_string()), cx.vars.as_ref().map(|v| v.iter().take(*k).map(char::to_string).collect::<Vec<_>>()).unwrap_or_default()),
+                Named::Alias(a) => (super::names::with(|s| s.shown_type(a.full())), a.params.iter().map(char::to_string).collect()),
+            };
+            let written = if params.is_empty() { name.clone() } else { format!("({name} {})", params.join(" ")) };
+            (found, name, written)
+        };
+        if args.len() != count {
+            let (found, name, written) = texts(cx);
+            return Err(match count {
+                0 => format!("{name} has no type parameters; found {found}"),
+                1 => format!("{name} has 1 type parameter, as in {written}; found {found}"),
+                k => format!("{name} has {k} type parameters, as in {written}; found {found}"),
+            });
+        }
+        match &n {
+            Named::This(_) => {
+                if args.iter().enumerate().any(|(i, t)| *t != Ty::Var(i as u32)) {
+                    let (found, name, written) = texts(cx);
+                    return Err(format!("{name} refers to itself as {found}; a recursive type refers to itself with its parameters as written: {written}"));
+                }
+                cx.recursive = true;
+                Ok(Ty::RecVar(0))
+            }
+            Named::Alias(a) => Ok(a.instance(&args)),
+        }
+    }
+
+    /// The foreign type `e` given the arguments `args`, written from `start` on.
+    fn foreign(&self, e: Elem, args: Vec<Ty>, start: usize) -> Result<Ty, String> {
+        let t = e.ty();
+        if args.len() != t.params.len() {
+            let found = self.text_from(start);
+            return Err(match t.params.len() {
+                0 => format!("{} has no type parameters; found {found}", t.name),
+                1 => format!("{} has 1 type parameter, as in {}; found {found}", t.name, t.written()),
+                n => format!("{} has {n} type parameters, as in {}; found {found}", t.name, t.written()),
+            });
+        }
+        Ok(Ty::Foreign(e, if args.is_empty() { super::types::no_args() } else { args.into() }))
     }
 
     /// `( extern @ATTR ... ( NAME PARAM:TYPE[...] ... ) [RESULT] )`, the name an operator's
@@ -1035,9 +1332,9 @@ impl<'t> Reader<'t> {
     fn rust_path(&mut self) -> Result<Sym, String> {
         let at = self.at;
         if self.rest.is_none()
-            && let Some(Tok::Name(n) | Tok::Path(n)) = self.toks.get(at)
+            && let Some(Tok::Name(n) | Tok::Path(n)) = self.tok(at)
             && !n.contains('.')
-            && !matches!(self.toks.get(at + 1), Some(Tok::Sym(s, _)) if s.starts_with('<'))
+            && !matches!(self.tok(at + 1), Some(Tok::Sym(s, _)) if s.starts_with('<'))
         {
             self.bump();
             return Ok(self.sym_at(at, n));
@@ -1099,79 +1396,93 @@ impl<'t> Reader<'t> {
         Ok((name, params, attrs))
     }
 
+    /// The head of a definition item; the types of its parameters read where `typed`, else only
+    /// read past.
     fn head(&mut self, s: &str, typed: bool) -> Result<Head, String> {
         self.expect(Tok::Open, "(def")?;
-        let head = self.name("def")?;
+        match self.next().as_deref() {
+            Some(Tok::Name(n)) if *n == "def" => {}
+            Some(Tok::Name(_)) => return Err(format!("expected (def (NAME ...) body): {}", super::source::shown(s))),
+            x => return Err(format!("expected def, found {}", show_tok(x))),
+        }
         let mut params: Vec<Sym> = Vec::new();
         let mut types: Vec<Option<Ty>> = Vec::new();
         let mut role = None;
-        let (kind, name) = match head.as_str() {
-            "def" => {
-                let mut kind = DefKind::Run;
-                let mut prefix = false;
-                while self.peek() == Some(&Tok::At) {
-                    self.bump();
-                    let r = match self.name("an attribute after @")?.as_str() {
-                        "prefix" if role.is_some() => return Err("def @prefix: a @junction or @convert def is called by no name".into()),
-                        "prefix" => {
-                            prefix = true;
-                            continue;
-                        }
-                        "inline" if let Some(r) = role => return Err(inline_role(r)),
-                        "inline" => {
-                            kind = DefKind::Inline;
-                            continue;
-                        }
-                        "junction" => Role::Junction,
-                        "convert" => Role::Convert,
-                        a => {
-                            let known = "@inline @prefix @junction @convert";
-                            return Err(format!("unknown attribute @{a} of def; known: {known}"));
-                        }
-                    };
-                    match role {
-                        _ if prefix => return Err("def @prefix: a @junction or @convert def is called by no name".into()),
-                        Some(o) => {
-                            let (o, r) = (o.attr(), r.attr());
-                            let e = "a def is @junction or @convert, not both";
-                            return Err(format!("def {o} {r}: {e}"));
-                        }
-                        None if kind == DefKind::Inline => return Err(inline_role(r)),
-                        None => role = Some(r),
-                    }
+        let mut kind = DefKind::Run;
+        let mut prefix = false;
+        while self.peek() == Some(&Tok::At) {
+            self.bump();
+            let a: &'t str = match self.next().as_deref() {
+                Some(Tok::Name(a)) => a,
+                x => return Err(format!("expected an attribute after @, found {}", show_tok(x))),
+            };
+            let r = match a {
+                "prefix" if role.is_some() => return Err("def @prefix: a @junction or @convert def is called by no name".into()),
+                "prefix" => {
+                    prefix = true;
+                    continue;
+                }
+                "inline" if let Some(r) = role => return Err(inline_role(r)),
+                "inline" => {
                     kind = DefKind::Inline;
+                    continue;
                 }
-                self.expect(Tok::Open, "(NAME) after def")?;
-                let mut name = self.defined_name(|| "a name after (def (".into())?;
-                if prefix {
-                    name = prefixed(&name, "def")?;
+                "junction" => Role::Junction,
+                "convert" => Role::Convert,
+                a => {
+                    let known = "@inline @prefix @junction @convert";
+                    return Err(format!("unknown attribute @{a} of def; known: {known}"));
                 }
-                while self.peek() != Some(&Tok::Close) {
-                    let n = self.name_sym(|| format!("a parameter name or ) in (def ({} ...)", lexer::written_name(&name)))?;
-                    let ty = if self.type_sym(":") {
-                        let t = self.type_text()?;
-                        if !typed {
-                            params.push(n);
-                            types.push(None);
-                            continue;
-                        }
-                        match Ty::parse(&t) {
-                            Ok(ty) if matches!(ty, Ty::Fn(..)) && !ty.is_function() => return Err(format!("type {t} of parameter {n}: a function takes numbers, texts, lists, tuples and functions, and gives one of those")),
-                            Ok(ty) => Some(ty),
-                            Err(e) if t.contains('(') || !e.starts_with("unknown type") => return Err(format!("type {t} of parameter {n}: {e}")),
-                            Err(_) => return Err(format!("unknown type {t} of parameter {n}; known: {}", super::types::known_types())),
-                        }
-                    } else {
-                        None
-                    };
-                    params.push(n);
-                    types.push(ty);
+            };
+            match role {
+                _ if prefix => return Err("def @prefix: a @junction or @convert def is called by no name".into()),
+                Some(o) => {
+                    let (o, r) = (o.attr(), r.attr());
+                    let e = "a def is @junction or @convert, not both";
+                    return Err(format!("def {o} {r}: {e}"));
                 }
-                self.bump();
-                (kind, Sym::of(&name))
+                None if kind == DefKind::Inline => return Err(inline_role(r)),
+                None => role = Some(r),
             }
-            _ => return Err(format!("expected (def (NAME ...) body): {}", super::source::shown(s))),
-        };
+            kind = DefKind::Inline;
+        }
+        self.expect(Tok::Open, "(NAME) after def")?;
+        let mut name = self.defined_name_sym(|| "a name after (def (".into())?;
+        if prefix {
+            name = prefixed_sym(name, "def")?;
+        }
+        while self.peek() != Some(&Tok::Close) {
+            let n = self.name_sym(|| format!("a parameter name or ) in (def ({} ...)", lexer::written_name(&name)))?;
+            let ty = match self.type_sym(":") {
+                false => None,
+                true if !typed => {
+                    self.ty(None, "a type after :")?;
+                    None
+                }
+                true => {
+                    let (at, rest) = (self.at, self.rest.clone());
+                    if let Ok((ty, _)) = self.ty(Some(&mut TypeCx { vars: None, this: None, recursive: false }), "a type after :")
+                        && (!matches!(ty, Ty::Fn(..)) || ty.is_function())
+                    {
+                        params.push(n);
+                        types.push(Some(ty));
+                        continue;
+                    }
+                    (self.at, self.rest) = (at, rest);
+                    let t = self.type_toks("a type after :")?;
+                    let w = t.text();
+                    match Ty::read(&t) {
+                        Ok(ty) if matches!(ty, Ty::Fn(..)) && !ty.is_function() => return Err(format!("type {w} of parameter {n}: a function takes numbers, texts, lists, tuples and functions, and gives one of those")),
+                        Ok(ty) => Some(ty),
+                        Err(e) if w.contains('(') || !e.starts_with("unknown type") => return Err(format!("type {w} of parameter {n}: {e}")),
+                        Err(_) => return Err(format!("unknown type {w} of parameter {n}; known: {}", super::types::known_types())),
+                    }
+                }
+            };
+            params.push(n);
+            types.push(ty);
+        }
+        self.bump();
         Ok(Head { kind, role, name, params, types })
     }
 }
@@ -1319,7 +1630,7 @@ mod tests {
     fn compare(what: &str, text: &str) -> bool {
         let mut prog = Program::new();
         let std = what.strip_prefix("std ");
-        if std.is_none() && prog.read(text).is_err() {
+        if std.is_none() && prog.read(text.to_string()).is_err() {
             return false;
         }
         let mut globals = prog.passes.globals.clone();
@@ -1345,7 +1656,7 @@ mod tests {
                 last.insert(crate::names::defined(d.head.name).unwrap().to_string(), body);
                 PARAMS.with(|p| p.borrow_mut().clear());
             } else if !it.starts_with("(import") {
-                let p = statement(&toks).unwrap();
+                let p = statement(&toks, it).unwrap();
                 // A whole item `NAME = VALUE` defines `NAME`, and a later one replaces it in place.
                 if top_assignment(it).is_none() || p.stages.len() > 1 {
                     tops.extend(p.stages.iter().map(|s| call(s.items.iter().map(item).collect())));
