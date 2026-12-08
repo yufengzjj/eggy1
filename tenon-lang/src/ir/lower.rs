@@ -14,6 +14,7 @@ use crate::interp::run::Gives;
 use crate::types::Rep;
 use std::sync::Arc;
 use crate::sym::Name;
+use super::mono::{InstId, Insts, Polys};
 
 type R<T> = Result<T, String>;
 
@@ -65,6 +66,9 @@ pub(crate) struct State {
     /// The implementation of each `ImplId`, and the traits dictionaries name, by full name.
     impl_defs: Vec<Arc<crate::types::traits::ImplDef>>,
     traits: FastMap<Full, Arc<crate::types::traits::Trait>>,
+    /// The instances reserved and made so far, and the top level made monomorphic.
+    insts: super::mono::Insts,
+    main_inst: Option<FnDef>,
 }
 
 impl State {
@@ -89,6 +93,8 @@ impl State {
             global_vars: Vec::new(),
             impl_defs: Vec::new(),
             traits: FastMap::default(),
+            insts: Default::default(),
+            main_inst: None,
         }
     }
 
@@ -191,9 +197,8 @@ impl std::fmt::Debug for Lowered {
 
 impl Compiled {
     /// Lowers its top level where it is not lowered yet.
-    #[cfg(test)]
     pub(crate) fn lower_main(&self) -> Result<(), Error> {
-        self.lowering(|c, st| lower_main(c, st))
+        self.lowering(lower_main)
     }
 
     /// Lowers the function a call of `d` runs where it is not lowered yet, and gives its number.
@@ -311,6 +316,105 @@ impl State {
     }
 }
 
+impl Polys for Lowering<'_> {
+    fn ready(&mut self, f: FnId) -> R<()> {
+        self.function(f)
+    }
+
+    fn poly(&self, f: FnId) -> &FnDef {
+        self.st.fns[f as usize].as_ref().expect("a function lowered")
+    }
+
+    fn name(&self, f: FnId) -> Sym {
+        self.st.named[f as usize].1
+    }
+
+    fn impls(&self) -> &[ImplInfo] {
+        &self.st.impls
+    }
+
+    fn literal_ty(&self, i: LitId) -> Ty {
+        self.c.globals.literals[i as usize].ty.clone()
+    }
+}
+
+impl Compiled {
+    /// `k` on the top level made monomorphic, lowered and made where it is not yet (the
+    /// functions it calls reserved), and what lowering has made so far.
+    pub(crate) fn with_main_instance<T>(&self, k: impl FnOnce(&FnDef, &State) -> T) -> Result<T, Error> {
+        self.with_lowering(|lw| {
+            if lw.st.main.is_none() {
+                lw.st.main = Some(lw.main()?);
+            }
+            if lw.st.main_inst.is_none() {
+                let main = lw.st.main.take().expect("the top level lowered");
+                let made = lw.with_insts(|m, lw| m.make_main(lw, &main));
+                lw.st.main = Some(main);
+                lw.st.main_inst = Some(made?);
+            }
+            Ok(k(lw.st.main_inst.as_ref().expect("the top level made"), &lw.st))
+        })
+    }
+
+    /// The instance of the function `f` of `types` with `dicts`, reserved where it is new.
+    pub(crate) fn reserve_instance(&self, f: FnId, types: Vec<Ty>, dicts: Vec<DictExpr>) -> Result<InstId, Error> {
+        self.with_lowering(|lw| lw.with_insts(|m, lw| m.reserve(lw, f, types, dicts)))
+    }
+
+    /// `k` on the instance `id`, made where it is not yet (its function lowered where it is
+    /// not, the functions it calls reserved), and what lowering has made so far.
+    pub(crate) fn with_instance<T>(&self, id: InstId, k: impl FnOnce(&FnDef, &State) -> T) -> Result<T, Error> {
+        self.with_lowering(|lw| {
+            lw.with_insts(|m, lw| m.make(lw, id))?;
+            Ok(k(lw.st.insts.get(id).expect("an instance made"), &lw.st))
+        })
+    }
+
+    /// The instance reserved first among those not made yet.
+    pub(crate) fn next_instance(&self) -> Result<Option<InstId>, Error> {
+        self.with_lowering(|lw| Ok(lw.st.insts.next()))
+    }
+
+    /// The program made monomorphic one instance at a time, each in a lowering of its own, from
+    /// the top level and the functions without type variables, as `mono` takes them.
+    pub(crate) fn mono_lazily(&self) -> Result<Program, Error> {
+        self.lowering(|c, mut st| {
+            st.all_globals(c);
+            (st, Ok(()))
+        })?;
+        self.lower_main()?;
+        while let Some(d) = self.lowering(|_, mut st| {
+            let d = st.pending.pop().map(|f| st.named[f as usize].0.clone());
+            (st, Ok(d))
+        })? {
+            self.lower_def(&d)?;
+        }
+        let value = self.with_lowering(|lw| lw.value())?;
+        self.with_main_instance(|_, _| ())?;
+        let roots: Vec<FnId> = self.with_lowered(None, |_, st| st.fns.iter().enumerate().filter(|(_, f)| f.as_ref().is_some_and(|f| f.vars == 0 && f.dicts.is_empty())).map(|(i, _)| i as FnId).collect())?;
+        for f in roots {
+            self.reserve_instance(f, Vec::new(), Vec::new())?;
+        }
+        while let Some(id) = self.next_instance()? {
+            self.with_instance(id, |_, _| ())?;
+        }
+        let held = self.lowered.0.lock().unwrap_or_else(|e| e.into_inner());
+        let st = held.as_ref().ok_or_else(|| Error::new("nothing lowered"))?;
+        let mut impls = st.impls.clone();
+        st.insts.put_instances(&mut impls);
+        Ok(Program {
+            stage: Stage::Mono,
+            globals: st.globals.clone(),
+            impls,
+            fns: st.insts.clone().made(),
+            main: st.main_inst.clone().ok_or_else(|| Error::new("the top level not made"))?,
+            value,
+            literals: literals(self),
+            names: st.names.clone(),
+        })
+    }
+}
+
 impl<'c> Lowering<'c> {
     /// The program of the top level, the functions of `exports` and every function they may
     /// call.
@@ -330,10 +434,7 @@ impl<'c> Lowering<'c> {
     /// The program of what is lowered, each function it names lowered.
     fn program(mut self) -> R<Program> {
         let main = self.st.main.take().ok_or("the top level is not lowered")?;
-        let value = self.c.value_ty.get().filter(|t| *t != Ty::Nothing).map(|_| self.c.shows.dicts().map(|ds| self.dict_src(&ds.srcs[0])));
-        while let Some(id) = self.st.pending.pop() {
-            self.function(id)?;
-        }
+        let value = self.value()?;
         Ok(Program {
             stage: Stage::Poly,
             globals: self.st.globals,
@@ -344,6 +445,24 @@ impl<'c> Lowering<'c> {
             literals: literals(self.c),
             names: self.st.names,
         })
+    }
+
+    /// The dictionary that writes the program's value (`Program::value`), each function named
+    /// so far lowered.
+    fn value(&mut self) -> R<Option<Option<DictExpr>>> {
+        let value = self.c.value_ty.get().filter(|t| *t != Ty::Nothing).map(|_| self.c.shows.dicts().map(|ds| self.dict_src(&ds.srcs[0])));
+        while let Some(id) = self.st.pending.pop() {
+            self.function(id)?;
+        }
+        Ok(value)
+    }
+
+    /// `f` on the instances so far, with this lowering as what they are made of.
+    fn with_insts<T>(&mut self, f: impl FnOnce(&mut Insts, &mut Lowering) -> R<T>) -> R<T> {
+        let mut m = std::mem::take(&mut self.st.insts);
+        let r = f(&mut m, self);
+        self.st.insts = m;
+        r
     }
 
     /// Lowers the function `f` where it is not lowered yet.

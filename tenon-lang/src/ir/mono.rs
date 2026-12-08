@@ -15,33 +15,22 @@ const MAX_DEPTH: usize = 24;
 /// of its variables and its dictionaries in place of its constraints; a type no code tells
 /// made `Nothing`.
 pub fn mono(p: &Program) -> Result<Program, Error> {
-    let mut m = Mono { p, out: Vec::new(), keys: FastMap::default(), count: vec![0; p.fns.len()], queue: Vec::new() };
-    let mut main = p.main.clone();
-    m.instantiate(&mut main, &[], &[]).map_err(Error::new)?;
+    let mut src = Whole(p);
+    let mut m = Insts::default();
+    let main = m.make_main(&mut src, &p.main).map_err(Error::new)?;
     for (i, f) in p.fns.iter().enumerate() {
         if f.vars == 0 && f.dicts.is_empty() {
-            m.instance(i as FnId, Vec::new(), Vec::new()).map_err(Error::new)?;
+            m.reserve(&mut src, i as FnId, Vec::new(), Vec::new()).map_err(Error::new)?;
         }
     }
-    while let Some((id, f, types, dicts)) = m.queue.pop() {
-        let mut g = p.fns[f as usize].clone();
-        m.instantiate(&mut g, &types, &dicts).map_err(Error::new)?;
-        g.inst = types;
-        m.out[id as usize] = Some(g);
-    }
+    m.drain(&mut src).map_err(Error::new)?;
     let mut impls = p.impls.clone();
-    for x in impls.iter_mut().flat_map(|i| i.methods.iter_mut()) {
-        if let MethodImpl::Def { f, .. } = x {
-            let mut fs: Vec<FnId> = m.keys.iter().filter(|((g, _), _)| g == f).map(|(_, id)| *id).collect();
-            fs.sort_unstable();
-            *x = MethodImpl::Instances(fs);
-        }
-    }
+    m.put_instances(&mut impls);
     Ok(Program {
         stage: Stage::Mono,
         globals: p.globals.clone(),
         impls,
-        fns: m.out.into_iter().map(|f| f.expect("each instance made")).collect(),
+        fns: m.made(),
         main,
         value: p.value.clone(),
         literals: p.literals.clone(),
@@ -49,38 +38,155 @@ pub fn mono(p: &Program) -> Result<Program, Error> {
     })
 }
 
-struct Mono<'p> {
-    p: &'p Program,
-    out: Vec<Option<FnDef>>,
-    keys: FastMap<(FnId, Vec<Ty>), FnId>,
-    count: Vec<usize>,
-    queue: Vec<(FnId, FnId, Vec<Ty>, Vec<DictExpr>)>,
+/// `mono` of the program `c` lowered, each function it may call lowered first, as `lower` does,
+/// then each instance made on its own as it is asked for, in the order `mono` makes them; what
+/// lowering has made of `c` is kept.
+pub fn mono_lazily(c: &crate::Compiled) -> Result<Program, Error> {
+    c.mono_lazily()
 }
 
-impl Mono<'_> {
-    /// The instance of `f` of `types` with `dicts`, made later where it is new.
-    fn instance(&mut self, f: FnId, types: Vec<Ty>, dicts: Vec<DictExpr>) -> Result<FnId, String> {
+/// The number of an instance: a function of a monomorphic program.
+pub(crate) type InstId = FnId;
+
+/// The polymorphic functions instances are made of.
+pub(crate) trait Polys {
+    /// Makes the function `f` ready to read, lowering it where it is not yet.
+    fn ready(&mut self, f: FnId) -> Result<(), String>;
+    /// The function `f`, ready.
+    fn poly(&self, f: FnId) -> &FnDef;
+    fn name(&self, f: FnId) -> Sym;
+    fn impls(&self) -> &[ImplInfo];
+    fn literal_ty(&self, i: LitId) -> Ty;
+}
+
+/// The functions of a program lowered whole.
+struct Whole<'p>(&'p Program);
+
+impl Polys for Whole<'_> {
+    fn ready(&mut self, _: FnId) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn poly(&self, f: FnId) -> &FnDef {
+        self.0.function(f)
+    }
+
+    fn name(&self, f: FnId) -> Sym {
+        self.0.function(f).name
+    }
+
+    fn impls(&self) -> &[ImplInfo] {
+        &self.0.impls
+    }
+
+    fn literal_ty(&self, i: LitId) -> Ty {
+        self.0.literals[i as usize].ty.clone()
+    }
+}
+
+/// An instance: the function it is made of, the types and dictionaries it is made for, and its
+/// body once made.
+#[derive(Clone)]
+struct Inst {
+    poly: FnId,
+    types: Vec<Ty>,
+    dicts: Vec<DictExpr>,
+    body: Option<FnDef>,
+}
+
+/// The instances reserved so far, by the function and types each is made of, and those not
+/// made yet in the order reserved.
+#[derive(Clone, Default)]
+pub(crate) struct Insts {
+    keys: FastMap<(FnId, Vec<Ty>), InstId>,
+    insts: Vec<Inst>,
+    /// The instances reserved of each function, by `FnId`.
+    count: Vec<usize>,
+    queue: std::collections::VecDeque<InstId>,
+}
+
+impl Insts {
+    /// The instance of `f` of `types` with `dicts`, reserved where it is new.
+    pub(crate) fn reserve(&mut self, src: &mut dyn Polys, f: FnId, types: Vec<Ty>, dicts: Vec<DictExpr>) -> Result<InstId, String> {
         let key = (f, types);
         if let Some(id) = self.keys.get(&key) {
             return Ok(*id);
         }
         let (f, types) = key;
-        let g = self.p.function(f);
+        if self.count.len() <= f as usize {
+            self.count.resize(f as usize + 1, 0);
+        }
         self.count[f as usize] += 1;
         if self.count[f as usize] > MAX_INSTANCES || types.iter().any(|t| depth(t) > MAX_DEPTH) {
             let shown = types.iter().map(super::dump::ty_text).collect::<Vec<_>>().join(",");
-            return Err(format!("{} is called with ever larger types ({shown}): a function that calls itself with other types is not made monomorphic", g.name));
+            return Err(format!("{} is called with ever larger types ({shown}): a function that calls itself with other types is not made monomorphic", src.name(f)));
         }
-        let id = self.out.len() as FnId;
-        self.out.push(None);
-        self.keys.insert((f, types.clone()), id);
-        self.queue.insert(0, (id, f, types, dicts));
+        let id = self.insts.len() as InstId;
+        self.insts.push(Inst { poly: f, types: types.clone(), dicts, body: None });
+        self.keys.insert((f, types), id);
+        self.queue.push_back(id);
         Ok(id)
+    }
+
+    /// Makes the instance `id` where it is not made yet, the functions it calls only reserved.
+    pub(crate) fn make(&mut self, src: &mut dyn Polys, id: InstId) -> Result<(), String> {
+        let inst = &self.insts[id as usize];
+        if inst.body.is_some() {
+            return Ok(());
+        }
+        let (f, types, dicts) = (inst.poly, inst.types.clone(), inst.dicts.clone());
+        src.ready(f)?;
+        let mut g = src.poly(f).clone();
+        self.instantiate(src, &mut g, &types, &dicts)?;
+        g.inst = types;
+        self.insts[id as usize].body = Some(g);
+        Ok(())
+    }
+
+    /// The top level `main` made monomorphic, the functions it calls reserved.
+    pub(crate) fn make_main(&mut self, src: &mut dyn Polys, main: &FnDef) -> Result<FnDef, String> {
+        let mut main = main.clone();
+        self.instantiate(src, &mut main, &[], &[])?;
+        Ok(main)
+    }
+
+    /// Makes every instance reserved and not made, in the order reserved.
+    pub(crate) fn drain(&mut self, src: &mut dyn Polys) -> Result<(), String> {
+        while let Some(id) = self.next() {
+            self.make(src, id)?;
+        }
+        Ok(())
+    }
+
+    /// The instance reserved first among those not made yet.
+    pub(crate) fn next(&mut self) -> Option<InstId> {
+        self.queue.pop_front()
+    }
+
+    /// The instance `id`, made.
+    pub(crate) fn get(&self, id: InstId) -> Option<&FnDef> {
+        self.insts.get(id as usize)?.body.as_ref()
+    }
+
+    /// Every instance, each made.
+    pub(crate) fn made(self) -> Vec<FnDef> {
+        self.insts.into_iter().map(|i| i.body.expect("each instance made")).collect()
+    }
+
+    /// Each `def` method of `impls` made the list of its instances.
+    pub(crate) fn put_instances(&self, impls: &mut [ImplInfo]) {
+        for x in impls.iter_mut().flat_map(|i| i.methods.iter_mut()) {
+            if let MethodImpl::Def { f, .. } = x {
+                let mut fs: Vec<InstId> = self.keys.iter().filter(|((g, _), _)| g == f).map(|(_, id)| *id).collect();
+                fs.sort_unstable();
+                *x = MethodImpl::Instances(fs);
+            }
+        }
     }
 
     /// `f`, a function of `types` given `dicts` for its constraints, with its types and
     /// dictionaries put in place and its calls made calls of instances.
-    fn instantiate(&mut self, f: &mut FnDef, types: &[Ty], dicts: &[DictExpr]) -> Result<(), String> {
+    fn instantiate(&mut self, src: &mut dyn Polys, f: &mut FnDef, types: &[Ty], dicts: &[DictExpr]) -> Result<(), String> {
         let vars = f.vars;
         let ty = |t: &Ty| t.map_vars(&mut |k| if k < vars { types.get(k as usize).cloned().unwrap_or(Ty::Nothing) } else { Ty::Nothing });
         let dict = |d: &DictExpr| put_dicts(d, dicts);
@@ -100,7 +206,7 @@ impl Mono<'_> {
             if let Rhs::Method(m) = r {
                 m.dict = dict(&m.dict);
                 m.types = m.types.iter().map(ty).collect();
-                match self.method_call(m, locals) {
+                match self.method_call(src, m, locals) {
                     Ok(Some(c)) => *r = Rhs::Call(c),
                     Ok(None) => {}
                     Err(e) => err = Some(e),
@@ -111,7 +217,7 @@ impl Mono<'_> {
                 Rhs::Call(c) => {
                     let ts: Vec<Ty> = c.types.iter().map(ty).collect();
                     let ds: Vec<DictExpr> = c.dicts.iter().map(dict).collect();
-                    match self.instance(c.f, ts, ds) {
+                    match self.reserve(src, c.f, ts, ds) {
                         Ok(id) => {
                             c.f = id;
                             c.types.clear();
@@ -124,10 +230,10 @@ impl Mono<'_> {
                     b.types = b.types.iter().map(ty).collect();
                     b.dicts = b.dicts.iter().map(dict).collect();
                 }
-                Rhs::Convert(c, _) | Rhs::Then(_, c) => conv(self, c, &ty, &dict, &mut err),
+                Rhs::Convert(c, _) | Rhs::Then(_, c) => conv(self, src, c, &ty, &dict, &mut err),
                 Rhs::Closure(c) => {
                     if let Some(o) = &mut c.out {
-                        conv(self, o, &ty, &dict, &mut err);
+                        conv(self, src, o, &ty, &dict, &mut err);
                     }
                 }
                 _ => {}
@@ -139,20 +245,13 @@ impl Mono<'_> {
 
     /// The call of the instance of the `def` the method `m` runs, by its concrete dictionary,
     /// on the arguments of `m`, whose locals are `locals`; none for a method of another kind.
-    fn atom_ty(&self, a: &Atom, locals: &[Local]) -> Ty {
-        match a {
-            Atom::Word(_, t) | Atom::Float(_, t) => t.clone(),
-            Atom::Lit(i) => self.p.literals[*i as usize].ty.clone(),
-            Atom::Local(l) => locals[*l as usize].ty.clone(),
-            Atom::Nothing => Ty::Nothing,
-        }
-    }
-
-    fn method_call(&mut self, m: &MethodCall, locals: &[Local]) -> Result<Option<Call>, String> {
+    fn method_call(&mut self, src: &mut dyn Polys, m: &MethodCall, locals: &[Local]) -> Result<Option<Call>, String> {
         let DictExpr::Impl { imp, subs, .. } = &m.dict else { return Ok(None) };
-        let info = self.p.impls.get(*imp as usize).ok_or("a dictionary of an unknown implementation")?;
+        let info = src.impls().get(*imp as usize).ok_or("a dictionary of an unknown implementation")?;
         let Some(MethodImpl::Def { f, dicts }) = info.methods.get(m.index) else { return Ok(None) };
-        let g = self.p.function(*f);
+        let (f, dicts) = (*f, dicts.clone());
+        src.ready(f)?;
+        let g = src.poly(f);
         let mut args: Vec<Atom> = m.args.clone();
         let input = match (g.params.len() == args.len() + 1, &m.last) {
             (true, Some(l)) => {
@@ -165,7 +264,12 @@ impl Mono<'_> {
         if args.len() != g.params.len() {
             return Err(format!("{} takes {} arguments; the call of method {} gives {}", g.name, g.params.len(), m.method, args.len()));
         }
-        let atom_ty = |a: &Atom| self.atom_ty(a, locals);
+        let atom_ty = |a: &Atom| match a {
+            Atom::Word(_, t) | Atom::Float(_, t) => t.clone(),
+            Atom::Lit(i) => src.literal_ty(*i),
+            Atom::Local(l) => locals[*l as usize].ty.clone(),
+            Atom::Nothing => Ty::Nothing,
+        };
         let mut s = vec![None; g.vars as usize];
         for (q, a) in g.params.iter().zip(&args) {
             super::lower::match_ty(&g.local(q.local).ty, &atom_ty(a), &mut s);
@@ -175,17 +279,17 @@ impl Mono<'_> {
         }
         let types = s.into_iter().map(|t| t.unwrap_or(Ty::Nothing)).collect();
         let ds = dicts.iter().map(|d| put_dicts(d, subs)).collect();
-        let id = self.instance(*f, types, ds)?;
+        let id = self.reserve(src, f, types, ds)?;
         Ok(Some(Call { f: id, types: Vec::new(), dicts: Vec::new(), args, input, depth: 1, tail: Tail::No }))
     }
 }
 
-fn conv(m: &mut Mono, c: &mut Conv, ty: &dyn Fn(&Ty) -> Ty, dict: &dyn Fn(&DictExpr) -> DictExpr, err: &mut Option<String>) {
+fn conv(m: &mut Insts, src: &mut dyn Polys, c: &mut Conv, ty: &dyn Fn(&Ty) -> Ty, dict: &dyn Fn(&DictExpr) -> DictExpr, err: &mut Option<String>) {
     match c {
         Conv::Fn { f, types, dicts } => {
             let ts: Vec<Ty> = types.iter().map(ty).collect();
             let ds: Vec<DictExpr> = dicts.iter().map(dict).collect();
-            match m.instance(*f, ts, ds) {
+            match m.reserve(src, *f, ts, ds) {
                 Ok(id) => {
                     *f = id;
                     types.clear();

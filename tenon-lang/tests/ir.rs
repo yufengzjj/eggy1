@@ -1,5 +1,6 @@
 //! The IR (`tenon_lang::ir`): every program of the language files that passes the check is
-//! lowered, made monomorphic and given ownership, `lint` passing after each pass; and the IR of
+//! lowered, made monomorphic and given ownership, `lint` passing after each pass, and its
+//! instances made one at a time are those made whole; and the IR of
 //! the benchmark programs and of `tests/ir/methods.tn`, kept as snapshots in `tests/ir/`
 //! (`UPDATE_GOLDEN=1` writes them).
 
@@ -35,8 +36,9 @@ fn dir(d: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(d)
 }
 
-/// Each program of the `.tn` files of `dir` the check passes: its name and what lowering it gave.
-fn lowered(dir: &Path) -> (usize, Vec<(String, String)>) {
+/// `check` on each program of the `.tn` files of `dir` the check passes, given how many failed
+/// so far: how many there are, and the name of each that failed with what `check` gave.
+fn each_checked(dir: &Path, check: impl Fn(&tenon_lang::Compiled, &str, usize) -> Option<String>) -> (usize, Vec<(String, String)>) {
     let mut paths: Vec<PathBuf> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "tn")).collect();
     paths.sort();
     let (mut count, mut failed) = (0, Vec::new());
@@ -46,16 +48,38 @@ fn lowered(dir: &Path) -> (usize, Vec<(String, String)>) {
             let mut prog = Program::new();
             let Ok((c, _)) = prog.read(src.clone()).and_then(|_| prog.finish()) else { continue };
             count += 1;
-            if let Err(e) = ir::compile(&c) {
-                let dump = match (failed.len() < 8, ir::lower(&c)) {
-                    (true, Ok(l)) => format!("\n{src}\n{}", ir::dump(&l)),
-                    _ => String::new(),
-                };
-                failed.push((format!("{} [{}]", p.file_name().unwrap().to_string_lossy(), i + 1), format!("{e}{dump}")));
+            if let Some(e) = check(&c, src, failed.len()) {
+                failed.push((format!("{} [{}]", p.file_name().unwrap().to_string_lossy(), i + 1), e));
             }
         }
     }
     (count, failed)
+}
+
+/// Each program of the `.tn` files of `dir` the check passes: its name and what lowering it gave.
+fn lowered(dir: &Path) -> (usize, Vec<(String, String)>) {
+    each_checked(dir, |c, src, failed| {
+        let e = ir::compile(c).err()?;
+        let dump = match (failed < 8, ir::lower(c)) {
+            (true, Ok(l)) => format!("\n{src}\n{}", ir::dump(&l)),
+            _ => String::new(),
+        };
+        Some(format!("{e}{dump}"))
+    })
+}
+
+/// Each program of the `.tn` files of `dir` the check passes whose instances made one at a time
+/// differ from those made whole: its name and the two.
+fn made_lazily(dir: &Path) -> (usize, Vec<(String, String)>) {
+    each_checked(dir, |c, _, _| {
+        let whole = ir::lower(c).and_then(|p| ir::mono(&p)).map(|p| ir::dump(&p));
+        let lazy = ir::mono_lazily(c).and_then(|p| ir::lint(&p).map(|()| ir::dump(&p)));
+        match (whole, lazy) {
+            (Ok(w), Ok(l)) if w == l => None,
+            (Err(w), Err(l)) if w.message() == l.message() => None,
+            (w, l) => Some(format!("whole:\n{}\none at a time:\n{}", w.unwrap_or_else(|e| e.to_string()), l.unwrap_or_else(|e| e.to_string()))),
+        }
+    })
 }
 
 #[test]
@@ -68,6 +92,18 @@ fn every_checked_program_lowers() {
     failed.extend(more);
     let report: Vec<String> = failed.iter().map(|(p, e)| format!("{p}: {e}")).collect();
     assert!(failed.is_empty(), "{} of {} programs not lowered:\n{}", failed.len(), n + m, report.join("\n"));
+}
+
+#[test]
+fn instances_made_one_at_a_time_are_those_made_whole() {
+    install();
+    let lang = dir("tests/lang");
+    std::env::set_current_dir(&lang).unwrap();
+    let (n, mut failed) = made_lazily(&lang);
+    let (m, more) = made_lazily(&dir("tests/bench"));
+    failed.extend(more);
+    let report: Vec<String> = failed.iter().take(4).map(|(p, e)| format!("{p}: {e}")).collect();
+    assert!(failed.is_empty(), "{} of {} programs differ:\n{}", failed.len(), n + m, report.join("\n"));
 }
 
 #[test]

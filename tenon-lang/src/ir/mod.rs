@@ -22,7 +22,7 @@ pub use dump::{dump, dump_with, ty_text};
 pub use lint::lint;
 pub(crate) use lower::{Left, Lowered, State};
 pub use lower::{callee, extern_decl, extern_methods, extern_path, extern_sig, foreign_path, lower, lower_with, opt_tags, role_of, role_trait, rust_trait};
-pub use mono::mono;
+pub use mono::{mono, mono_lazily};
 pub use own::ownership;
 pub use text::Text;
 
