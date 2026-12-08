@@ -423,15 +423,15 @@ impl Named {
 /// writes: they are not called by name.
 #[derive(Clone, Default)]
 pub struct Defs {
-    named: super::hash::FastMap<Full, Named>,
-    roles: super::hash::FastMap<Full, Named>,
+    named: super::hash::FastMap<Full, Arc<Named>>,
+    roles: super::hash::FastMap<Full, Arc<Named>>,
     role_defs: Vec<Arc<Def>>,
 }
 
 impl Defs {
     /// The function the name `w` stands for.
     pub fn get(&self, w: Sym) -> Option<&Named> {
-        self.named.get(&super::names::resolve(w)?)
+        self.named.get(&super::names::resolve(w)?).map(|n| &**n)
     }
 
     /// Whether the name `w` stands for a function defined.
@@ -441,7 +441,7 @@ impl Defs {
 
     /// The function of the full name `f`.
     pub fn get_full(&self, f: Full) -> Option<&Named> {
-        self.named.get(&f)
+        self.named.get(&f).map(|n| &**n)
     }
 
     /// Defines the function of the full name `f`, in its module of the parse under way; a
@@ -450,16 +450,16 @@ impl Defs {
         if let Some(d) = n.def.as_ref().filter(|d| d.role.is_some()) {
             self.role_defs.retain(|e| !e.is_full(f));
             self.role_defs.push(d.clone());
-            self.roles.insert(f, n);
+            self.roles.insert(f, Arc::new(n));
             return;
         }
         super::names::define(f.module, f.name);
-        self.named.insert(f, n);
+        self.named.insert(f, Arc::new(n));
     }
 
     /// The `@junction` or `@convert` definition of the full name `f`.
     pub(crate) fn get_role(&self, f: Full) -> Option<&Named> {
-        self.roles.get(&f)
+        self.roles.get(&f).map(|n| &**n)
     }
 
     pub fn len(&self) -> usize {

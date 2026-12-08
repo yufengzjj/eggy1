@@ -87,7 +87,7 @@ fn the_check_records_the_type_each_node_gives() {
     let ty = |p: &crate::ast::Pipe| p.cell().and_then(|c| c.ty()).map(|t| t.to_string());
     let body = c.defs.iter().find(|d| d.name == "pair").unwrap().body.clone();
     assert_eq!(ty(&body).as_deref(), Some("(a, b)"), "in the variables of the signature");
-    let last = &c.program.last().unwrap().pipe;
+    let last = &*c.program.last().unwrap().pipe;
     let crate::ast::Pipe::App(_, args) = last else { panic!("a call") };
     assert_eq!(ty(last).as_deref(), Some("num"));
     assert_eq!(ty(&args[0]).as_deref(), Some("(num, text)"), "concrete where the call is");

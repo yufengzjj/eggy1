@@ -3,7 +3,7 @@
 use super::ast::{Pipe, Slot, show};
 use super::defs::show_def;
 use super::program::Compiled;
-use super::sym::Name;
+use super::sym::{Name, Sym};
 use super::vars::{parsing, var, var_names};
 
 impl Compiled {
@@ -37,6 +37,13 @@ impl Compiled {
     }
 
     fn def_warnings(&self, defs: &[(String, super::check::Uses)], globals: &[&str], out: &mut Vec<String>) {
+        let mut last: super::hash::FastMap<Sym, Option<&super::defs::Def>> = defs.iter().filter_map(|(n, _)| Sym::find(n)).map(|n| (n, None)).collect();
+        for d in self.defs.iter().rev() {
+            if let Some(e @ None) = last.get_mut(&d.name) {
+                *e = Some(d);
+            }
+        }
+        let spelled = std::cell::OnceCell::new();
         for (name, uses) in defs {
             let mut unread: Vec<&Name> = uses.bound.iter().filter(|r| !uses.reads.contains(r) && (!r.is_fresh() || super::sums::branch_local(**r))).collect();
             unread.dedup();
@@ -56,17 +63,17 @@ impl Compiled {
             out.extend(uses.idle_assign.iter().map(|t| format!("{name}: {} {t} is bound and never read", uses.kind_text(t))));
             out.extend(uses.reassigned.iter().map(|v| format!("{name}: {v} is assigned again before anything reads it")));
             out.extend(uses.dropping.iter().map(|v| format!("{name}: {v} does not read the previous step's output, which is dropped")));
-            let n = super::sym::Sym::find(name);
-            let params = self.defs.iter().rfind(|d| Some(d.name) == n).map_or_else(Vec::new, |d| d.bound());
+            let params = Sym::find(name).and_then(|n| last[&n]).map_or_else(Vec::new, |d| d.bound());
             let locals = uses.bound.iter().filter(|r| !params.iter().any(|p| **r == *p) && own(r));
             let mut locals: Vec<(&str, &Name)> = locals.map(|r| (r.written(), r)).collect();
             locals.sort_by(|a, b| a.0.cmp(b.0).then_with(|| a.1.to_string().cmp(&b.1.to_string())));
             locals.dedup_by(|a, b| a.0 == b.0);
             for (r, bound) in locals {
-                if let Some(g) = globals.iter().find(|g| near(r, g)) {
+                let (r, globals) = (Spelled::of(r), spelled.get_or_init(|| spelled_all(globals)));
+                if let Some(g) = globals.iter().find(|g| typo_distance(r, **g).is_some()) {
                     let kind = uses.kind(*bound);
-                    let new = format!("{kind} {r} is a new local variable");
-                    out.push(format!("{name}: {new}; did you mean {g}?"));
+                    let new = format!("{kind} {} is a new local variable", r.text);
+                    out.push(format!("{name}: {new}; did you mean {}?", g.text));
                 }
             }
         }
@@ -79,7 +86,12 @@ impl Compiled {
         self.seq_warnings(&all[..tops], &mut out);
         self.def_warnings(&all[tops..], &globals, &mut out);
         let unread = self.unread_globals();
-        let known = |n: &str| globals.iter().copied().filter(|g| *g != n && !unread.iter().any(|u| u == g)).collect::<Vec<_>>();
+        let skip: std::collections::HashSet<&str> = unread.iter().map(String::as_str).collect();
+        let globals = spelled_all(&globals);
+        let known = |n: &str| {
+            let r = Spelled::of(n);
+            globals.iter().filter(|g| g.text != n && !skip.contains(g.text) && typo_distance(r, **g).is_some()).map(|g| g.text).collect::<Vec<_>>()
+        };
         out.extend(unread.iter().map(|n| unknown(format!("{n} is defined and never read"), n, known(n))));
         out
     }
@@ -92,16 +104,28 @@ impl Compiled {
         if defined.is_empty() {
             return Vec::new();
         }
-        let mut text: Vec<String> = self.program.iter().map(|t| if let Pipe::Bind(Slot::Global(_), v, _) = &t.pipe { show(v) } else { show(&t.pipe) }).collect();
+        let mut text: Vec<String> = self.program.iter().map(|t| if let Pipe::Bind(Slot::Global(_), v, _) = &*t.pipe { show(v) } else { show(&t.pipe) }).collect();
         text.extend(self.defs.iter().map(|d| show_def(d)));
         let words: std::collections::HashSet<&str> = text.iter().flat_map(|t| t.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.'))).collect();
         defined.into_iter().map(|i| var(i).shown()).filter(|n| !words.contains(n.as_str())).collect()
     }
 }
 
-/// Whether the new local variable `r` is close enough to the variable `g` to be a typo of it.
-fn near(r: &str, g: &str) -> bool {
-    typo_distance(r, g).is_some()
+/// A name and the characters it has, by a hash of 128 bits.
+#[derive(Clone, Copy)]
+struct Spelled<'a> {
+    text: &'a str,
+    chars: u128,
+}
+
+impl<'a> Spelled<'a> {
+    fn of(text: &'a str) -> Spelled<'a> {
+        Spelled { text, chars: text.chars().fold(0, |m, c| m | 1 << (c as u32 % 128)) }
+    }
+}
+
+fn spelled_all<'a>(names: &[&'a str]) -> Vec<Spelled<'a>> {
+    names.iter().map(|n| Spelled::of(n)).collect()
 }
 
 /// The error `said` about the unknown name `n`, with the module that has it where the program
@@ -111,7 +135,8 @@ pub fn unknown<'k>(said: String, n: &str, known: impl IntoIterator<Item = &'k st
     if let Some(h) = super::names::with(|s| s.hint(n)) {
         return format!("{said}; {h}");
     }
-    let best = known.into_iter().filter_map(|g| typo_distance(n, g).map(|d| (d, g))).min_by_key(|(d, _)| *d);
+    let n = Spelled::of(n);
+    let best = known.into_iter().filter_map(|g| typo_distance(n, Spelled::of(g)).map(|d| (d, g))).min_by_key(|(d, _)| *d);
     match best {
         Some((_, g)) => format!("{said}; did you mean {g}?"),
         None => said,
@@ -120,13 +145,16 @@ pub fn unknown<'k>(said: String, n: &str, known: impl IntoIterator<Item = &'k st
 
 /// The edit distance from `r` to `g` where it makes `r` a likely typo of `g`: 1 for names of 3
 /// or 4 characters, 1 or 2 for longer ones.
-fn typo_distance(r: &str, g: &str) -> Option<usize> {
-    let most = match r.len() {
+fn typo_distance(r: Spelled, g: Spelled) -> Option<usize> {
+    let most = match r.text.len() {
         0..=2 => return None,
         3 | 4 => 1,
         _ => 2,
     };
-    if r.contains('#') || r.len().abs_diff(g.len()) > most {
+    // Each character one name has and the other lacks takes an edit of its own.
+    let lacks = |a: u128, b: u128| (0..most).fold(a & !b, |x, _| x & x.wrapping_sub(1)) != 0;
+    let (rc, gc, r, g) = (r.chars, g.chars, r.text, g.text);
+    if r.len().abs_diff(g.len()) > most || lacks(rc, gc) || lacks(gc, rc) || r.contains('#') {
         return None;
     }
     if !(r.is_ascii() && g.is_ascii()) {

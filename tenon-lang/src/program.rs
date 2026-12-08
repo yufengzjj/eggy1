@@ -69,7 +69,7 @@ impl Compiled {
             if let Some(d) = self.defs.iter().rev().find(|d| !d.method && (d.name == name || Some(d.full()) == full)) {
                 return Some(super::defs::sig_comment(d, false));
             }
-            self.program.iter().rev().find_map(|t| match &t.pipe {
+            self.program.iter().rev().find_map(|t| match &*t.pipe {
                 Pipe::Bind(Slot::Global(i), _, _) if t.defines && (var(*i).name == name || Some(var(*i).full()) == full) => super::vars::type_of(*i).map(|t| t.to_string()),
                 Pipe::Bind(Slot::Local(n, Holds::Fn(t, _)), _, _) if n == name => Some(t.to_string()),
                 _ => None,

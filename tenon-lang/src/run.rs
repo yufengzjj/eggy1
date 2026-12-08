@@ -20,7 +20,7 @@ pub enum Gives {
 /// A step of a program's top level.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Top {
-    pub pipe: Pipe,
+    pub pipe: std::sync::Arc<Pipe>,
     pub gives: Gives,
     /// A whole top-level item `NAME = VALUE`, which a later one of the name replaces.
     pub defines: bool,
@@ -43,7 +43,7 @@ impl Top {
             Pipe::Bind(..) | Pipe::Unpack(..) => Gives::Nothing,
             _ => Gives::Value,
         };
-        Top { pipe, gives, defines: false, run: true, seq: 0, joins: false, recorded: Default::default() }
+        Top { pipe: std::sync::Arc::new(pipe), gives, defines: false, run: true, seq: 0, joins: false, recorded: Default::default() }
     }
 
     /// The name a whole top-level item `NAME = VALUE` defines, and what it holds.
@@ -57,7 +57,7 @@ impl Top {
 
     /// The variable a whole top-level item `NAME = VALUE` defines.
     pub(crate) fn defined_slot(&self) -> Option<&Slot> {
-        match &self.pipe {
+        match &*self.pipe {
             Pipe::Bind(x @ (Slot::Global(_) | Slot::Local(..)), _, _) if self.defines => Some(x),
             _ => None,
         }

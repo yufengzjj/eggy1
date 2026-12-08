@@ -121,7 +121,8 @@ impl Program {
         let overlaps = || super::overlap::check(&passes.defs);
         parsing(&mut passes.globals.clone(), overlaps).map_err(Error::new)?;
         parsing(&mut passes.globals.clone(), || super::sums::check_defaults(&passes.defs)).map_err(Error::new)?;
-        let unused = lets.defined.iter().filter(|(head, _)| !lets.used.iter().any(|n| head.split(' ').next().is_some_and(|h| *n == h || h == split(n).1)));
+        let used: std::collections::HashSet<&str> = lets.used.iter().flat_map(|n| [n.as_str(), split(n).1]).collect();
+        let unused = lets.defined.iter().filter(|(head, _)| !head.split(' ').next().is_some_and(|h| used.contains(h)));
         let mut notes: Vec<String> = unused
             .map(|(n, k)| match k {
                 DefKind::Inline => format!("(def @inline ({n}) ...) is never used: it runs only where a later item calls it"),
@@ -641,7 +642,7 @@ impl Compiled {
             }
             super::vars::set_type(*i, t);
         }
-        self.place(Top { pipe, gives: Gives::Nothing, defines: true, run: true, seq: top.seq, joins: false, recorded: Default::default() })
+        self.place(Top { pipe: std::sync::Arc::new(pipe), gives: Gives::Nothing, defines: true, run: true, seq: top.seq, joins: false, recorded: Default::default() })
     }
 }
 

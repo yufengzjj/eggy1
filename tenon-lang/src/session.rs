@@ -4,7 +4,7 @@
 use crate::ast::{Holds, Pipe, Slot};
 use crate::check::holds_fn;
 use crate::eval::{StepKind, Value, clear_failed, step_kind, with_output};
-use crate::run::{DEFAULT_MAX_DEPTH, Gives, Top, written};
+use crate::run::{DEFAULT_MAX_DEPTH, Gives, written};
 use crate::source::{Program, Text, items_of, shown, top_assignment};
 use crate::types::Ty;
 use crate::vars::{parsing, with_values};
@@ -177,9 +177,9 @@ impl Session {
         let c = &p.passes;
         let checked = parsing(&mut c.globals.clone(), || c.check_new(from, &[], &top, false)).map_err(Error::new)?;
         let last = c.program[from..].iter().rfind(|t| t.seq == 0 && (t.gives == Gives::Fn || step_kind(&t.pipe) != StepKind::Nothing));
-        let ty = match last {
-            Some(Top { pipe: Pipe::Var(Slot::Local(_, Holds::Fn(f, _))), gives: Gives::Fn, .. }) => f.clone(),
-            Some(t) => t.pipe.cell().and_then(|c| c.ty()).or(checked.value).unwrap_or(Ty::Nothing),
+        let ty = match last.map(|t| (&*t.pipe, t.gives)) {
+            Some((Pipe::Var(Slot::Local(_, Holds::Fn(f, _))), Gives::Fn)) => f.clone(),
+            Some((pipe, _)) => pipe.cell().and_then(|c| c.ty()).or(checked.value).unwrap_or(Ty::Nothing),
             None => return Err(Error::new(format!("{} gives no value", shown(item)))),
         };
         Ok(c.in_names(|| ty.to_string()))

@@ -45,7 +45,7 @@ pub fn var(i: usize) -> Var {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Parsed {
     pub vars: Vec<usize>,
-    pub types: Vec<Option<Ty>>,
+    pub types: std::sync::Arc<Vec<Option<Ty>>>,
     pub space: super::names::Space,
     /// The literals the program converts when it starts, by number, in the order first read.
     pub(crate) literals: std::sync::Arc<Vec<super::ast::Literal>>,
@@ -105,10 +105,11 @@ pub(crate) fn type_of(i: usize) -> Option<Ty> {
 /// Records `t` as the type of the variable at `i` in the parse under way.
 pub(crate) fn set_type(i: usize, t: Ty) {
     super::names::parsed_mut(|p| {
-        if p.types.len() <= i {
-            p.types.resize(i + 1, None);
+        let types = std::sync::Arc::make_mut(&mut p.types);
+        if types.len() <= i {
+            types.resize(i + 1, None);
         }
-        p.types[i] = Some(t);
+        types[i] = Some(t);
     });
 }
 

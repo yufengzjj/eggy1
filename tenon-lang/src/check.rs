@@ -4,7 +4,7 @@
 use super::ast::{Fun, Holds, Pipe, Slot, show};
 use super::defs::{Call, expand};
 use super::program::Compiled;
-use super::run::{Gives, Top};
+use super::run::Gives;
 use super::sym::{Name, Sym};
 use super::vars::var;
 
@@ -26,11 +26,11 @@ impl Compiled {
     /// before the variable's definition, or by that definition.
     fn check_top(&self, tops: &[(String, Uses)], from: usize) -> Result<(), String> {
         let run: Vec<&super::run::Top> = self.program.iter().filter(|t| t.run).collect();
-        let defined_at = |i: usize| run.iter().position(|t| matches!(t.pipe, Pipe::Bind(Slot::Global(j), _, _) if t.defines && j == i));
+        let defined_at = |i: usize| run.iter().position(|t| matches!(*t.pipe, Pipe::Bind(Slot::Global(j), _, _) if t.defines && j == i));
         let first = self.program[..from].iter().filter(|t| t.run).count();
         for (k, t) in run.iter().enumerate().skip(first) {
             let (mut read, mut bound, mut seen) = (Vec::new(), Vec::new(), Vec::new());
-            match &t.pipe {
+            match &*t.pipe {
                 Pipe::Bind(Slot::Global(_), e, _) if t.defines => globals_read(e, &self.defs, &mut read, &mut bound, &mut seen),
                 p => globals_read(p, &self.defs, &mut read, &mut bound, &mut seen),
             }
@@ -125,11 +125,11 @@ impl Compiled {
                 t = super::flow::step(cx, &top.pipe, &t).map_err(|e| super::flow::fn_given(cx, before, e))?;
             }
             if super::eval::step_kind(&top.pipe) != super::eval::StepKind::Nothing {
-                (before, started) = (Some(&top.pipe), at_start);
+                (before, started) = (Some(&*top.pipe), at_start);
             }
         }
-        let value = match self.program.iter().rfind(|t| t.run && t.seq == 0) {
-            Some(Top { pipe: p @ Pipe::Var(Slot::Local(_, Holds::Fn(f, _))), gives: Gives::Fn, .. }) => Some((p, f.clone())),
+        let value = match self.program.iter().rfind(|t| t.run && t.seq == 0).map(|t| (&*t.pipe, t.gives)) {
+            Some((p @ Pipe::Var(Slot::Local(_, Holds::Fn(f, _))), Gives::Fn)) => Some((p, f.clone())),
             _ => before.map(|p| (p, t)),
         };
         if let Some((stage, t)) = value {
@@ -217,8 +217,8 @@ impl Compiled {
                 last = Some(t);
             }
         }
-        let value = match last {
-            Some(Top { pipe: Pipe::Var(Slot::Local(_, Holds::Fn(f, _))), gives: Gives::Fn, .. }) => Some(f.clone()),
+        let value = match last.map(|t| (&*t.pipe, t.gives)) {
+            Some((Pipe::Var(Slot::Local(_, Holds::Fn(f, _))), Gives::Fn)) => Some(f.clone()),
             Some(_) => Some(ty),
             None => None,
         };

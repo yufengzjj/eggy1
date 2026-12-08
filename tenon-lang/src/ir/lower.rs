@@ -443,11 +443,11 @@ impl<'a, 'c> Fb<'a, 'c> {
             let had = values[t.seq].is_some();
             let v = match t.gives {
                 Gives::Fn => {
-                    let Pipe::Var(Slot::Local(n, Holds::Fn(..))) = &t.pipe else { unreachable!("a function value is a function variable") };
+                    let Pipe::Var(Slot::Local(n, Holds::Fn(..))) = &*t.pipe else { unreachable!("a function value is a function variable") };
                     Some(fb.read_var(*n)?)
                 }
                 _ => {
-                    let v = match &t.pipe {
+                    let v = match &*t.pipe {
                         Pipe::Bind(Slot::Global(i), e, cell) => {
                             let b = fb.block(|fb| fb.global_value(e, cell, x.clone()))?;
                             let g = fb.lw.global(*i);

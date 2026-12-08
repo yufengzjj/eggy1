@@ -76,7 +76,7 @@ impl Compiled {
                 i += n;
                 continue;
             }
-            out.push(match &steps[i].pipe {
+            out.push(match &*steps[i].pipe {
                 Pipe::Bind(Slot::Global(v), val, _) => {
                     let (v, defines) = (var(*v), self.defines.contains(&(from + i)));
                     let shown = match defines {
