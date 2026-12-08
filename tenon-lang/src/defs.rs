@@ -302,10 +302,9 @@ pub struct Call {
     /// parameters (`direct`): that body, which runs in the caller's run without a frame; made
     /// once the check has written the cells it reads.
     direct: std::sync::OnceLock<Option<std::sync::Arc<Pipe>>>,
-    /// For a call of an `@inline` function named by an operator: `own` with each parameter
-    /// named as its operand is written, which the check reads, so that errors name the
-    /// operands; and those names.
-    pub operands: std::sync::OnceLock<std::sync::Arc<(Pipe, Vec<Sym>)>>,
+    /// For a call of an `@inline` function named by an operator: `own` with its parameters
+    /// named by its operands, which the check reads.
+    pub(crate) operands: std::sync::OnceLock<std::sync::Arc<super::ast::Operands>>,
     /// For an `@inline` call with a last parameter, whether it was written as its last
     /// argument, `(main r)`, not as the step before it, `r |> main`; only how it prints.
     pub last_written: bool,
@@ -547,7 +546,7 @@ fn without_last(g: Option<Sym>, body: &Pipe) -> Option<Arc<Pipe>> {
     };
     Some(Arc::new(match rest {
         [q] => q.clone(),
-        rest => Pipe::Seq(rest.to_vec()),
+        rest => Pipe::Seq(rest.into()),
     }))
 }
 
@@ -949,9 +948,9 @@ fn read_as<'a>(item: &DefItem, toks: &'a [Token<'a>], s: &'a str, defs: &'a Defs
     p.body = !inline;
     p.separate = role.is_some() && !inline;
     let separate = p.separate;
-    let seq = |stages: Vec<Pipe>| if separate { Pipe::Seq(stages) } else { seq_of(stages) };
+    let seq = |stages: Vec<Pipe>| if separate { Pipe::Seq(stages.into()) } else { seq_of(stages) };
     let read = (|| -> Result<_, String> {
-        let Some(body) = &item.body else { return Ok((Pipe::Seq(Vec::new()), None, false, None)) };
+        let Some(body) = &item.body else { return Ok((Pipe::Seq([].into()), None, false, None)) };
         let ss = Stages::of(body);
         let x = &ss.at(0)[0];
         let single = ss.len() == 1 && ss.at(0).len() == 1;
@@ -1380,7 +1379,7 @@ impl<'s> Subst<'s> {
             },
             Pipe::App(f @ Fun::Builtin(_), args) => Pipe::App(f.clone(), super::ast::Args::with_cell(all(args)?, self.cell(&args.cell))),
             Pipe::App(Fun::Def(c), args) => self.call(c, args)?,
-            Pipe::Seq(ps) => Pipe::Seq(all(ps)?),
+            Pipe::Seq(ps) => Pipe::Seq(all(ps)?.into()),
             Pipe::Tuple(ps, cell) => Pipe::Tuple(ps.iter().map(|(q, t)| Ok((self.pipe(q)?, t.clone()))).collect::<Result<Vec<_>, String>>()?.into(), cell.clone()),
             Pipe::Unpack(slots, q) => {
                 let q = Arc::new(self.pipe(q)?);
@@ -1491,7 +1490,7 @@ impl Settled<'_> {
         let all = |ps: &[Pipe]| ps.iter().map(|q| self.pipe(q)).collect::<Result<Vec<_>, String>>();
         Ok(Some(match p {
             Pipe::Choice(c) => self.pipe(c.reading(c.pick().unwrap_or(c.default()))?)?,
-            Pipe::Seq(ps) => return Ok(self.list(ps, true)?.map(Pipe::Seq)),
+            Pipe::Seq(ps) => return Ok(self.list(ps, true)?.map(|ps| Pipe::Seq(ps.into()))),
             Pipe::App(Fun::Def(c), args) => {
                 let real = self.def(&c.def);
                 let args = match real.filter(|_| c.def.open) {
@@ -1621,7 +1620,7 @@ fn direct(c: &Call, args: &[Pipe]) -> Option<Arc<Pipe>> {
             };
             match rest {
                 [q] if !matches!(q, Pipe::Seq(_)) => q.clone(),
-                rest => Pipe::Seq(rest.to_vec()),
+                rest => Pipe::Seq(rest.into()),
             }
         }
     };

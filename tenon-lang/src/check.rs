@@ -71,23 +71,24 @@ impl Compiled {
             }
         }
         let mut last: Vec<Option<&Pipe>> = vec![None; all.len()];
+        let mut prev = Previous::default();
         for t in &self.program[from..] {
             let (uses, unread) = &mut all[t.seq];
             if uses.unsaved.is_some() {
                 continue;
             }
             let run = t.run || top.is_some();
-            if run && (t.gives == Gives::Fn || super::eval::step_kind(&t.pipe) != super::eval::StepKind::Nothing) {
+            if run && (t.gives == Gives::Fn || prev.kind(&t.pipe) != super::eval::StepKind::Nothing) {
                 last[t.seq] = Some(&t.pipe);
             }
             if run {
                 match t.gives {
                     Gives::Fn => *unread = true,
                     _ if t.pipe.call().is_some_and(|(c, _)| c.def.inline) => {
-                        dropped_whole(&t.pipe, unread, &mut uses.dropping);
-                        flat_stages(&t.pipe).iter().for_each(|(p, read)| dropped(p, *read, unread, &mut uses.dropping));
+                        dropped_whole(&t.pipe, unread, &mut uses.dropping, &mut prev);
+                        flat_stages(&t.pipe).iter().for_each(|(p, read)| dropped(p, *read, unread, &mut uses.dropping, &mut prev));
                     }
-                    _ => dropped(&t.pipe, false, unread, &mut uses.dropping),
+                    _ => dropped(&t.pipe, false, unread, &mut uses.dropping, &mut prev),
                 }
             }
             uses.walk(&t.pipe);
@@ -422,6 +423,7 @@ pub(crate) struct Uses {
     pub(crate) idle_cases: Vec<String>,
     /// The step whose value ends a module's statements, where nothing reads it.
     pub(crate) idle_value: Option<String>,
+    previous: Previous,
 }
 
 const VALUE: &str = "variable";
@@ -543,8 +545,8 @@ impl Uses {
         let mut unread = false;
         let mut at = 0;
         for (w, &end) in written.iter().zip(&ends) {
-            dropped_whole(w, &mut unread, &mut self.dropping);
-            ps[at..end].iter().for_each(|(p, read)| dropped(p, *read, &mut unread, &mut self.dropping));
+            dropped_whole(w, &mut unread, &mut self.dropping, &mut self.previous);
+            ps[at..end].iter().for_each(|(p, read)| dropped(p, *read, &mut unread, &mut self.dropping, &mut self.previous));
             at = end;
         }
         for (p, read) in &ps {
@@ -689,12 +691,12 @@ impl Uses {
 /// `unread`: a step that does not read the previous step's output drops that value, which
 /// `dropping` records. `read`: `p` is a value argument read where the call is, which reads the
 /// previous step's output.
-fn dropped(p: &Pipe, read: bool, unread: &mut bool, dropping: &mut Vec<String>) {
-    match super::eval::step_kind(p) {
+fn dropped(p: &Pipe, read: bool, unread: &mut bool, dropping: &mut Vec<String>, prev: &mut Previous) {
+    match prev.kind(p) {
         _ if read => *unread = true,
-        super::eval::StepKind::Nothing => *unread = *unread && !uses_previous(p),
+        super::eval::StepKind::Nothing => *unread = *unread && !prev.uses(p),
         _ => {
-            if *unread && !uses_previous(p) && !super::defs::any(p, false, &mut |q| matches!(q, Pipe::Var(Slot::Local(n, _)) if n.is_fresh())) {
+            if *unread && !prev.uses(p) && !super::defs::any(p, false, &mut |q| matches!(q, Pipe::Var(Slot::Local(n, _)) if n.is_fresh())) {
                 dropping.push(show(p));
             }
             *unread = true;
@@ -704,11 +706,11 @@ fn dropped(p: &Pipe, read: bool, unread: &mut bool, dropping: &mut Vec<String>) 
 
 /// The call `p` of an `@inline` function that binds its value arguments first, checked as a
 /// whole, since the stages it stands for read only those bindings.
-fn dropped_whole(p: &Pipe, unread: &mut bool, dropping: &mut Vec<String>) {
+fn dropped_whole(p: &Pipe, unread: &mut bool, dropping: &mut Vec<String>, prev: &mut Previous) {
     if *unread
         && p.call().is_some_and(|(c, args)| c.def.inline && c.def.last.is_none() && !c.def.step() && args.iter().zip(c.params().iter()).any(|(_, q)| !matches!(q.ty, super::types::Ty::Fn(..))))
-        && super::eval::step_kind(p) != super::eval::StepKind::Nothing
-        && !uses_previous(p)
+        && prev.kind(p) != super::eval::StepKind::Nothing
+        && !prev.uses(p)
     {
         dropping.push(show(p));
         *unread = false;
@@ -774,48 +776,74 @@ fn reads_var(e: &Pipe, i: usize) -> bool {
 /// Whether one of the arguments `args` beside a written last parameter, for `params`, reads the
 /// previous step's output where it is evaluated: a value, not a function the call applies.
 pub(crate) fn reads_beside(args: &[Pipe], params: &[super::types::Param]) -> bool {
-    args.iter().zip(params).any(|(a, p)| !matches!(p.ty, super::types::Ty::Fn(..)) && uses_previous(a))
+    Previous::default().beside(args, params)
 }
 
-/// Whether the step `p` reads the value it is given.
-fn uses_previous(p: &Pipe) -> bool {
-    if crate::eval::stack_low() {
-        return crate::eval::on_new_stack(|| uses_previous(p));
+/// What steps read and give, found once for each node of a pass in which no cell of a call
+/// changes.
+#[derive(Default)]
+pub(crate) struct Previous {
+    uses: super::ast::Facts<bool>,
+    kinds: super::ast::Facts<super::eval::StepKind>,
+}
+
+impl Previous {
+    pub(crate) fn kind(&mut self, p: &Pipe) -> super::eval::StepKind {
+        super::eval::step_kind_in(p, &mut self.kinds)
     }
-    match p {
-        Pipe::Name(n) => n == super::ast::GIVEN,
-        Pipe::Lit(_) | Pipe::FnValue(_) => false,
-        Pipe::Var(Slot::Global(_) | Slot::Local(_, Holds::Value)) => false,
-        Pipe::Tuple(ps, _) => ps.iter().any(|(q, t)| !t.is_function() && uses_previous(q)),
-        Pipe::Unpack(_, t) => uses_previous(t),
-        Pipe::Seq(ps) => {
-            for q in ps {
-                if uses_previous(q) {
-                    return true;
+
+    /// `reads_beside`.
+    pub(crate) fn beside(&mut self, args: &[Pipe], params: &[super::types::Param]) -> bool {
+        args.iter().zip(params).any(|(a, p)| !matches!(p.ty, super::types::Ty::Fn(..)) && self.uses(a))
+    }
+
+    /// Whether the step `p` reads the value it is given.
+    pub(crate) fn uses(&mut self, p: &Pipe) -> bool {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.uses(p));
+        }
+        if let Some(b) = self.uses.get(p) {
+            return b;
+        }
+        let b = match p {
+            Pipe::Name(n) => n == super::ast::GIVEN,
+            Pipe::Lit(_) | Pipe::FnValue(_) => false,
+            Pipe::Var(Slot::Global(_) | Slot::Local(_, Holds::Value)) => false,
+            Pipe::Tuple(ps, _) => ps.iter().any(|(q, t)| !t.is_function() && self.uses(q)),
+            Pipe::Unpack(_, t) => self.uses(t),
+            Pipe::Seq(ps) => {
+                let mut b = false;
+                for q in ps.iter() {
+                    if self.uses(q) {
+                        b = true;
+                        break;
+                    }
+                    if self.kind(q) != super::eval::StepKind::Nothing {
+                        break;
+                    }
                 }
-                if super::eval::step_kind(q) != super::eval::StepKind::Nothing {
-                    return false;
-                }
+                b
             }
-            false
-        }
-        Pipe::Bind(Slot::Local(_, Holds::Fn(..)), e, _) => super::ast::is_given(e),
-        Pipe::Bind(_, e, _) => uses_previous(e),
-        Pipe::App(Fun::Builtin(b), args) if b.sig.gives_nothing() => args.iter().any(uses_previous),
-        Pipe::App(Fun::Builtin(b), args) => match b.last_at(args) {
-            Some(k) => uses_previous(&args[k]) || reads_beside(&args[..k], &b.sig.params),
-            None => b.sig.last.is_some() || args.iter().any(uses_previous),
-        },
-        Pipe::App(Fun::Def(c), args) if c.def.sig.last.as_ref().is_some_and(|i| !matches!(i.ty, super::types::Ty::Fn(..))) && args.len() > c.def.sig.params.len() => {
-            let k = c.def.sig.params.len();
-            uses_previous(&args[k]) || reads_beside(&args[..k], &c.def.sig.params)
-        }
-        Pipe::App(Fun::Def(c), args) => match args.get(c.def.params.len()) {
-            Some(q) => uses_previous(q),
-            None if args.len() < c.def.params.len() => true,
-            None => c.def.step() || c.def.implicit().is_some() || args.iter().zip(c.params().iter()).any(|(a, q)| !matches!(q.ty, super::types::Ty::Fn(..)) && uses_previous(a)),
-        },
-        _ => true,
+            Pipe::Bind(Slot::Local(_, Holds::Fn(..)), e, _) => super::ast::is_given(e),
+            Pipe::Bind(_, e, _) => self.uses(e),
+            Pipe::App(Fun::Builtin(b), args) if b.sig.gives_nothing() => args.iter().any(|a| self.uses(a)),
+            Pipe::App(Fun::Builtin(b), args) => match b.last_at(args) {
+                Some(k) => self.uses(&args[k]) || self.beside(&args[..k], &b.sig.params),
+                None => b.sig.last.is_some() || args.iter().any(|a| self.uses(a)),
+            },
+            Pipe::App(Fun::Def(c), args) if c.def.sig.last.as_ref().is_some_and(|i| !matches!(i.ty, super::types::Ty::Fn(..))) && args.len() > c.def.sig.params.len() => {
+                let k = c.def.sig.params.len();
+                self.uses(&args[k]) || self.beside(&args[..k], &c.def.sig.params)
+            }
+            Pipe::App(Fun::Def(c), args) => match args.get(c.def.params.len()) {
+                Some(q) => self.uses(q),
+                None if args.len() < c.def.params.len() => true,
+                None => c.def.step() || c.def.implicit().is_some() || args.iter().zip(c.params().iter()).any(|(a, q)| !matches!(q.ty, super::types::Ty::Fn(..)) && self.uses(a)),
+            },
+            _ => true,
+        };
+        self.uses.put(p, b);
+        b
     }
 }
 
@@ -824,51 +852,14 @@ fn uses_previous(p: &Pipe) -> bool {
 /// (a parameter's argument is judged at the call), tuples, operators, calls of `@pure`
 /// built-ins and of functions whose bodies are pure, all on pure arguments. A late-bound
 /// function is judged by its definition in `defs`.
+#[cfg(test)]
 pub(crate) fn pure(e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>]) -> bool {
-    pure_in(e, defs, &mut Vec::new(), false)
+    Reuse::default().pure_in(e, defs, &mut Vec::new(), false)
 }
 
 /// `pure` for the body of a function that runs on its own, whose local variables are its own.
 pub(crate) fn pure_body(e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>]) -> bool {
-    pure_in(e, defs, &mut Vec::new(), true)
-}
-
-fn pure_in(e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], seen: &mut Vec<*const super::defs::Def>, run: bool) -> bool {
-    if crate::eval::stack_low() {
-        return crate::eval::on_new_stack(|| pure_in(e, defs, seen, run));
-    }
-    let all = |ps: &[Pipe], seen: &mut Vec<_>| ps.iter().all(|q| pure_in(q, defs, seen, run));
-    match e {
-        Pipe::Lit(_) | Pipe::Name(_) => true,
-        Pipe::Var(Slot::Global(_) | Slot::Local(_, Holds::Value) | Slot::Param(..)) => true,
-        Pipe::Var(_) => false,
-        Pipe::Tuple(ps, _) => ps.iter().all(|(q, _)| pure_in(q, defs, seen, run)),
-        Pipe::FnValue(q) => pure_in(q, defs, seen, run),
-        Pipe::Seq(ps) => all(ps, seen),
-        Pipe::App(Fun::Builtin(b), args) => b.sig.pure && all(args, seen),
-        Pipe::App(Fun::Def(c), args) => {
-            let d = c.latest_def(defs);
-            if !all(args, seen) {
-                return false;
-            }
-            if seen.contains(&std::sync::Arc::as_ptr(d)) {
-                return true;
-            }
-            seen.push(std::sync::Arc::as_ptr(d));
-            match d.inline {
-                true => pure_in(&c.own, defs, seen, run),
-                false => pure_in(&d.body, defs, seen, true),
-            }
-        }
-        Pipe::Apply(a) => match &a.head {
-            super::ast::Head::Call { call, .. } => pure_in(call, defs, seen, run),
-            super::ast::Head::Value(..) => false,
-        },
-        Pipe::Choice(c) => c.pick().and_then(|k| c.reading(k).ok()).is_some_and(|q| pure_in(q, defs, seen, run)),
-        Pipe::Bind(x, q, _) if run && matches!(x, Slot::Local(..)) || own_local(x) => pure_in(q, defs, seen, run),
-        Pipe::Unpack(xs, q) if run || xs.iter().all(own_local) => pure_in(q, defs, seen, run),
-        Pipe::Bind(..) | Pipe::Unpack(..) => false,
-    }
+    Reuse::default().pure_in(e, defs, &mut Vec::new(), true)
 }
 
 /// Whether `x` is a local renamed apart for the expression that binds it (a branch of a `case`,
@@ -880,43 +871,113 @@ fn own_local(x: &Slot) -> bool {
 /// Whether the value of the argument `e` of a call may be kept for later evaluations of the
 /// call (`ir::Stmt::keep`): pure, reading neither the previous step's output nor any variable but
 /// global ones.
+#[cfg(test)]
 pub(crate) fn reusable(e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>]) -> bool {
-    !uses_previous(e) && !reads_run(e, false, &mut Vec::new()) && pure(e, defs)
+    Reuse::default().reusable(e, defs)
 }
 
-/// Whether `e` reads a local variable it has not bound itself before (`bound`), a parameter
-/// (outside the body of an `@inline` call, where `params` its locals are its parameters, whose
-/// arguments are read on their own, or its own) or an argument given, which belong to the run it
-/// is evaluated in.
-fn reads_run(e: &Pipe, params: bool, bound: &mut Vec<Name>) -> bool {
-    if crate::eval::stack_low() {
-        return crate::eval::on_new_stack(|| reads_run(e, params, bound));
+/// `reusable` of the nodes asked so far, for a pass in which no cell of a call and no definition
+/// changes.
+#[derive(Default)]
+pub(crate) struct Reuse {
+    pub(crate) previous: Previous,
+    /// `pure_in` by `run`: false wherever found, true where found with no definition assumed pure.
+    pure: [super::ast::Facts<bool>; 2],
+    /// The nodes `reads_run` found to read nothing of the run with nothing bound, by `params`,
+    /// which they do with any variables bound.
+    alone: [super::ast::Facts<()>; 2],
+}
+
+impl Reuse {
+    pub(crate) fn reusable(&mut self, e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>]) -> bool {
+        !self.previous.uses(e) && !self.reads_run(e, false, &mut Vec::new()) && self.pure_in(e, defs, &mut Vec::new(), false)
     }
-    let any = |ps: &[Pipe], bound: &mut Vec<Name>| ps.iter().any(|q| reads_run(q, params, bound));
-    match e {
-        Pipe::Lit(_) | Pipe::Var(Slot::Global(_)) => false,
-        Pipe::Name(n) => *n != super::ast::given(),
-        Pipe::Var(Slot::Param(..)) => !params,
-        Pipe::Var(Slot::Local(n, _)) => !params && !bound.contains(n),
-        Pipe::Var(_) => true,
-        Pipe::Tuple(ps, _) => ps.iter().any(|(q, _)| reads_run(q, params, bound)),
-        Pipe::FnValue(q) | Pipe::Bind(_, q, _) | Pipe::Unpack(_, q) => reads_run(q, params, bound),
-        Pipe::Seq(ps) => {
-            let outer = bound.len();
-            let read = ps.iter().any(|q| {
-                let read = reads_run(q, params, bound);
-                bound.extend(super::eval::bound_locals(q));
-                read
-            });
-            bound.truncate(outer);
-            read
+
+    fn pure_in(&mut self, e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], seen: &mut Vec<*const super::defs::Def>, run: bool) -> bool {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.pure_in(e, defs, seen, run));
         }
-        Pipe::App(Fun::Def(c), args) => any(args, bound) || c.def.inline && reads_run(&c.own, true, &mut Vec::new()),
-        Pipe::App(_, args) => any(args, bound),
-        Pipe::Apply(a) => match &a.head {
-            super::ast::Head::Call { call, .. } => reads_run(call, params, bound),
-            super::ast::Head::Value(..) => true,
-        },
-        Pipe::Choice(c) => c.pick().and_then(|k| c.reading(k).ok()).is_none_or(|q| reads_run(q, params, bound)),
+        if let Some(b) = self.pure[run as usize].get(e) {
+            return b;
+        }
+        let sure = seen.is_empty();
+        let b = match e {
+            Pipe::Lit(_) | Pipe::Name(_) => true,
+            Pipe::Var(Slot::Global(_) | Slot::Local(_, Holds::Value) | Slot::Param(..)) => true,
+            Pipe::Var(_) => false,
+            Pipe::Tuple(ps, _) => ps.iter().all(|(q, _)| self.pure_in(q, defs, seen, run)),
+            Pipe::FnValue(q) => self.pure_in(q, defs, seen, run),
+            Pipe::Seq(ps) => ps.iter().all(|q| self.pure_in(q, defs, seen, run)),
+            Pipe::App(Fun::Builtin(b), args) => b.sig.pure && args.iter().all(|q| self.pure_in(q, defs, seen, run)),
+            Pipe::App(Fun::Def(c), args) => {
+                let d = c.latest_def(defs);
+                if !args.iter().all(|q| self.pure_in(q, defs, seen, run)) {
+                    false
+                } else if seen.contains(&std::sync::Arc::as_ptr(d)) {
+                    true
+                } else {
+                    seen.push(std::sync::Arc::as_ptr(d));
+                    match d.inline {
+                        true => self.pure_in(&c.own, defs, seen, run),
+                        false => self.pure_in(&d.body, defs, seen, true),
+                    }
+                }
+            }
+            Pipe::Apply(a) => match &a.head {
+                super::ast::Head::Call { call, .. } => self.pure_in(call, defs, seen, run),
+                super::ast::Head::Value(..) => false,
+            },
+            Pipe::Choice(c) => c.pick().and_then(|k| c.reading(k).ok()).is_some_and(|q| self.pure_in(q, defs, seen, run)),
+            Pipe::Bind(x, q, _) if run && matches!(x, Slot::Local(..)) || own_local(x) => self.pure_in(q, defs, seen, run),
+            Pipe::Unpack(xs, q) if run || xs.iter().all(own_local) => self.pure_in(q, defs, seen, run),
+            Pipe::Bind(..) | Pipe::Unpack(..) => false,
+        };
+        if !b || sure {
+            self.pure[run as usize].put(e, b);
+        }
+        b
+    }
+
+    /// Whether `e` reads a local variable it has not bound itself before (`bound`), a parameter
+    /// (outside the body of an `@inline` call, where `params` its locals are its parameters, whose
+    /// arguments are read on their own, or its own) or an argument given, which belong to the run
+    /// it is evaluated in.
+    fn reads_run(&mut self, e: &Pipe, params: bool, bound: &mut Vec<Name>) -> bool {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.reads_run(e, params, bound));
+        }
+        if self.alone[params as usize].get(e).is_some() {
+            return false;
+        }
+        let read = match e {
+            Pipe::Lit(_) | Pipe::Var(Slot::Global(_)) => false,
+            Pipe::Name(n) => *n != super::ast::given(),
+            Pipe::Var(Slot::Param(..)) => !params,
+            Pipe::Var(Slot::Local(n, _)) => !params && !bound.contains(n),
+            Pipe::Var(_) => true,
+            Pipe::Tuple(ps, _) => ps.iter().any(|(q, _)| self.reads_run(q, params, bound)),
+            Pipe::FnValue(q) | Pipe::Bind(_, q, _) | Pipe::Unpack(_, q) => self.reads_run(q, params, bound),
+            Pipe::Seq(ps) => {
+                let outer = bound.len();
+                let read = ps.iter().any(|q| {
+                    let read = self.reads_run(q, params, bound);
+                    bound.extend(super::eval::bound_locals(q));
+                    read
+                });
+                bound.truncate(outer);
+                read
+            }
+            Pipe::App(Fun::Def(c), args) => args.iter().any(|q| self.reads_run(q, params, bound)) || c.def.inline && self.reads_run(&c.own, true, &mut Vec::new()),
+            Pipe::App(_, args) => args.iter().any(|q| self.reads_run(q, params, bound)),
+            Pipe::Apply(a) => match &a.head {
+                super::ast::Head::Call { call, .. } => self.reads_run(call, params, bound),
+                super::ast::Head::Value(..) => true,
+            },
+            Pipe::Choice(c) => c.pick().and_then(|k| c.reading(k).ok()).is_none_or(|q| self.reads_run(q, params, bound)),
+        };
+        if !read && bound.is_empty() {
+            self.alone[params as usize].put(e, ());
+        }
+        read
     }
 }

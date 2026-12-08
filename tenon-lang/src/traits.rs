@@ -224,11 +224,33 @@ impl ImplDef {
     /// implementations for its letters do: one its source writes `@structural`, or one `@derive`
     /// makes whose tags carry such types.
     pub fn structural(self: &Arc<ImplDef>) -> bool {
-        *self.structural.get_or_init(|| match &self.methods[..] {
+        let mut seen = Vec::new();
+        let b = self.structural_with(&mut seen);
+        if b {
+            seen.iter().for_each(|i| _ = i.structural.set(true));
+        }
+        b
+    }
+
+    /// `structural`, the implementations of `seen` taken as structural: a derived one may carry
+    /// itself. Where the walk from the first gives true, every one it met is structural.
+    fn structural_with(self: &Arc<ImplDef>, seen: &mut Vec<Arc<ImplDef>>) -> bool {
+        if let Some(b) = self.structural.get() {
+            return *b;
+        }
+        if seen.iter().any(|i| Arc::ptr_eq(i, self)) {
+            return true;
+        }
+        seen.push(self.clone());
+        let b = match &self.methods[..] {
             [Method::Extern { .. }] => self.marked,
-            [Method::Derived { recipes, .. }] => recipes.get().is_some_and(|rs| rs.iter().flatten().all(|r| r.structural_in(self))),
+            [Method::Derived { recipes, .. }] => recipes.get().is_some_and(|rs| rs.iter().flatten().all(|r| r.structural_with(seen))),
             _ => false,
-        })
+        };
+        if !b {
+            let _ = self.structural.set(false);
+        }
+        b
     }
 }
 
@@ -265,6 +287,13 @@ impl Dict {
     /// does.
     pub fn structural(&self) -> bool {
         *self.0.structural.get_or_init(|| crate::eval::deep(|| self.0.imp.get().as_ref().is_none_or(ImplDef::structural) && self.0.subs.iter().all(Dict::structural)))
+    }
+
+    fn structural_with(&self, seen: &mut Vec<Arc<ImplDef>>) -> bool {
+        if let Some(b) = self.0.structural.get() {
+            return *b;
+        }
+        crate::eval::deep(|| self.0.imp.get().is_none_or(|i| i.structural_with(seen)) && self.0.subs.iter().all(|d| d.structural_with(seen)))
     }
 
     /// The method `m` of its trait on the values `vals` (function values for its function
@@ -448,10 +477,6 @@ impl ImplRef {
     fn get(&self) -> Option<Arc<ImplDef>> {
         self.0.as_ref().map(|w| w.upgrade().expect("an implementation of a program that is held"))
     }
-
-    fn is(&self, me: &Arc<ImplDef>) -> bool {
-        self.0.as_ref().is_some_and(|w| std::ptr::eq(w.as_ptr(), Arc::as_ptr(me)))
-    }
 }
 
 impl Dict {
@@ -499,19 +524,14 @@ impl DictSrc {
         }
     }
 
-    /// Whether the dictionary it gives in the derived implementation `me` is structural where
-    /// those of `me`'s letters are, `me` itself taken as structural.
-    fn structural_in(&self, me: &Arc<ImplDef>) -> bool {
-        if crate::eval::stack_low() {
-            return crate::eval::on_new_stack(|| self.structural_in(me));
-        }
-        let mine = |i: &ImplRef| i.is(me);
-        match self {
+    /// Whether the dictionary it gives is structural where those of the run's constraints are,
+    /// the implementations of `seen` taken as structural.
+    fn structural_with(&self, seen: &mut Vec<Arc<ImplDef>>) -> bool {
+        crate::eval::deep(|| match self {
             DictSrc::Slot(_) => true,
-            DictSrc::Built(d) if mine(&d.0.imp) => d.0.subs.iter().all(Dict::structural),
-            DictSrc::Built(d) => d.structural(),
-            DictSrc::Impl(_, i, subs) => (mine(i) || i.get().as_ref().is_none_or(ImplDef::structural)) && subs.iter().all(|s| s.structural_in(me)),
-        }
+            DictSrc::Built(d) => d.structural_with(seen),
+            DictSrc::Impl(_, i, subs) => i.get().is_none_or(|i| i.structural_with(seen)) && subs.iter().all(|s| s.structural_with(seen)),
+        })
     }
 }
 
@@ -658,6 +678,7 @@ fn at(o: &Owner, e: String) -> String {
 /// The dictionaries of each call of `obs`, the run's constraints `wheres`.
 fn write(obs: &[Ob], wheres: &Wheres) -> Result<(), String> {
     let mut cells: Vec<(Cell, Vec<DictSrc>)> = Vec::new();
+    let mut at: super::hash::FastMap<usize, usize> = Default::default();
     for ob in obs {
         let srcs = match &ob.want {
             Want::Trait(t) => vec![src(t, &ob.args[0], wheres, &ob.who)?],
@@ -673,9 +694,12 @@ fn write(obs: &[Ob], wheres: &Wheres) -> Result<(), String> {
         if srcs.is_empty() {
             continue;
         }
-        match cells.iter_mut().find(|(c, _)| c.same(&ob.cell)) {
-            Some((_, v)) => v.extend(srcs),
-            None => cells.push((ob.cell.clone(), srcs)),
+        match at.get(&ob.cell.addr()) {
+            Some(&i) => cells[i].1.extend(srcs),
+            None => {
+                at.insert(ob.cell.addr(), cells.len());
+                cells.push((ob.cell.clone(), srcs));
+            }
         }
     }
     for (c, srcs) in cells {

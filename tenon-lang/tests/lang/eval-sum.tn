@@ -147,6 +147,29 @@ xs
 # expect value: (cons (1, (cons (2, (cons (3, nil))))))
 
 # ---
+# A sum without type variables that carries itself in a tuple or a list compares and writes as
+# any other; one that carries a type whose eq is written compares by it.
+(import "imports/flow.tn")
+(type @derive eq @derive show nums <nil | cons: (num, nums)>)
+(type @derive eq @derive show rose <rose: (num, [rose])>)
+(type size <s: num>)
+(impl (eq size) (def (== x y) x |> (case (s a) (y |> (case (s b) (a < 10) == (b < 10))))))
+(impl (show size) (def (show x) "a size"))
+(type @derive eq @derive show sizes <none_left | more: (size, sizes)>)
+(def (sum l) l |> (case nil 0 (cons (h, t)) h + (sum t)))
+xs = (cons (1, (cons (2, nil))))
+r = (rose (1, (one (rose (2, empty)))))
+(print (sum xs) xs == xs xs == (cons (1, nil)) xs)
+(print r == r r == (rose (1, empty)) r)
+(print (more ((s 1), none_left)) == (more ((s 2), none_left)) (more ((s 1), none_left)) == (more ((s 20), none_left)))
+(more ((s 1), none_left))
+
+# expect stderr: 3 1 0 (cons (1, (cons (2, nil))))
+# expect stderr: 1 0 (rose (1, [(rose (2, []))]))
+# expect stderr: 1 0
+# expect value: (more (a size, none_left))
+
+# ---
 # A tree, and a rose tree, whose children are a list of trees.
 (import "imports/flow.tn")
 (type @derive eq @derive show (list a) <nil | cons: (a, (list a))>)

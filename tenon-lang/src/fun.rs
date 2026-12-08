@@ -186,8 +186,8 @@ impl PartialEq for Ids {
 }
 
 /// Whether `p` reads no local variable or parameter of the run it is written in.
-pub(crate) fn closed(p: &Pipe) -> bool {
-    super::eval::reads_none(p, &mut Vec::new())
+pub(crate) fn closed(p: &Pipe, found: &mut crate::ast::Facts<()>) -> bool {
+    super::eval::reads_none(p, &mut Vec::new(), found)
 }
 
 /// The body of a `Fun` that is a call of a built-in (`Fun::native`).

@@ -342,7 +342,7 @@ pub(crate) struct Infer<'a> {
     /// The parameters of the functions checked together, and where those of the body under
     /// check start: its `Slot::Param(i)` is `params[base + i]`.
     pub(crate) params: Vec<Ty>,
-    pub(crate) names: Vec<Sym>,
+    pub(crate) names: Vec<super::sym::Name>,
     pub(crate) base: usize,
     pub(crate) span: usize,
     /// The parameters read as values, by position in `params`.
@@ -385,8 +385,6 @@ pub(crate) struct Infer<'a> {
     /// The call written with an operator whose `@inline` body is under check, as written,
     /// which errors in that body name.
     pub(crate) infix: Option<(&'a super::ast::Pipe, &'a str)>,
-    /// The operands of that call.
-    pub(crate) infix_args: Option<&'a [super::ast::Pipe]>,
     /// What the next junction decided is (`site`).
     next: Option<Next<'a>>,
     /// The expressions under check, innermost last: the variable of the value each is given,
@@ -406,7 +404,7 @@ impl<'a> Infer<'a> {
             locals: Vec::new(), own: Vec::new(), module: None, out: Vec::new(), checked: Vec::new(), record: false, nodes: Vec::new(),
             rebinds: Vec::new(), defined: None, unfilled: Vec::new(), expanding: Vec::new(),
             expansions: 0, expanding_at: Vec::new(), pending: Vec::new(), body: 0,
-            wanted: Vec::new(), infix: None, infix_args: None, next: None, exprs: Vec::new(),
+            wanted: Vec::new(), infix: None, next: None, exprs: Vec::new(),
             bare: false, readers: Vec::new(),
         }
     }

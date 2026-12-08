@@ -15,9 +15,9 @@ pub fn lint(p: &Program) -> Result<(), Error> {
         implementation(p, m).map_err(|e| Error::new(format!("ir lint: i{i} ({} {}): {e}", m.tr, super::dump::ty_text(&m.head))))?;
     }
     for (i, f) in p.fns.iter().enumerate() {
-        Lint { p, f, me: Some(i as FnId) }.function().map_err(|e| Error::new(format!("ir lint: f{i} {}: {e}", f.name)))?;
+        Lint::new(p, f, Some(i as FnId)).function().map_err(|e| Error::new(format!("ir lint: f{i} {}: {e}", f.name)))?;
     }
-    Lint { p, f: &p.main, me: None }.function().map_err(|e| Error::new(format!("ir lint: main: {e}")))?;
+    Lint::new(p, &p.main, None).function().map_err(|e| Error::new(format!("ir lint: main: {e}")))?;
     Ok(())
 }
 
@@ -44,9 +44,131 @@ struct Lint<'p> {
     p: &'p Program,
     f: &'p FnDef,
     me: Option<FnId>,
+    /// After `ownership`, where each local is read.
+    reads: Reads,
 }
 
 type R = Result<(), String>;
+
+/// Where each block of a function is, by its address: the block and statement it is in; and
+/// where each local is read, the block and statement (the block's length for its value).
+#[derive(Default)]
+struct Reads {
+    parent: crate::hash::FastMap<usize, (usize, usize)>,
+    sites: crate::hash::FastMap<LocalId, Vec<(usize, usize)>>,
+}
+
+impl Reads {
+    fn of(f: &FnDef) -> Reads {
+        let mut r = Reads::default();
+        r.block(&f.body, None);
+        r
+    }
+
+    fn block(&mut self, b: &Block, parent: Option<(usize, usize)>) {
+        if crate::eval::stack_low() {
+            return crate::eval::on_new_stack(|| self.block(b, parent));
+        }
+        let id = std::ptr::from_ref(b) as usize;
+        if let Some(p) = parent {
+            self.parent.insert(id, p);
+        }
+        for (i, s) in b.stmts.iter().enumerate() {
+            let mut read = |a: &Atom| {
+                if let Atom::Local(l) = a {
+                    self.sites.entry(*l).or_default().push((id, i));
+                }
+            };
+            match &s.kind {
+                StmtKind::SetGlobal(_, a) | StmtKind::Unpack(_, a) => read(a),
+                StmtKind::Let(_, r) | StmtKind::Do(r) => {
+                    super::own::rhs_atoms(r, &mut read);
+                    if let Rhs::Closure(c) = r {
+                        c.captures.iter().for_each(|(o, _)| read(&Atom::Local(*o)));
+                    }
+                    for inner in super::own::inner_blocks(r) {
+                        self.block(inner, Some((id, i)));
+                    }
+                }
+            }
+        }
+        if let Atom::Local(l) = b.ret {
+            self.sites.entry(l).or_default().push((id, b.stmts.len()));
+        }
+    }
+
+    /// Whether statement `i` of the block `b` reads `l`, and whether a later one or its value does.
+    fn read_at(&self, b: &Block, i: usize, l: LocalId) -> (bool, bool) {
+        let id = std::ptr::from_ref(b) as usize;
+        let (mut here, mut later) = (false, false);
+        for &(mut at, mut j) in self.sites.get(&l).map_or(&[][..], |v| &v[..]) {
+            while at != id {
+                match self.parent.get(&at) {
+                    Some(&p) => (at, j) = p,
+                    None => break,
+                }
+            }
+            if at == id {
+                here |= j == i;
+                later |= j > i;
+            }
+        }
+        (here, later)
+    }
+}
+
+/// The locals defined where a statement is: for each, its place in `log`, those placed before
+/// `floor` not seen; `log` the locals in the order defined, with the place each had before.
+struct Defined {
+    at: Vec<u32>,
+    log: Vec<(LocalId, u32)>,
+    floor: usize,
+}
+
+const UNDEFINED: u32 = u32::MAX;
+
+impl Defined {
+    fn new(n: usize) -> Defined {
+        Defined { at: vec![UNDEFINED; n], log: Vec::new(), floor: 0 }
+    }
+
+    fn contains(&self, l: &LocalId) -> bool {
+        self.at.get(*l as usize).is_some_and(|&k| k != UNDEFINED && k as usize >= self.floor)
+    }
+
+    fn insert(&mut self, l: LocalId) {
+        if self.contains(&l) {
+            return;
+        }
+        if self.at.len() <= l as usize {
+            self.at.resize(l as usize + 1, UNDEFINED);
+        }
+        self.log.push((l, self.at[l as usize]));
+        self.at[l as usize] = (self.log.len() - 1) as u32;
+    }
+
+    fn mark(&self) -> usize {
+        self.log.len()
+    }
+
+    /// Takes back the locals defined since `mark`.
+    fn undo(&mut self, mark: usize) {
+        while self.log.len() > mark {
+            let (l, was) = self.log.pop().expect("a local defined");
+            self.at[l as usize] = was;
+        }
+    }
+}
+
+impl<'p> Lint<'p> {
+    fn new(p: &'p Program, f: &'p FnDef, me: Option<FnId>) -> Lint<'p> {
+        let reads = match p.stage {
+            Stage::Owned => Reads::of(f),
+            _ => Reads::default(),
+        };
+        Lint { p, f, me, reads }
+    }
+}
 
 impl Lint<'_> {
     fn mono(&self) -> bool {
@@ -55,7 +177,7 @@ impl Lint<'_> {
 
     fn function(&self) -> R {
         let f = self.f;
-        let mut defined = BTreeSet::new();
+        let mut defined = Defined::new(f.locals.len());
         for q in &f.params {
             self.exists(q.local)?;
             defined.insert(q.local);
@@ -115,7 +237,7 @@ impl Lint<'_> {
         }
     }
 
-    fn use_atom(&self, a: &Atom, defined: &BTreeSet<LocalId>) -> R {
+    fn use_atom(&self, a: &Atom, defined: &Defined) -> R {
         if let Atom::Local(l) = a {
             self.exists(*l)?;
             if !defined.contains(l) {
@@ -138,19 +260,9 @@ impl Lint<'_> {
         }
     }
 
-    fn block(&self, b: &Block, defined: &mut BTreeSet<LocalId>, loops: &mut bool, scope: Scope) -> R {
+    fn block(&self, b: &Block, defined: &mut Defined, loops: &mut bool, scope: Scope) -> R {
         if crate::eval::stack_low() {
             return crate::eval::on_new_stack(|| self.block(b, defined, loops, scope));
-        }
-        let mut after: Vec<BTreeSet<LocalId>> = Vec::new();
-        if self.p.stage == Stage::Owned {
-            let mut later = BTreeSet::new();
-            super::own::block_uses(&Block { stmts: Vec::new(), ret: b.ret.clone() }, &mut later);
-            for s in b.stmts.iter().rev() {
-                after.push(later.clone());
-                super::own::stmt_uses(s, &mut later);
-            }
-            after.reverse();
         }
         for (i, s) in b.stmts.iter().enumerate() {
             if let Some(n) = s.keep {
@@ -164,12 +276,11 @@ impl Lint<'_> {
                 None => e,
             })?;
             for m in &s.moves {
-                let mut here = BTreeSet::new();
-                super::own::stmt_uses(s, &mut here);
-                if !here.contains(m) {
+                let (here, later) = self.reads.read_at(b, i, *m);
+                if !here {
                     return Err(format!("{} moved where it is not read", self.name(*m)));
                 }
-                if after.get(i).is_some_and(|a| a.contains(m)) && !self.rebound_after(b, i, *m) {
+                if later && !self.rebound_after(b, i, *m) {
                     return Err(format!("{} moved and read after", self.name(*m)));
                 }
             }
@@ -182,7 +293,7 @@ impl Lint<'_> {
         false
     }
 
-    fn stmt(&self, s: &Stmt, defined: &mut BTreeSet<LocalId>, loops: &mut bool, scope: Scope) -> R {
+    fn stmt(&self, s: &Stmt, defined: &mut Defined, loops: &mut bool, scope: Scope) -> R {
         match &s.kind {
             StmtKind::Let(l, r) => {
                 self.exists(*l)?;
@@ -223,7 +334,7 @@ impl Lint<'_> {
     }
 
     /// Checks `r`; gives its type where it has one to compare.
-    fn rhs(&self, r: &Rhs, defined: &mut BTreeSet<LocalId>, loops: &mut bool, scope: Scope) -> Result<Option<Ty>, String> {
+    fn rhs(&self, r: &Rhs, defined: &mut Defined, loops: &mut bool, scope: Scope) -> Result<Option<Ty>, String> {
         let mut err = Ok(());
         super::own::rhs_atoms(r, &mut |a| {
             if err.is_ok() {
@@ -250,12 +361,13 @@ impl Lint<'_> {
                 }
                 let mut t: Option<Ty> = None;
                 for a in &c.arms {
-                    let mut inner = defined.clone();
+                    let mark = defined.mark();
                     if let Some(l) = a.bind {
                         self.exists(l)?;
-                        inner.insert(l);
+                        defined.insert(l);
                     }
-                    self.block(&a.body, &mut inner, loops, scope)?;
+                    self.block(&a.body, defined, loops, scope)?;
+                    defined.undo(mark);
                     let at = self.atom_ty(&a.body.ret);
                     match &t {
                         Some(t) if !matches!(a.body.ret, Atom::Nothing) => self.same(&at, t).map_err(|e| format!("an arm of case: {e}"))?,
@@ -451,11 +563,7 @@ impl Lint<'_> {
         self.me.is_some_and(|me| self.p.fns[me as usize].name == self.p.fns[f as usize].name)
     }
 
-    fn closure(&self, c: &Closure, defined: &BTreeSet<LocalId>, loops: &mut bool) -> Result<Option<Ty>, String> {
-        let mut inner = match c.kind {
-            ClosureKind::ByRef => defined.clone(),
-            ClosureKind::Copy => BTreeSet::new(),
-        };
+    fn closure(&self, c: &Closure, defined: &mut Defined, loops: &mut bool) -> Result<Option<Ty>, String> {
         for (o, i) in &c.captures {
             if c.kind == ClosureKind::ByRef {
                 return Err("a by-reference closure copies".into());
@@ -463,20 +571,15 @@ impl Lint<'_> {
             self.use_atom(&Atom::Local(*o), defined)?;
             self.exists(*i)?;
             self.same(&self.f.local(*o).ty, &self.f.local(*i).ty)?;
-            inner.insert(*i);
         }
-        for p in c.params.iter().chain(&c.handed) {
-            self.exists(*p)?;
-            inner.insert(*p);
+        let (mark, floor) = (defined.mark(), defined.floor);
+        if c.kind == ClosureKind::Copy {
+            defined.floor = mark;
         }
-        if let IdRule::Same(l) = c.id {
-            self.use_atom(&Atom::Local(l), &inner)?;
-        }
-        let scope = match c.kind {
-            ClosureKind::ByRef => Scope::Inner,
-            ClosureKind::Copy => Scope::Copy,
-        };
-        self.block(&c.body, &mut inner, loops, scope)?;
+        let body = self.closure_body(c, defined, loops);
+        defined.undo(mark);
+        defined.floor = floor;
+        body?;
         if c.kind == ClosureKind::Copy {
             let mut used = BTreeSet::new();
             super::own::block_uses(&c.body, &mut used);
@@ -494,6 +597,25 @@ impl Lint<'_> {
         }
         let ps: Vec<Ty> = c.params.iter().map(|p| self.f.local(*p).ty.clone()).collect();
         Ok(c.out.is_none().then(|| Ty::function(&ps, self.atom_ty(&c.body.ret))))
+    }
+
+    /// The body of the closure `c` with what it is given defined.
+    fn closure_body(&self, c: &Closure, defined: &mut Defined, loops: &mut bool) -> R {
+        for (_, i) in &c.captures {
+            defined.insert(*i);
+        }
+        for p in c.params.iter().chain(&c.handed) {
+            self.exists(*p)?;
+            defined.insert(*p);
+        }
+        if let IdRule::Same(l) = c.id {
+            self.use_atom(&Atom::Local(l), defined)?;
+        }
+        let scope = match c.kind {
+            ClosureKind::ByRef => Scope::Inner,
+            ClosureKind::Copy => Scope::Copy,
+        };
+        self.block(&c.body, defined, loops, scope)
     }
 }
 

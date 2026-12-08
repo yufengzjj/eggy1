@@ -56,6 +56,8 @@ pub(crate) struct State {
     closed: FastMap<(u64, usize), bool>,
     /// The same for each argument of a call, by the call's serial and the argument's place.
     closed_args: FastMap<(u64, usize, usize), bool>,
+    /// The nodes `fun::closed` found to read no variable of their run.
+    alone: crate::ast::Facts<()>,
     names: Arc<text::Names>,
     main: Option<FnDef>,
     /// The position in `vars` of each global, by `GlobalId`.
@@ -81,6 +83,7 @@ impl State {
             callees: FastMap::default(),
             closed: FastMap::default(),
             closed_args: FastMap::default(),
+            alone: Default::default(),
             names: text::Names::new(c.globals.clone()),
             main: None,
             global_vars: Vec::new(),
@@ -328,6 +331,9 @@ impl<'c> Lowering<'c> {
     fn program(mut self) -> R<Program> {
         let main = self.st.main.take().ok_or("the top level is not lowered")?;
         let value = self.c.value_ty.get().filter(|t| *t != Ty::Nothing).map(|_| self.c.shows.dicts().map(|ds| self.dict_src(&ds.srcs[0])));
+        while let Some(id) = self.st.pending.pop() {
+            self.function(id)?;
+        }
         Ok(Program {
             stage: Stage::Poly,
             globals: self.st.globals,
@@ -509,8 +515,15 @@ impl<'c> Lowering<'c> {
     /// `fun::closed`, found once for each call.
     fn closed(&mut self, q: &Pipe) -> bool {
         match q {
-            Pipe::App(_, args) => *self.st.closed.entry((args.cell.serial(), args.as_ptr() as usize)).or_insert_with(|| crate::fun::closed(q)),
-            q => crate::fun::closed(q),
+            Pipe::App(_, args) => match self.st.closed.get(&(args.cell.serial(), args.as_ptr() as usize)) {
+                Some(b) => *b,
+                None => {
+                    let b = crate::fun::closed(q, &mut self.st.alone);
+                    self.st.closed.insert((args.cell.serial(), args.as_ptr() as usize), b);
+                    b
+                }
+            },
+            q => crate::fun::closed(q, &mut self.st.alone),
         }
     }
 
@@ -518,7 +531,14 @@ impl<'c> Lowering<'c> {
     fn closed_arg(&mut self, q: &Pipe, serial: u64, i: usize) -> bool {
         match q {
             Pipe::App(..) => self.closed(q),
-            q => *self.st.closed_args.entry((serial, i, std::ptr::from_ref(q) as usize)).or_insert_with(|| crate::fun::closed(q)),
+            q => match self.st.closed_args.get(&(serial, i, std::ptr::from_ref(q) as usize)) {
+                Some(b) => *b,
+                None => {
+                    let b = crate::fun::closed(q, &mut self.st.alone);
+                    self.st.closed_args.insert((serial, i, std::ptr::from_ref(q) as usize), b);
+                    b
+                }
+            },
         }
     }
 
@@ -557,7 +577,12 @@ impl<'c> Lowering<'c> {
                     MethodImpl::Def { f, dicts: self.dicts(&args.cell) }
                 }
                 Method::Extern { sig, .. } => MethodImpl::Extern(sig.full_name()),
-                Method::Derived { .. } => MethodImpl::Derived,
+                Method::Derived { recipes, .. } => {
+                    for r in recipes.get().into_iter().flatten().flatten() {
+                        self.dict_src(r);
+                    }
+                    MethodImpl::Derived
+                }
             });
         }
         self.st.impls[id as usize].methods = methods;
@@ -677,6 +702,9 @@ struct Fb<'a, 'c> {
     /// The run of the code has a frame or bound variables when it starts (`Run::bind_own`), so a
     /// function argument written there is never bare (`IdRule::IfBare`).
     framed: bool,
+    /// `rules::may_bind` of the nodes asked so far.
+    binds: crate::ast::Facts<bool>,
+    reuse: crate::check::Reuse,
 }
 
 impl<'a, 'c> Fb<'a, 'c> {
@@ -703,6 +731,8 @@ impl<'a, 'c> Fb<'a, 'c> {
             tail: None,
             want: None,
             framed: false,
+            binds: Default::default(),
+            reuse: Default::default(),
         }
     }
 
@@ -1035,7 +1065,7 @@ impl<'a, 'c> Fb<'a, 'c> {
             }
             Ok(v)
         };
-        match ps.iter().any(rules::may_bind) {
+        match ps.iter().any(|p| rules::may_bind(p, &mut self.binds)) {
             true => {
                 let b = self.block(run)?;
                 let ty = self.ty(&b.ret);
@@ -1057,8 +1087,8 @@ impl<'a, 'c> Fb<'a, 'c> {
 
     fn scoped_if(&mut self, p: &Pipe, f: impl FnOnce(&mut Self) -> R<Atom>) -> R<Atom> {
         let binds = match self.params.get(self.active) {
-            Some(PFrame::Inline { args, .. }) => rules::may_bind_inside(p, args),
-            _ => rules::may_bind(p),
+            Some(PFrame::Inline { args, .. }) => rules::may_bind_inside(p, args, &mut self.binds),
+            _ => rules::may_bind(p, &mut self.binds),
         };
         match binds {
             true => {
@@ -1328,7 +1358,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         let each = sig.each();
         let mut s = vec![None; sig.vars() as usize];
         let mut vals: Vec<Option<Atom>> = Vec::new();
-        let kept = crate::eval::kept_args(b, args, b.values_end(n), &self.lw.c.defs);
+        let kept = crate::eval::kept_args(b, args, b.values_end(n), &self.lw.c.defs, &mut self.reuse);
         for i in 0..n {
             let a = &args[i];
             let p = sig.param(i).ok_or_else(|| format!("{} takes no argument {i}", b.name))?;
@@ -1557,7 +1587,7 @@ impl<'a, 'c> Fb<'a, 'c> {
             None => q,
         };
         let Pipe::App(Fun::Builtin(b), args) = p else { return None };
-        let fits = crate::flow::written_last_at(b, args).is_none() && !crate::check::reads_beside(args, &b.sig.params) && b.as_static().is_some();
+        let fits = crate::flow::written_last_at(b, args).is_none() && !self.reuse.previous.beside(args, &b.sig.params) && b.as_static().is_some();
         fits.then(|| Native { callee: self.lw.callee(b), junction: args.cell.joint().and_then(|j| j.junction.as_ref()).map(|r| r.def.clone()) })
     }
 

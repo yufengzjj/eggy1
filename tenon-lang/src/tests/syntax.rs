@@ -144,7 +144,7 @@ fn number_pipelines_and_written_last_parameters() {
     let g = Pipe::Var(Slot::Local(crate::sym::Sym::of("g").into(), Holds::Value));
     let same = app("same", vec![index(vec![]), index(vec![g])]);
     let p = read("[num]", "g = distinct |> (if (same (index 0) (index 0 g)) distinct distinct)");
-    assert_eq!(p, Pipe::Seq(vec![bind("g", distinct()), app("if", vec![same, distinct(), distinct()])]), "the written last parameter follows the other arguments");
+    assert_eq!(p, Pipe::Seq([bind("g", distinct()), app("if", vec![same, distinct(), distinct()])].into()), "the written last parameter follows the other arguments");
     assert_eq!(args(&read("(table num num)", "(if (count (id)) id id)"))[0], app("count", vec![app("id", vec![])]));
 }
 
@@ -223,7 +223,7 @@ fn assignments() {
     assign("k = id", app("id", vec![]));
     let (c, p) = at("k = id * 2 + 1 |> id");
     let rhs = op("+", vec![op("*", vec![app("id", vec![]), word(2)]), word(1)]);
-    assert_eq!(p, Pipe::Seq(vec![Pipe::assign(global(&c, "k"), rhs), app("id", vec![])]));
+    assert_eq!(p, Pipe::Seq([Pipe::assign(global(&c, "k"), rhs), app("id", vec![])].into()));
     let e = probe(globals, "num", "t = 3").unwrap_err();
     assert!(e.contains("t holds (table num num), so it cannot be bound to num: 3 gives num"), "{e}");
 }
@@ -233,7 +233,7 @@ fn list_assignments() {
     let list = |s: &str| read("[num]", s);
     let bound = |n: &str, s: &str| bind(n, list(s));
     assert_eq!(list("t = ((filter id) |> distinct)"), bound("t", "(filter id) |> distinct"));
-    assert_eq!(list("t = (filter id) |> distinct"), Pipe::Seq(vec![bound("t", "(filter id)"), list("distinct")]));
+    assert_eq!(list("t = (filter id) |> distinct"), Pipe::Seq([bound("t", "(filter id)"), list("distinct")].into()));
     let p = list("u = distinct |> t = u |> distinct");
     assert_eq!(steps(&p)[1], bind("t", crate::elab::list(crate::sym::Sym::of("u").into())), "t = u binds u's list");
     assert_eq!(list("t = distinct"), bound("t", "distinct"), "distinct after a list variable is the function");

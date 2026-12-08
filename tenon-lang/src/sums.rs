@@ -656,6 +656,7 @@ impl<'a> super::elab::Elab<'a> {
                 }
                 _ => unreachable!("one name or a tuple"),
             }
+            let bound = self.values.len();
             self.has_previous = on.is_some();
             let body = match form {
                 Form::Bare => self.value_item(&pair[1], &r),
@@ -665,6 +666,23 @@ impl<'a> super::elab::Elab<'a> {
             steps.push(body?);
             let binds = steps.len() > 1;
             let body = super::defs::renamed(&super::elab::seq_of(steps), renamed)?;
+            if self.values.len() > bound {
+                fn walk(p: &Pipe, f: &mut dyn FnMut(&Pipe)) {
+                    f(p);
+                    crate::eval::deep(|| p.each(&mut |q| walk(q, f)));
+                }
+                let left = &self.values[values..];
+                let dropped = &mut self.dropped;
+                walk(&body, &mut |q| {
+                    if let Pipe::Bind(Slot::Local(n, Holds::Value), _, _) = q
+                        && !n.is_fresh()
+                        && left.contains(&n.base)
+                        && !dropped.contains(&n.base)
+                    {
+                        dropped.push(n.base);
+                    }
+                });
+            }
             self.values.truncate(values);
             self.fns.truncate(fns);
             let name = p.tag.as_ref().map_or(Sym::UNDERSCORE, |(_, a, i)| a.tags[*i].name);
@@ -672,7 +690,7 @@ impl<'a> super::elab::Elab<'a> {
             shape.push((p.tag.as_ref().map(|(_, a, i)| a.tags[*i].name), form, p.text.clone(), binds));
             out.push(body);
         }
-        let nothing_at: Vec<bool> = out.iter().map(|b| super::eval::step_kind(b) == super::eval::StepKind::Nothing).collect();
+        let nothing_at: Vec<bool> = out.iter().map(|b| self.kinds.kind(b) == super::eval::StepKind::Nothing).collect();
         let nothing = nothing_at.iter().all(|n| *n);
         if !nothing && let Some(k) = nothing_at.iter().position(|n| *n) {
             return Err(format!("the branch {} of case gives no value, where the others give one", shape[k].2));

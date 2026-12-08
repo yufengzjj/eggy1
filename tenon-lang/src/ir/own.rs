@@ -146,7 +146,7 @@ fn moves(f: &mut FnDef, borrowed: &BTreeSet<LocalId>, takes: &[Vec<bool>]) {
             kind && !l.shared && !borrowed.contains(&(i as LocalId)) && !is_word(&l.ty) && !matches!(l.ty, Ty::Fn(..) | Ty::Nothing)
         })
         .collect();
-    let refs = by_ref_reads(&f.body);
+    let refs = through_all(&by_ref_reads(&f.body));
     let mut body = std::mem::take(&mut f.body);
     block_moves(&mut body, &BTreeSet::new(), &movable, &refs, takes);
     f.body = body;
@@ -156,10 +156,10 @@ fn is_word(t: &Ty) -> bool {
     matches!(t, Ty::Foreign(e, _) if e.ty().carrier == crate::rep::Carrier::Word)
 }
 
-/// For each local a by-reference closure is bound to, the locals of the run it reads.
-fn by_ref_reads(b: &Block) -> Vec<(LocalId, BTreeSet<LocalId>)> {
-    let mut out = Vec::new();
-    fn walk(b: &Block, out: &mut Vec<(LocalId, BTreeSet<LocalId>)>) {
+/// For each local a by-reference closure is bound to, the locals its body reads and those it binds.
+fn by_ref_reads(b: &Block) -> crate::hash::FastMap<LocalId, (BTreeSet<LocalId>, BTreeSet<LocalId>)> {
+    let mut out = Default::default();
+    fn walk(b: &Block, out: &mut crate::hash::FastMap<LocalId, (BTreeSet<LocalId>, BTreeSet<LocalId>)>) {
         if crate::eval::stack_low() {
             return crate::eval::on_new_stack(|| walk(b, out));
         }
@@ -167,9 +167,10 @@ fn by_ref_reads(b: &Block) -> Vec<(LocalId, BTreeSet<LocalId>)> {
             if let StmtKind::Let(l, Rhs::Closure(c)) = &s.kind
                 && c.kind == ClosureKind::ByRef
             {
-                let mut used = BTreeSet::new();
+                let (mut used, mut bound) = (BTreeSet::new(), BTreeSet::new());
                 block_uses(&c.body, &mut used);
-                out.push((*l, used));
+                bound_in(&c.body, &mut bound);
+                out.entry(*l).or_insert((used, bound));
             }
             if let StmtKind::Let(_, r) | StmtKind::Do(r) = &s.kind {
                 for inner in inner_blocks(r) {
@@ -212,7 +213,7 @@ fn bound_rhs(r: &Rhs, out: &mut BTreeSet<LocalId>) {
     }
 }
 
-fn inner_blocks(r: &Rhs) -> Vec<&Block> {
+pub(super) fn inner_blocks(r: &Rhs) -> Vec<&Block> {
     match r {
         Rhs::Case(c) => c.arms.iter().map(|a| &a.body).collect(),
         Rhs::Closure(c) => vec![&c.body],
@@ -275,25 +276,63 @@ pub(super) fn rhs_atoms(r: &Rhs, f: &mut dyn FnMut(&Atom)) {
     }
 }
 
-/// Marks the moves of the statements of `b`, `after` the locals read after it; gives those read
-/// in it or after.
-/// Adds to `out` the locals the by-reference closures among `ls` read, and those the closures
-/// they read read, and so on.
-fn reads_through(ls: &BTreeSet<LocalId>, refs: &[(LocalId, BTreeSet<LocalId>)], out: &mut BTreeSet<LocalId>) {
-    let mut todo: Vec<LocalId> = ls.iter().copied().collect();
-    let mut seen = BTreeSet::new();
-    while let Some(l) = todo.pop() {
-        if !seen.insert(l) {
+/// For each local a by-reference closure is bound to, the locals of the run it reads, also
+/// through the closures it reads, and those they read, and so on.
+type Refs = crate::hash::FastMap<LocalId, BTreeSet<LocalId>>;
+
+/// `Refs` of the closures `reads` gives: a closure bound in another's body adds nothing to it,
+/// since the other's body reads what it reads.
+fn through_all(reads: &crate::hash::FastMap<LocalId, (BTreeSet<LocalId>, BTreeSet<LocalId>)>) -> Refs {
+    let mut all = Refs::default();
+    let mut order: Vec<LocalId> = reads.keys().copied().collect();
+    order.sort_unstable();
+    for l in order {
+        through_one(l, reads, &mut all, &mut Vec::new());
+    }
+    all
+}
+
+fn through_one(l: LocalId, reads: &crate::hash::FastMap<LocalId, (BTreeSet<LocalId>, BTreeSet<LocalId>)>, all: &mut Refs, on: &mut Vec<LocalId>) {
+    if all.contains_key(&l) {
+        return;
+    }
+    let Some((used, bound)) = reads.get(&l) else { return };
+    let mut out = used.clone();
+    on.push(l);
+    for k in used.iter().filter(|k| !bound.contains(k) && reads.contains_key(k)) {
+        if on.contains(k) {
+            let mut todo: Vec<LocalId> = vec![*k];
+            let mut seen = BTreeSet::new();
+            while let Some(j) = todo.pop() {
+                if seen.insert(j)
+                    && let Some((js, _)) = reads.get(&j)
+                {
+                    out.extend(js.iter().copied());
+                    todo.extend(js.iter().copied());
+                }
+            }
             continue;
         }
-        if let Some((_, rs)) = refs.iter().find(|(c, _)| *c == l) {
+        crate::eval::deep(|| through_one(*k, reads, all, on));
+        out.extend(all[k].iter().copied());
+    }
+    on.pop();
+    all.insert(l, out);
+}
+
+/// Adds to `out` the locals the by-reference closures among `ls` read, and those the closures
+/// they read read, and so on.
+fn reads_through(ls: &BTreeSet<LocalId>, refs: &Refs, out: &mut BTreeSet<LocalId>) {
+    for l in ls {
+        if let Some(rs) = refs.get(l) {
             out.extend(rs.iter().copied());
-            todo.extend(rs.iter().copied());
         }
     }
 }
 
-fn block_moves(b: &mut Block, after: &BTreeSet<LocalId>, movable: &[bool], refs: &[(LocalId, BTreeSet<LocalId>)], takes: &[Vec<bool>]) -> BTreeSet<LocalId> {
+/// Marks the moves of the statements of `b`, `after` the locals read after it; gives those read
+/// in it or after.
+fn block_moves(b: &mut Block, after: &BTreeSet<LocalId>, movable: &[bool], refs: &Refs, takes: &[Vec<bool>]) -> BTreeSet<LocalId> {
     if crate::eval::stack_low() {
         return crate::eval::on_new_stack(|| block_moves(b, after, movable, refs, takes));
     }
@@ -325,15 +364,15 @@ fn block_moves(b: &mut Block, after: &BTreeSet<LocalId>, movable: &[bool], refs:
                 }
                 Rhs::Scope(b) | Rhs::Define(_, b) => inner.extend(block_moves(b, &live, movable, refs, takes)),
                 Rhs::Closure(c) => {
-                    let mut outer = BTreeSet::new();
-                    block_uses(&c.body, &mut outer);
-                    let mut bound = BTreeSet::new();
-                    bound_in(&c.body, &mut bound);
-                    outer.retain(|l| !bound.contains(l) && !c.params.contains(l) && c.handed != Some(*l));
-                    block_moves(&mut c.body, &outer, movable, refs, takes);
                     let mut used = BTreeSet::new();
                     block_uses(&c.body, &mut used);
-                    reads_through(&used, refs, &mut through);
+                    let mut bound = BTreeSet::new();
+                    bound_in(&c.body, &mut bound);
+                    let free: BTreeSet<LocalId> = used.iter().copied().filter(|l| !bound.contains(l)).collect();
+                    let outer: BTreeSet<LocalId> = free.iter().copied().filter(|l| !c.params.contains(l) && c.handed != Some(*l)).collect();
+                    block_moves(&mut c.body, &outer, movable, refs, takes);
+                    // What a closure bound in the body reads through others, the body reads too.
+                    reads_through(&free, refs, &mut through);
                     through.extend(used);
                     through.extend(c.captures.iter().map(|(o, _)| *o));
                 }

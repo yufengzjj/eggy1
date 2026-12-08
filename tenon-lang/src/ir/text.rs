@@ -58,7 +58,7 @@ impl Src {
     fn write(&self) -> Arc<str> {
         match self {
             Src::Step(p) => ast::show(p).into(),
-            Src::Value(Pipe::Apply(a)) if a.filled() => ast::show(&Pipe::Seq(vec![Pipe::Apply(a.clone())])).into(),
+            Src::Value(Pipe::Apply(a)) if a.filled() => ast::show(&Pipe::Seq([Pipe::Apply(a.clone())].into())).into(),
             Src::Value(p) => ast::show(p).into(),
             Src::Def(d) => format!("(def ({}))", d.full()).into(),
             Src::Role(attr, d) => format!("{attr} {}", d.full()).into(),

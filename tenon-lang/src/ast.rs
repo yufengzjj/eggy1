@@ -26,7 +26,7 @@ pub enum Pipe {
     App(Fun, Args),
     /// Each in turn on what the one before gives (`a |> b`), as a scope; it gives what the last
     /// gives (`(lowbits |> size)`).
-    Seq(Vec<Pipe>),
+    Seq(std::sync::Arc<[Pipe]>),
     /// `NAME = VALUE`, the value it is given passing on unchanged. A global binds in the enclosing
     /// scope to the value the right side gives, a value variable to the value the right side gives
     /// as a scope of its own, in the run's table, a function variable to the right side as a
@@ -61,11 +61,52 @@ impl Drop for Pipe {
     }
 }
 
+/// A fact about nodes of programs, each found once for a pass that asks it of a node and of the
+/// nodes around it: a call by its arguments and function, a sequence by its steps. The table holds
+/// each node it has, so no other node takes the address it is found by while the table lives.
+pub(crate) struct Facts<V>(super::hash::FastMap<(usize, usize), (Pipe, V)>);
+
+impl<V: Copy> Default for Facts<V> {
+    fn default() -> Self {
+        Facts(Default::default())
+    }
+}
+
+impl<V: Copy> Facts<V> {
+    fn key(p: &Pipe) -> Option<(usize, usize)> {
+        match p {
+            Pipe::App(f, args) => Some((Arc::as_ptr(&args.list) as *const Pipe as usize, f.addr())),
+            Pipe::Seq(ps) => Some((Arc::as_ptr(ps) as *const Pipe as usize, 0)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn get(&self, p: &Pipe) -> Option<V> {
+        Self::key(p).and_then(|k| self.0.get(&k)).map(|(_, v)| *v)
+    }
+
+    pub(crate) fn put(&mut self, p: &Pipe, v: V) {
+        if let Some(k) = Self::key(p) {
+            self.0.insert(k, (p.clone(), v));
+        }
+    }
+
+    /// `f` of `p`, found once.
+    pub(crate) fn of(&mut self, p: &Pipe, f: impl FnOnce(&mut Self) -> V) -> V {
+        if let Some(v) = self.get(p) {
+            return v;
+        }
+        let v = f(self);
+        self.put(p, v);
+        v
+    }
+}
+
 impl Pipe {
     /// The steps of a sequence, or the term alone.
-    pub(crate) fn into_steps(mut self) -> Vec<Pipe> {
-        match &mut self {
-            Pipe::Seq(ps) => std::mem::take(ps),
+    pub(crate) fn into_steps(self) -> Vec<Pipe> {
+        match &self {
+            Pipe::Seq(ps) => ps.to_vec(),
             _ => vec![self],
         }
     }
@@ -692,6 +733,11 @@ impl Cell {
         self.0.0 == o.0.0
     }
 
+    /// A number no other cell has while this one lives.
+    pub(crate) fn addr(&self) -> usize {
+        self.0.0.as_ptr() as usize
+    }
+
     /// Writes the dictionaries the check gives the call, once.
     pub fn set_dicts(&self, srcs: Arc<[super::traits::DictSrc]>) {
         if self.dicts().is_none() {
@@ -889,6 +935,14 @@ pub enum Fun {
 }
 
 impl Fun {
+    /// The address of the built-in or the call, which tells two functions apart.
+    fn addr(&self) -> usize {
+        match self {
+            Fun::Builtin(b) => &**b as *const super::builtins::Builtin as usize,
+            Fun::Def(c) => Arc::as_ptr(c) as usize,
+        }
+    }
+
     /// The type of the parameter argument `i` of `args` is for; `None` for the last parameter
     /// written after the arguments of a function that gives a number, or as the only one (`parse`).
     pub fn param_ty(&self, args: &[Pipe], i: usize) -> Option<&super::types::Ty> {
@@ -1170,6 +1224,53 @@ pub fn show_assigned(e: &Pipe) -> String {
 /// parentheses binds at.
 pub(crate) const ATOM: u8 = 10;
 
+/// The parameters and operands of each call `Operands` was made for, by its number.
+type OperandTable = super::hash::FastMap<u32, Vec<(Sym, Pipe)>>;
+
+fn operand_table() -> std::sync::MutexGuard<'static, OperandTable> {
+    static TABLE: std::sync::LazyLock<std::sync::Mutex<OperandTable>> = std::sync::LazyLock::new(Default::default);
+    TABLE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// For a call of an `@inline` function written with an operator: its body with each parameter
+/// renamed to a `Fresh::Operand` name of the call, which is written as the operand it is given,
+/// so that errors of the check of the body name the operands.
+#[derive(Debug)]
+pub(crate) struct Operands {
+    pub(crate) body: Pipe,
+    pub(crate) names: Vec<Name>,
+    key: u32,
+}
+
+impl Operands {
+    pub(crate) fn new(own: &Pipe, params: &[Sym], args: &[Pipe]) -> Result<Operands, String> {
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let key = NEXT.fetch_add(1, Ordering::Relaxed);
+        let given: Vec<(Sym, Pipe)> = params.iter().copied().zip(args.iter().cloned()).collect();
+        let names: Vec<Name> = given.iter().map(|(p, _)| Name::new(*p, super::sym::Fresh::Operand(key))).collect();
+        let body = super::defs::renamed(own, given.iter().zip(&names).map(|((p, _), n)| ((*p).into(), *n)).collect())?;
+        operand_table().insert(key, given);
+        Ok(Operands { body, names, key })
+    }
+}
+
+impl Drop for Operands {
+    fn drop(&mut self) {
+        // Dropped once the lock is let go: the operands may hold calls with operands of their own.
+        let gone = operand_table().remove(&self.key);
+        drop(gone);
+    }
+}
+
+/// The position of the parameter the name `n` of an `Operands` body stands for and the operand
+/// it is given.
+pub(crate) fn operand(n: Name) -> Option<(usize, Pipe)> {
+    let super::sym::Fresh::Operand(k) = n.fresh else { return None };
+    let table = operand_table();
+    let (i, (_, o)) = table.get(&k)?.iter().enumerate().find(|(_, (p, _))| *p == n.base)?;
+    Some((i, o.clone()))
+}
+
 /// `e` where an operand of level `need` stands: in parentheses where it is a call of an operator
 /// of a lower level, as the declarations seen here give them (`Space::fixity`).
 pub(crate) fn show_expr(e: &Pipe, need: u8) -> String {
@@ -1220,7 +1321,7 @@ pub(crate) fn piped(e: &Pipe) -> Option<String> {
             let (last, steps) = ps.split_last()?;
             let steps = match steps {
                 [p] => show(p),
-                ps => show(&Pipe::Seq(ps.to_vec())),
+                ps => show(&Pipe::Seq(ps.into())),
             };
             Some(format!("{steps} |> {}", show_expr(last, 0)))
         }

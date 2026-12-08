@@ -39,6 +39,6 @@ fn an_inline_call_reads_the_names_it_binds_as_its_own() {
         }
         false
     });
-    let closed: Vec<bool> = args.iter().map(crate::fun::closed).collect();
+    let closed: Vec<bool> = args.iter().map(|a| crate::fun::closed(a, &mut Default::default())).collect();
     assert_eq!(closed, [true, false], "the second reads r, a variable of the run");
 }

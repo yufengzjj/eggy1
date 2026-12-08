@@ -239,12 +239,12 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, previous: &Ty) -> Result
     let t = match p {
         Pipe::Seq(ps) => {
             let mut t = previous.clone();
-            let mut before = None;
-            for q in ps {
-                t = step(cx, q, &t).map_err(|e| fn_given(cx, before, e))?;
-                if super::eval::step_kind(q) != super::eval::StepKind::Nothing {
-                    before = Some(q);
-                }
+            for (i, q) in ps.iter().enumerate() {
+                t = step(cx, q, &t).map_err(|e| {
+                    let mut kinds = super::check::Previous::default();
+                    let before = ps[..i].iter().rfind(|q| kinds.kind(q) != super::eval::StepKind::Nothing);
+                    fn_given(cx, before, e)
+                })?;
             }
             Ok(t)
         }
@@ -639,7 +639,7 @@ fn compares(cx: &Infer, shown: &str, args: &[Pipe], x: &Ty, y: &Ty) -> String {
         if let Some((v, _)) = super::sums::defaulted(g)
             && unifiable(&v, other)
         {
-            return format!("{shown} compares {x} and {y}: {}", write_default(cx, g, &show_expr(written(cx, &args[i]), 0)));
+            return format!("{shown} compares {x} and {y}: {}", write_default(cx, g, &show_expr(&written(&args[i]), 0)));
         }
     }
     format!("{shown} compares {x} and {y}")
@@ -653,30 +653,33 @@ fn operands(cx: &Infer, name: &str, shown: &str, args: &[Pipe], g0: &Ty, g1: &Ty
         Ty::Var(_) => format!("{name} needs a value"),
         _ => format!("{name} needs {}", what(cx, t)),
     };
-    for (a, g, other) in [(written(cx, &args[0]), g0, g1), (written(cx, &args[1]), g1, g0)] {
+    for (a, g, other) in [(written(&args[0]), g0, g1), (written(&args[1]), g1, g0)] {
         match cx.resolve(g) {
-            t if super::sums::defaulted(&t).is_some_and(|(x, _)| unifiable(&cx.zonk(&x), &cx.zonk(other))) => return opt_needed(cx, &show_expr(a, 0), g),
-            ref t if t.elem().is_some_and(|x| unifiable(&cx.zonk(x), &cx.zonk(other))) => return value_error(cx, Fault::NoRule, g, other, a, &needs(other)),
+            t if super::sums::defaulted(&t).is_some_and(|(x, _)| unifiable(&cx.zonk(&x), &cx.zonk(other))) => return opt_needed(cx, &show_expr(&a, 0), g),
+            ref t if t.elem().is_some_and(|x| unifiable(&cx.zonk(x), &cx.zonk(other))) => return value_error(cx, Fault::NoRule, g, other, &a, &needs(other)),
             _ if cx.unfilled_name(g).is_some() => return no_output(cx, g, &needs(other)),
             _ => {}
         }
     }
     // The types in the order the operands are written, which the body of an `@inline`
     // function named by an operator may swap.
-    let at = |a: &Pipe| cx.infix_args.and_then(|ops| ops.iter().position(|o| std::ptr::eq(o, written(cx, a))));
+    let at = |a: &Pipe| match a {
+        Pipe::Var(Slot::Local(n, Holds::Value)) => super::ast::operand(*n).map(|(i, _)| (n.fresh, i)),
+        _ => None,
+    };
     let (g0, g1) = match (at(&args[0]), at(&args[1])) {
-        (Some(i), Some(j)) if i > j => (g1, g0),
+        (Some((k, i)), Some((l, j))) if k == l && i > j => (g1, g0),
         _ => (g0, g1),
     };
     format!("{shown} has operands of two types: {} and {}", cx.zonk(g0), cx.zonk(g1))
 }
 
 /// The operand `a` as written: in the body of an `@inline` function named by an operator, the
-/// operand of its call its parameter is named after (`Infer::infix_args`).
-fn written<'s>(cx: &'s Infer<'_>, a: &'s Pipe) -> &'s Pipe {
-    match (a, cx.infix_args) {
-        (Pipe::Var(Slot::Local(n, Holds::Value)), Some(ops)) => ops.iter().find(|o| show_expr(o, super::ast::ATOM) == n.to_string()).unwrap_or(a),
-        _ => a,
+/// operand its parameter names (`ast::Operands`).
+fn written(a: &Pipe) -> std::borrow::Cow<'_, Pipe> {
+    match a {
+        Pipe::Var(Slot::Local(n, Holds::Value)) if let Some((_, o)) = super::ast::operand(*n) => std::borrow::Cow::Owned(o),
+        _ => std::borrow::Cow::Borrowed(a),
     }
 }
 
@@ -693,10 +696,10 @@ fn element_has(cx: &Infer, b: &Builtin, name: &str, args: &[Pipe], t: &Ty) -> Op
     if super::traits::find(&tr, &t).is_some() || super::traits::find(&tr, &x).is_none() {
         return None;
     }
-    let a = written(cx, &args[0]);
+    let a = written(&args[0]);
     Some(match &t {
-        t if super::sums::defaulted(t).is_some() => opt_needed(cx, &show_expr(a, 0), t),
-        _ => value_error(cx, Fault::NoRule, &t, &x, a, &format!("{name} needs a {x}")),
+        t if super::sums::defaulted(t).is_some() => opt_needed(cx, &show_expr(&a, 0), t),
+        _ => value_error(cx, Fault::NoRule, &t, &x, &a, &format!("{name} needs a {x}")),
     })
 }
 
@@ -734,7 +737,7 @@ fn param_step(cx: &mut Infer, i: usize, previous: &Ty, cell: Cell, at: &Pipe) ->
         Err(t) => return Err(format!("parameter {n} is used as {} and as a step", cx.zonk(&t))),
     };
     if matches!(cx.resolve(previous), Ty::Nothing) {
-        return Ok(cx.unfilled(&n, &Ty::func(a, r)));
+        return Ok(cx.unfilled(&n.written(), &Ty::func(a, r)));
     }
     cx.site(Kind::Filled, None, move || n.to_string());
     cx.junction(Rule::Last, previous, &a, &r, At::Feed(cell), Allow::Any, None, move |cx, _, g, _| Some(format!("parameter {} is used as {} and as a step on {}", cx.names[i], cx.zonk(&cx.params[i]), what(cx, g))))
@@ -1189,28 +1192,24 @@ fn expanded_sig(d: &super::defs::Def) -> Sig {
 /// it names the call.
 fn expansion<'a>(cx: &mut Infer<'a>, c: &'a Call, at: &'a Pipe, mut types: Vec<Ty>, on: &Ty, result: &Ty, unfilled: bool) -> Result<(), String> {
     let d = &c.def;
-    let mut names: Vec<Sym> = d.params.iter().map(|p| p.name).collect();
+    let mut names: Vec<Name> = d.params.iter().map(|p| p.name.into()).collect();
     if let Some(g) = d.last {
         types.push(on.clone());
-        names.push(g);
+        names.push(g.into());
     }
-    // A call written with an operator names its operands, not the parameters they are given to.
     let infix = super::lexer::is_operator_name(&d.name);
     let mut own: &'a Pipe = &c.own;
     if let (true, Pipe::App(_, args)) = (infix, at) {
         let renamed = match c.operands.get() {
             Some(r) => r,
             None => {
-                let texts: Vec<(Sym, Sym)> = d.params.iter().zip(args.iter()).map(|(p, a)| (p.name, Sym::of(&show_expr(a, super::ast::ATOM)))).collect();
-                let body = super::defs::renamed(&c.own, texts.iter().map(|(p, t)| ((*p).into(), (*t).into())).collect())?;
-                let r = std::sync::Arc::new((body, texts.into_iter().map(|(_, t)| t).collect()));
+                let params: Vec<Sym> = d.params.iter().map(|p| p.name).collect();
+                let r = std::sync::Arc::new(super::ast::Operands::new(&c.own, &params, args)?);
                 c.operands.get_or_init(|| r)
             }
         };
-        own = &renamed.0;
-        for (n, t) in names.iter_mut().zip(&renamed.1) {
-            *n = *t;
-        }
+        own = &renamed.body;
+        names[..renamed.names.len()].copy_from_slice(&renamed.names);
     }
     let base = cx.params.len();
     let value = |t: &Ty| matches!(t, Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_));
@@ -1225,13 +1224,8 @@ fn expansion<'a>(cx: &mut Infer<'a>, c: &'a Call, at: &'a Pipe, mut types: Vec<T
     (cx.base, cx.span) = (base, span);
     let k = cx.expand((!infix).then_some(at));
     let outer_infix = std::mem::replace(&mut cx.infix, infix.then(|| (at, super::lexer::written_name(&d.name))));
-    let outer_args = std::mem::replace(&mut cx.infix_args, match (infix, at) {
-        (true, Pipe::App(_, args)) => Some(&args[..]),
-        _ => None,
-    });
     let gives = step(cx, own, on);
     cx.infix = outer_infix;
-    cx.infix_args = outer_args;
     cx.expanded();
     (cx.base, cx.span) = outer;
     let inside = |e: String| if infix { e } else { super::infer::within(&[Some(at)], &[], e) };
@@ -1665,7 +1659,7 @@ pub(crate) struct DefCheck<'a> {
 /// the callee has there, and generalized after the whole group; a type no body fixes is a type
 /// variable of the signature.
 pub(crate) fn check_defs(group: &[DefCheck]) -> Result<Vec<DefTypes>, String> {
-    let names: Vec<Sym> = group.iter().flat_map(|d| d.names.iter().copied()).collect();
+    let names: Vec<Name> = group.iter().flat_map(|d| d.names.iter().map(|n| Name::from(*n))).collect();
     let cx = &mut Infer::none();
     cx.record = true;
     cx.reserve(64 * group.len());

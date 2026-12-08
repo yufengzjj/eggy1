@@ -183,7 +183,7 @@ fn name_expr(n: Sym) -> Result<Pipe, String> {
 
 
 pub(crate) fn seq_of(mut stages: Vec<Pipe>) -> Pipe {
-    if stages.len() == 1 { stages.pop().unwrap() } else { Pipe::Seq(stages) }
+    if stages.len() == 1 { stages.pop().unwrap() } else { Pipe::Seq(stages.into()) }
 }
 pub(crate) struct Elab<'a> {
     pub(crate) toks: &'a [Token<'a>],
@@ -221,6 +221,11 @@ pub(crate) struct Elab<'a> {
     /// The names the assignments of the item read bind, anywhere in it: a name that names
     /// nothing else is a local variable only where one of them binds it.
     pub(crate) assigned: Vec<Sym>,
+    /// The value variables the branches of a `case` read so far bound and then left: the step
+    /// the case is in binds them in the run (`stage`).
+    pub(crate) dropped: Vec<Sym>,
+    /// What the steps read so far give.
+    pub(crate) kinds: super::check::Previous,
 }
 
 /// The local variables the top-level statements of a program bound so far, which the later
@@ -280,6 +285,8 @@ impl<'a> Elab<'a> {
             body: false,
             open_args: false,
             assigned: Vec::new(),
+            dropped: Vec::new(),
+            kinds: Default::default(),
         }
     }
 
@@ -848,7 +855,9 @@ impl<'a> Elab<'a> {
             };
             self.one_item(s)?;
             let had = self.has_previous;
-            self.has_previous |= starts_with_value(&p) || super::eval::step_kind(&p) != super::eval::StepKind::Nothing;
+            if !had {
+                self.has_previous = starts_with_value(&p) || self.kinds.kind(&p) != super::eval::StepKind::Nothing;
+            }
             // Whether the steps after a call of a function of the group read together have the
             // previous step's output is whether it gives a value, which the check tells.
             if !had && i + 1 < ss.len() && matches!(&p, Pipe::App(Fun::Def(c), _) if c.def.open) {
@@ -896,28 +905,16 @@ impl<'a> Elab<'a> {
             Node::Assign(Lhs::Names(ns), rhs) => return self.unpack(ns, rhs),
             _ => {}
         }
+        let mark = self.dropped.len();
         let p = self.stage_of(x)?;
-        self.note_bound(&p);
+        let left: Vec<Sym> = self.dropped.drain(mark..).collect();
+        for n in left {
+            if !self.value_var(n) && self.param(n).is_none() {
+                self.values.push(n);
+            }
+        }
         Ok(p)
     }
-    /// Adds the value variables `p` binds in this run to those a name can read.
-    fn note_bound(&mut self, p: &Pipe) {
-        fn walk(p: &Pipe, add: &mut dyn FnMut(Name)) {
-            if let Pipe::Bind(Slot::Local(n, Holds::Value), _, _) = p {
-                add(*n);
-            }
-            crate::eval::deep(|| p.each(&mut |q| walk(q, add)));
-        }
-        let mut found: Vec<Sym> = Vec::new();
-        let known = |n: Name| n.is_fresh() || self.value_var(n.base) || self.param(n.base).is_some();
-        walk(p, &mut |n| {
-            if !known(n) && !found.contains(&n.base) {
-                found.push(n.base);
-            }
-        });
-        self.values.extend(found);
-    }
-
     fn stage_of(&mut self, x: &Syn) -> Result<Pipe, String> {
         if x.tuple().is_some() {
             return Ok(self.tuple_literal(x, Wanted::Nothing)?.0);
@@ -1455,17 +1452,22 @@ impl<'a> Elab<'a> {
     pub(crate) fn readings(&mut self, on: On, n: usize, read: &mut dyn FnMut(&mut Self, usize) -> Result<Pipe, String>) -> Result<Pipe, String> {
         let (params, values, fns, holes) = (self.params.clone(), self.values.clone(), self.fns.clone(), self.holes.clone());
         let (has_previous, top, open_args) = (self.has_previous, self.top, self.open_args);
+        let mark = self.dropped.len();
+        let mut dropped = Vec::new();
         let mut out = Vec::with_capacity(n);
         let mut read_by = Vec::new();
         for k in 0..n {
             (self.params, self.values, self.fns, self.holes) = (params.clone(), values.clone(), fns.clone(), holes.clone());
             (self.has_previous, self.top, self.open_args) = (has_previous, top, open_args);
             let r = read(self, k);
+            let left = self.dropped.drain(mark..);
             if r.is_ok() {
+                dropped.extend(left);
                 read_by.push((std::mem::take(&mut self.params), std::mem::take(&mut self.values), std::mem::take(&mut self.fns), std::mem::take(&mut self.holes)));
             }
             out.push(r);
         }
+        self.dropped.extend(dropped);
         (self.has_previous, self.top, self.open_args) = (has_previous, top, open_args);
         (self.params, self.values, self.fns, self.holes) = (params, values, fns, holes);
         if read_by.is_empty() {
@@ -1781,7 +1783,7 @@ fn applied(f: Pipe, value: Pipe) -> Pipe {
 
 /// `p` on `value` instead of the previous step's output (`(f g)`, `g |> f`).
 pub(crate) fn explicit(value: Pipe, p: Pipe) -> Pipe {
-    Pipe::Seq(vec![value, p])
+    Pipe::Seq([value, p].into())
 }
 
 /// The call `p` with its last parameter written as `last`, as an argument after the others,

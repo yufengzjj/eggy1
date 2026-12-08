@@ -3401,7 +3401,7 @@ fn branches(b: &Block, uses: &[u32], named: &[bool], out: &mut [bool]) {
     if crate::eval::stack_low() {
         return crate::eval::on_new_stack(|| branches(b, uses, named, out));
     }
-    let mut tail_uses: Vec<(LocalId, u32)> = Vec::new();
+    let mut tail_uses: FastMap<LocalId, u32> = Default::default();
     for s in &b.stmts {
         if let StmtKind::Let(_, Rhs::Builtin(bc)) | StmtKind::Do(Rhs::Builtin(bc)) = &s.kind
             && let Some(b) = bc.callee.id.map(|id| &BUILTINS[id])
@@ -3411,10 +3411,7 @@ fn branches(b: &Block, uses: &[u32], named: &[bool], out: &mut [bool]) {
                 if let Atom::Local(l) = a
                     && b.sig.param(k).is_some_and(|p| p.tail)
                 {
-                    match tail_uses.iter_mut().find(|(x, _)| x == l) {
-                        Some((_, n)) => *n += 1,
-                        None => tail_uses.push((*l, 1)),
-                    }
+                    *tail_uses.entry(*l).or_insert(0) += 1;
                 }
             }
         }
@@ -3423,7 +3420,7 @@ fn branches(b: &Block, uses: &[u32], named: &[bool], out: &mut [bool]) {
         if let StmtKind::Let(l, Rhs::Closure(c)) = &s.kind
             && c.kind == ClosureKind::ByRef
             && !named[*l as usize]
-            && tail_uses.iter().any(|(x, n)| x == l && *n == uses[*l as usize])
+            && tail_uses.get(l).is_some_and(|n| *n == uses[*l as usize])
         {
             out[*l as usize] = true;
         }

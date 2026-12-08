@@ -133,6 +133,25 @@ x |> (union id id) |> (if (size < 3) id id)
 # expect error: 1 > "a" has operands of two types: num and text
 
 # ---
+# A long operand is written in full.
+x = 1
+((x && x && x && x && x && x && x && x && x && x && x && x && x && x && x && x && x && x && x && x) > "a")
+
+# expect error: (x && x && x && x && x && x && x && x && x && x && x && x && x && x && x && x && x && x && x && x) > "a" has operands of two types: num and text
+
+# ---
+x = 1
+((list.index (x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x) (list.one 1)) > 0)
+
+# expect error: (index x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x (one 1)) gives num?, where a num is needed: write (else D (index x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x (one 1)))
+
+# ---
+x = 1
+("a" != (x && x && x && x && x && x && x && x && x && x && x && x && x && x && x && x && x && x && x && x))
+
+# expect error: "a" != (x && x && x && x && x && x && x && x && x && x && x && x && x && x && x && x && x && x && x && x) compares text and num
+
+# ---
 # && and || evaluate a later operand only while the result is open: the operands after the
 # first are functions of the value of the step the call is in.
 (import "toy")

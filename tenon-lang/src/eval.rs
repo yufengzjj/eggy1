@@ -682,12 +682,18 @@ pub(crate) enum StepKind {
 }
 
 pub(crate) fn step_kind(p: &Pipe) -> StepKind {
-    if stack_low() {
-        return on_new_stack(|| step_kind(p));
-    }
+    step_kind_in(p, &mut Default::default())
+}
+
+/// `step_kind`, `found` what it found of the nodes before, in a pass where no cell it reads
+/// changes.
+pub(crate) fn step_kind_in(p: &Pipe, found: &mut super::ast::Facts<StepKind>) -> StepKind {
     match p {
         _ if super::ast::passes_on(p) => StepKind::Nothing,
-        Pipe::Seq(ps) if ps.iter().all(|q| step_kind(q) == StepKind::Nothing) => StepKind::Nothing,
+        Pipe::Seq(ps) => found.of(p, |found| match deep(|| ps.iter().all(|q| step_kind_in(q, found) == StepKind::Nothing)) {
+            true => StepKind::Nothing,
+            false => StepKind::Value,
+        }),
         _ => StepKind::Value,
     }
 }
@@ -723,13 +729,13 @@ pub(crate) fn reads(p: &Pipe, names: &mut Vec<Name>, params: &mut Vec<usize>) {
     if stack_low() {
         return on_new_stack(|| reads(p, names, params));
     }
-    let mut all = |ps: &[Pipe]| ps.iter().for_each(|q| reads(q, names, params));
     match p {
         Pipe::Name(n) if *n == super::ast::given() => {}
-        Pipe::Name(n) | Pipe::Var(Slot::Local(n, _)) => names.push(*n),
-        Pipe::Var(Slot::Param(i, _, _)) => params.push(*i),
+        Pipe::Name(n) | Pipe::Var(Slot::Local(n, _)) if !names.contains(n) => names.push(*n),
+        Pipe::Var(Slot::Param(i, _, _)) if !params.contains(i) => params.push(*i),
+        Pipe::Name(_) | Pipe::Var(Slot::Local(..) | Slot::Param(..)) => {}
         Pipe::App(f, ps) => {
-            all(ps);
+            ps.iter().for_each(|q| reads(q, names, params));
             if let Fun::Def(c) = f
                 && c.def.inline
             {
@@ -738,16 +744,20 @@ pub(crate) fn reads(p: &Pipe, names: &mut Vec<Name>, params: &mut Vec<usize>) {
                 // under names of its own.
                 let mut own = Vec::new();
                 reads(&c.body, &mut own, &mut Vec::new());
-                own.retain(|n| !binds(&c.body, *n) && !c.def.params.iter().any(|q| *n == q.name));
+                own.retain(|n| !binds(&c.body, *n) && !c.def.params.iter().any(|q| *n == q.name) && !names.contains(n));
                 names.append(&mut own);
             }
         }
         Pipe::Seq(ps) => {
             let mut bound: Vec<Name> = Vec::new();
-            for q in ps {
+            for q in ps.iter() {
                 let mut read = Vec::new();
                 reads(q, &mut read, params);
-                names.extend(read.into_iter().filter(|n| !bound.contains(n)));
+                for n in read {
+                    if !bound.contains(&n) && !names.contains(&n) {
+                        names.push(n);
+                    }
+                }
                 bound.extend(bound_locals(q));
             }
         }
@@ -765,33 +775,35 @@ pub(crate) fn reads(p: &Pipe, names: &mut Vec<Name>, params: &mut Vec<usize>) {
     }
 }
 
-/// Whether `p` reads no name `reads` gives that is not in `bound`, and no parameter.
-pub(crate) fn reads_none(p: &Pipe, bound: &mut Vec<Name>) -> bool {
+/// Whether `p` reads no name `reads` gives that is not in `bound`, and no parameter; `found` the
+/// nodes found so before with nothing bound, which read none with any names bound.
+pub(crate) fn reads_none(p: &Pipe, bound: &mut Vec<Name>, found: &mut super::ast::Facts<()>) -> bool {
     if stack_low() {
-        return on_new_stack(|| reads_none(p, bound));
+        return on_new_stack(|| reads_none(p, bound, found));
     }
-    match p {
+    if found.get(p).is_some() {
+        return true;
+    }
+    let none = match p {
         Pipe::Name(n) if *n == super::ast::given() => true,
         Pipe::Name(n) | Pipe::Var(Slot::Local(n, _)) => bound.contains(n),
         Pipe::Var(Slot::Param(..)) => false,
         Pipe::App(f, ps) => {
-            if !ps.iter().all(|q| reads_none(q, bound)) {
-                return false;
-            }
-            match f {
-                Fun::Def(c) if c.def.inline => {
-                    let mut own = Vec::new();
-                    reads(&c.body, &mut own, &mut Vec::new());
-                    own.iter().all(|n| bound.contains(n) || binds(&c.body, *n) || c.def.params.iter().any(|q| *n == q.name))
+            ps.iter().all(|q| reads_none(q, bound, found))
+                && match f {
+                    Fun::Def(c) if c.def.inline => {
+                        let mut own = Vec::new();
+                        reads(&c.body, &mut own, &mut Vec::new());
+                        own.iter().all(|n| bound.contains(n) || binds(&c.body, *n) || c.def.params.iter().any(|q| *n == q.name))
+                    }
+                    _ => true,
                 }
-                _ => true,
-            }
         }
         Pipe::Seq(ps) => {
             let mark = bound.len();
             let mut none = true;
-            for q in ps {
-                if !reads_none(q, bound) {
+            for q in ps.iter() {
+                if !reads_none(q, bound, found) {
                     none = false;
                     break;
                 }
@@ -800,15 +812,19 @@ pub(crate) fn reads_none(p: &Pipe, bound: &mut Vec<Name>) -> bool {
             bound.truncate(mark);
             none
         }
-        Pipe::Bind(_, q, _) | Pipe::Unpack(_, q) => reads_none(q, bound),
-        Pipe::Tuple(ps, _) => ps.iter().all(|(q, _)| reads_none(q, bound)),
+        Pipe::Bind(_, q, _) | Pipe::Unpack(_, q) => reads_none(q, bound, found),
+        Pipe::Tuple(ps, _) => ps.iter().all(|(q, _)| reads_none(q, bound, found)),
         Pipe::Apply(a) => match &a.head {
-            Head::Call { call, .. } => reads_none(call, bound),
-            Head::Value(f, args) => reads_none(f, bound) && args.iter().all(|(q, _)| reads_none(q, bound)),
+            Head::Call { call, .. } => reads_none(call, bound, found),
+            Head::Value(f, args) => reads_none(f, bound, found) && args.iter().all(|(q, _)| reads_none(q, bound, found)),
         },
-        Pipe::Choice(c) => c.readings.iter().flatten().all(|q| reads_none(q, bound)),
+        Pipe::Choice(c) => c.readings.iter().flatten().all(|q| reads_none(q, bound, found)),
         Pipe::Lit(_) | Pipe::Var(Slot::Global(_) | Slot::Given(_)) | Pipe::FnValue(_) => true,
+    };
+    if none && bound.is_empty() {
+        found.put(p, ());
     }
+    none
 }
 
 /// The local variables the step `q` of a sequence binds for the steps after it.
@@ -846,13 +862,13 @@ pub(crate) fn compares_structurally(b: &Builtin, args: &Args) -> bool {
 /// The arguments, by bit, among the first `m` of a call of `b` with `args` that it evaluates,
 /// whose values it may keep (`ir::Stmt::keep`, `check::reusable`): none where no one that is
 /// not quick to evaluate may be kept.
-pub(crate) fn kept_args(b: &Builtin, args: &Args, m: usize, defs: &[std::sync::Arc<super::defs::Def>]) -> u32 {
+pub(crate) fn kept_args(b: &Builtin, args: &Args, m: usize, defs: &[std::sync::Arc<super::defs::Def>], reuse: &mut super::check::Reuse) -> u32 {
     let quick = |a: &Pipe| matches!(a, Pipe::Lit(_) | Pipe::Var(_));
     let values = || args.iter().take(m.min(32)).enumerate().filter(|(i, _)| b.is_value(*i));
-    let slow = values().filter(|(_, a)| !quick(a) && super::check::reusable(a, defs)).fold(0, |k, (i, _)| k | 1 << i);
+    let slow = values().filter(|(_, a)| !quick(a) && reuse.reusable(a, defs)).fold(0, |k, (i, _)| k | 1 << i);
     match slow {
         0 => 0,
-        _ => values().filter(|(_, a)| quick(a) && super::check::reusable(a, defs)).fold(slow, |k, (i, _)| k | 1 << i),
+        _ => values().filter(|(_, a)| quick(a) && reuse.reusable(a, defs)).fold(slow, |k, (i, _)| k | 1 << i),
     }
 }
 

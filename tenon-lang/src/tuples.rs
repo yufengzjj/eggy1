@@ -294,7 +294,7 @@ pub(crate) fn fill(p: &Pipe, params: &[super::infer::ParamUse]) -> Pipe {
                 .collect(),
             cell.clone(),
         ),
-        Pipe::Seq(ps) => Pipe::Seq(all(ps)),
+        Pipe::Seq(ps) => Pipe::Seq(all(ps).into()),
         Pipe::App(f, args) => Pipe::App(f.clone(), super::ast::Args::with_cell(all(args), args.cell.clone())),
         Pipe::Bind(x, q, c) => Pipe::Bind(x.clone(), Arc::new(fill(q, params)), c.clone()),
         Pipe::Unpack(x, q) => Pipe::Unpack(x.clone(), Arc::new(fill(q, params))),

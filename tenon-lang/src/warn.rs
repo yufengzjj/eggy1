@@ -65,11 +65,11 @@ impl Compiled {
             out.extend(uses.dropping.iter().map(|v| format!("{name}: {v} does not read the previous step's output, which is dropped")));
             let params = Sym::find(name).and_then(|n| last[&n]).map_or_else(Vec::new, |d| d.bound());
             let locals = uses.bound.iter().filter(|r| !params.iter().any(|p| **r == *p) && own(r));
-            let mut locals: Vec<(&str, &Name)> = locals.map(|r| (r.written(), r)).collect();
-            locals.sort_by(|a, b| a.0.cmp(b.0).then_with(|| a.1.to_string().cmp(&b.1.to_string())));
+            let mut locals: Vec<(std::borrow::Cow<str>, &Name)> = locals.map(|r| (r.written(), r)).collect();
+            locals.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.to_string().cmp(&b.1.to_string())));
             locals.dedup_by(|a, b| a.0 == b.0);
             for (r, bound) in locals {
-                let (r, globals) = (Spelled::of(r), spelled.get_or_init(|| spelled_all(globals)));
+                let (r, globals) = (Spelled::of(&r), spelled.get_or_init(|| spelled_all(globals)));
                 if let Some(g) = globals.iter().find(|g| typo_distance(r, **g).is_some()) {
                     let kind = uses.kind(*bound);
                     let new = format!("{kind} {} is a new local variable", r.text);

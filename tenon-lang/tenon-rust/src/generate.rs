@@ -2040,8 +2040,11 @@ fn collect_uses(b: &Block, out: &mut HashMap<LocalId, Vec<Use>>, inner: &mut Has
                     }
                     let mut more = HashMap::new();
                     collect_uses(&c.body, &mut more, inner);
+                    let mut bound = Vec::new();
+                    bound_in(&c.body, &mut bound);
+                    let bound: HashSet<LocalId> = bound.into_iter().collect();
                     for (l, us) in more {
-                        let own = binds(&c.body, l);
+                        let own = bound.contains(&l);
                         let calls = !own && c.kind == ClosureKind::ByRef && us.iter().all(|u| matches!(u, Use::Builtin | Use::Apply));
                         if calls && let Some(at) = at {
                             inner.entry(at).or_default().push(l);
@@ -2493,8 +2496,20 @@ impl Shapes {
         }
     }
 
-    /// Merges the nodes that no unfolding tells apart.
+    /// Merges the nodes that no unfolding tells apart: without a cycle, those of the same label
+    /// and kids, found after their kids.
     fn minimize(&mut self) {
+        if let Some(order) = self.after_kids() {
+            let mut ids: HashMap<(String, Vec<usize>), usize> = HashMap::new();
+            let mut class = vec![0; self.nodes.len()];
+            for n in order {
+                let sig = (self.label(n), self.kids(n).iter().map(|k| class[*k]).collect());
+                let k = ids.len();
+                class[n] = *ids.entry(sig).or_insert(k);
+            }
+            self.class = class;
+            return;
+        }
         let mut ids: HashMap<String, usize> = HashMap::new();
         self.class = (0..self.nodes.len()).map(|n| {
             let l = self.label(n);
@@ -2514,6 +2529,40 @@ impl Shapes {
                 return;
             }
         }
+    }
+
+    /// The nodes, each after its kids; `None` where a node is a kid of itself through others.
+    fn after_kids(&self) -> Option<Vec<usize>> {
+        let mut state = vec![0u8; self.nodes.len()];
+        let mut out = Vec::with_capacity(self.nodes.len());
+        for root in 0..self.nodes.len() {
+            if state[root] != 0 {
+                continue;
+            }
+            let mut stack = vec![(root, 0usize)];
+            state[root] = 1;
+            while let Some((n, i)) = stack.pop() {
+                let kids = self.kids(n);
+                match kids.get(i) {
+                    Some(&k) => {
+                        stack.push((n, i + 1));
+                        match state[k] {
+                            0 => {
+                                state[k] = 1;
+                                stack.push((k, 0));
+                            }
+                            1 => return None,
+                            _ => {}
+                        }
+                    }
+                    None => {
+                        state[n] = 2;
+                        out.push(n);
+                    }
+                }
+            }
+        }
+        Some(out)
     }
 
     /// A text that names the type of node `n`: the same for nodes of the same type.

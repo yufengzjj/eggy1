@@ -2,7 +2,7 @@
 //! what a call of a `def` that is not `@inline` is given, tail calls and the scopes of global
 //! variables.
 
-use crate::ast::{Args, Fun, Head, Holds, Pipe, Slot};
+use crate::ast::{Args, Facts, Fun, Head, Holds, Pipe, Slot};
 use crate::builtins::{BuiltinRef, Impl};
 use crate::defs::Def;
 use crate::types::{Param, Ty};
@@ -44,7 +44,7 @@ impl DefFrame {
         let fills = !d.step() && d.params.last().is_some_and(|p| !p.ty.is_value());
         let fns_last = d.params.last().is_some_and(|p| matches!(p.ty, Ty::Fn(..)));
         // A sequence scopes itself where it needs to (`Fb::seq`).
-        let binds = !matches!(*d.body, Pipe::Seq(_)) && may_bind(&d.body);
+        let binds = !matches!(*d.body, Pipe::Seq(_)) && may_bind(&d.body, &mut Facts::default());
         DefFrame { fns, fills, fns_last, binds }
     }
 
@@ -104,17 +104,19 @@ pub(crate) fn passes_through(d: &Def, args: &Args, n: usize) -> bool {
 /// Whether running `p` as a step of a sequence may bind a global variable in that sequence's
 /// scope: an assignment there, in the body of an `@inline` call or in an argument it reads
 /// there, or in a function parameter, function variable or function value it applies.
-pub(crate) fn may_bind(p: &Pipe) -> bool {
-    binds_in(p, &Inside(None), &Holes(None))
+/// `found` holds what it found of the nodes before.
+pub(crate) fn may_bind(p: &Pipe, found: &mut Facts<bool>) -> bool {
+    binds_in(p, &Inside(None), &Holes(None), found)
 }
 
 /// `may_bind` of `p` written in the body of an `@inline` call with the arguments `args`.
-pub(crate) fn may_bind_inside(p: &Pipe, args: &[Pipe]) -> bool {
-    binds_in(p, &Inside(Some((args, &Inside(None)))), &Holes(None))
+pub(crate) fn may_bind_inside(p: &Pipe, args: &[Pipe], found: &mut Facts<bool>) -> bool {
+    let args: Vec<bool> = args.iter().map(|a| may_bind(a, found)).collect();
+    binds_in(p, &Inside(Some(&args)), &Holes(None), found)
 }
 
-/// The arguments of the `@inline` call whose body is under way, and where they are written.
-struct Inside<'p>(Option<(&'p [Pipe], &'p Inside<'p>)>);
+/// Whether each argument of the `@inline` call whose body is under way may bind where it is written.
+struct Inside<'p>(Option<&'p [bool]>);
 
 /// The parameters left of the applications (`Apply`) whose calls are under way, innermost first.
 struct Holes<'p>(Option<(&'p [Param], &'p Holes<'p>)>);
@@ -137,30 +139,37 @@ impl Holes<'_> {
 
 // A junction or conversion runs as a call of a `def`, which scopes its own body, or of a
 // built-in given the site as a step: only the site's arguments may bind here.
-fn binds_in(p: &Pipe, inside: &Inside, holes: &Holes) -> bool {
+fn binds_in(p: &Pipe, inside: &Inside, holes: &Holes, found: &mut Facts<bool>) -> bool {
     if crate::eval::stack_low() {
-        return crate::eval::on_new_stack(|| binds_in(p, inside, holes));
+        return crate::eval::on_new_stack(|| binds_in(p, inside, holes, found));
     }
-    let binds = |q: &Pipe| binds_in(q, inside, holes);
-    match p {
+    let alone = inside.0.is_none() && holes.0.is_none();
+    if alone && let Some(b) = found.get(p) {
+        return b;
+    }
+    let b = match p {
         Pipe::Bind(Slot::Global(_), ..) => true,
         Pipe::Apply(a) => match &a.head {
-            Head::Call { call, .. } => binds_in(call, inside, &Holes(Some((&a.holes, holes)))),
+            Head::Call { call, .. } => binds_in(call, inside, &Holes(Some((&a.holes, holes))), found),
             Head::Value(..) => true,
         },
-        Pipe::FnValue(q) => binds(q),
-        Pipe::Var(Slot::Param(i, ..)) => match inside.0 {
-            Some((args, outer)) => args.get(*i).is_some_and(|a| binds_in(a, outer, holes)),
-            None => true,
-        },
+        Pipe::FnValue(q) => binds_in(q, inside, holes, found),
+        Pipe::Var(Slot::Param(i, ..)) => inside.0.is_none_or(|args| args.get(*i).is_some_and(|b| *b)),
         Pipe::Var(Slot::Given(k)) => holes.function(*k),
         Pipe::Var(Slot::Local(_, Holds::Fn(..))) => true,
-        Pipe::App(Fun::Def(c), args) if c.def.inline => args.iter().any(binds) || binds_in(&c.body, &Inside(Some((&args[..], inside))), holes),
-        Pipe::App(_, args) => args.iter().any(binds),
-        Pipe::Seq(ps) => ps.iter().any(binds),
-        Pipe::Tuple(ps, _) => ps.iter().any(|(q, _)| binds(q)),
-        Pipe::Bind(_, q, _) | Pipe::Unpack(_, q) => binds(q),
-        Pipe::Choice(c) => c.readings.iter().flatten().any(binds),
+        Pipe::App(Fun::Def(c), args) if c.def.inline => {
+            let args: Vec<bool> = args.iter().map(|q| binds_in(q, inside, holes, found)).collect();
+            args.iter().any(|b| *b) || binds_in(&c.body, &Inside(Some(&args)), holes, found)
+        }
+        Pipe::App(_, args) => args.iter().any(|q| binds_in(q, inside, holes, found)),
+        Pipe::Seq(ps) => ps.iter().any(|q| binds_in(q, inside, holes, found)),
+        Pipe::Tuple(ps, _) => ps.iter().any(|(q, _)| binds_in(q, inside, holes, found)),
+        Pipe::Bind(_, q, _) | Pipe::Unpack(_, q) => binds_in(q, inside, holes, found),
+        Pipe::Choice(c) => c.readings.iter().flatten().any(|q| binds_in(q, inside, holes, found)),
         Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) => false,
+    };
+    if alone {
+        found.put(p, b);
     }
+    b
 }
