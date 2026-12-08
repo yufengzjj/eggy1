@@ -11,7 +11,7 @@ use super::select::Pick;
 use crate::sym::{Full, Name, Sym};
 use crate::types::{Sig, Ty};
 use std::borrow::Cow;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// A parameter of the function whose body is read, and the type the uses read so far give it.
 #[derive(Clone)]
@@ -442,9 +442,9 @@ impl<'a> Infer<'a> {
 
     fn occurs(&self, k: u32, t: &Ty) -> bool {
         match t {
-            Ty::Foreign(_, ts) if ts.is_empty() => false,
-            _ if crate::interp::eval::stack_low() => crate::interp::eval::on_new_stack(|| self.occurs(k, t)),
             Ty::Var(j) => *j == k || self.vars[*j as usize].as_ref().is_some_and(|u| self.occurs(k, u)),
+            _ if !t.has_vars() => false,
+            _ if crate::interp::eval::stack_low() => crate::interp::eval::on_new_stack(|| self.occurs(k, t)),
             Ty::Returned(t) => self.occurs(k, t),
             Ty::Fn(a, b) => self.occurs(k, a) || self.occurs(k, b),
             Ty::Tuple(ts) | Ty::Foreign(_, ts) => ts.iter().any(|t| self.occurs(k, t)),
@@ -457,7 +457,7 @@ impl<'a> Infer<'a> {
         if matches!(t, Ty::Nothing) || self.occurs(k, &t) || t.has_free_rec() {
             return false;
         }
-        self.vars[k as usize] = Some(t);
+        self.vars[k as usize] = Some(self.zonk(&t));
         self.trail.push(Undo::Bound(k));
         true
     }
@@ -1564,6 +1564,9 @@ fn zonk_in(vars: &[Option<Ty>], t: &Ty) -> Ty {
 pub(crate) struct Solved {
     id: u32,
     vars: Vec<Option<Ty>>,
+    /// The type each variable is bound to, written out once where first read, so types bound
+    /// through chains of variables share their parts.
+    out: Vec<OnceLock<Ty>>,
     orders: Vec<Vec<u32>>,
     nodes: Vec<(Cell, Ty, usize)>,
     _deps: Vec<Arc<Solved>>,
@@ -1651,7 +1654,8 @@ impl Solved {
                 }
             }
         }
-        let s = Arc::new(Solved { id, vars, orders, nodes, _deps: deps });
+        let out = (0..vars.len()).map(|_| OnceLock::new()).collect();
+        let s = Arc::new(Solved { id, vars, out, orders, nodes, _deps: deps });
         live.all.push((id, Arc::downgrade(&s)));
         s
     }
@@ -1675,7 +1679,7 @@ impl Solved {
     /// `t`, of the body at `body`, written out: the variables of its signature as the
     /// signature names them, the others after them by first appearance.
     fn written(&self, t: &Ty, body: usize) -> Ty {
-        let t = zonk_in(&self.vars, t);
+        let t = self.write(t);
         let Some(order) = self.orders.get(body) else { return t };
         let mut more: Vec<u32> = Vec::new();
         t.map_vars(&mut |v| {
@@ -1687,6 +1691,29 @@ impl Solved {
             });
             Ty::Var(i as u32)
         })
+    }
+
+    /// `t` with every variable bound written out.
+    fn write(&self, t: &Ty) -> Ty {
+        if !t.has_vars() {
+            return t.clone();
+        }
+        if crate::interp::eval::stack_low() {
+            return crate::interp::eval::on_new_stack(|| self.write(t));
+        }
+        match t {
+            Ty::Var(k) => match &self.vars[*k as usize] {
+                Some(u) => self.out[*k as usize].get_or_init(|| self.write(u)).clone(),
+                None => t.clone(),
+            },
+            Ty::Returned(x) => Ty::Returned(Arc::new(self.write(x))),
+            Ty::Fn(a, b) => Ty::func(self.write(a), self.write(b)),
+            Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| self.write(t)).collect()),
+            Ty::Foreign(e, ts) => Ty::Foreign(*e, ts.iter().map(|t| self.write(t)).collect()),
+            Ty::Sum(s) => Ty::Sum(Arc::new(s.map(&mut |t, _| self.write(t)))),
+            Ty::Rec(s) => Ty::Rec(Arc::new(s.map(&mut |t, _| self.write(t)))),
+            t => t.clone(),
+        }
     }
 }
 

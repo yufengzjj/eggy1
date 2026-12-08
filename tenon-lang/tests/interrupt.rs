@@ -23,13 +23,10 @@ fn ctrl_c_during_a_run_ends_the_process() {
             let _ = tx.send(line);
         }
     });
-    let deadline = Instant::now() + Duration::from_secs(60);
-    loop {
-        match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-            Ok(l) if l == "started" => break,
-            Ok(l) => panic!("unexpected stderr: {l}"),
-            Err(e) => panic!("no run started: {e}"),
-        }
+    match rx.recv_timeout(Duration::from_secs(60)) {
+        Ok(l) if l == "started" => {}
+        Ok(l) => panic!("unexpected stderr: {l}"),
+        Err(e) => panic!("no run started: {e}"),
     }
     std::thread::sleep(Duration::from_millis(200));
     assert!(child.try_wait().unwrap().is_none(), "the run goes on until interrupted");

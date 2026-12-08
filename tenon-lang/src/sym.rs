@@ -7,7 +7,7 @@ use std::sync::{Mutex, OnceLock};
 /// A name the language interns: equal texts have the same number, so it is copied, compared
 /// and hashed as a number; it orders by its text.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Sym(u32);
+pub struct Sym(pub(crate) u32);
 
 const FIRST: u32 = 8;
 

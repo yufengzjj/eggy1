@@ -19,69 +19,106 @@ pub(super) enum Use {
 /// but a by-reference closure's call of another stays a call, the closures it calls so recorded
 /// in `inner`.
 pub(super) fn collect_uses(b: &Block, out: &mut HashMap<LocalId, Vec<Use>>, inner: &mut HashMap<LocalId, Vec<LocalId>>) {
-    if tenon_lang::rt::stack_low() {
-        return tenon_lang::rt::on_new_stack(|| collect_uses(b, out, inner));
+    let mut w = UseWalk { at: 0, bound: HashMap::new(), out, inner };
+    let mut here = HashMap::new();
+    w.block(b, &mut here);
+    for (l, us) in here {
+        w.out.entry(l).or_default().extend(us);
     }
-    let add = |a: &Atom, u: Use, out: &mut HashMap<LocalId, Vec<Use>>| {
-        if let Atom::Local(l) = a {
-            out.entry(*l).or_default().push(u);
+}
+
+/// `collect_uses`: each binding numbered in the order of the walk, so that a closure's body binds
+/// a local where the local's last binding so far is numbered after the body's start; the uses of
+/// a local a closure binds are final there, the others go on to the closure around it.
+struct UseWalk<'a> {
+    at: u32,
+    bound: HashMap<LocalId, u32>,
+    out: &'a mut HashMap<LocalId, Vec<Use>>,
+    inner: &'a mut HashMap<LocalId, Vec<LocalId>>,
+}
+
+impl UseWalk<'_> {
+    fn bind(&mut self, l: LocalId) {
+        self.at += 1;
+        self.bound.insert(l, self.at);
+    }
+
+    fn block(&mut self, b: &Block, here: &mut HashMap<LocalId, Vec<Use>>) {
+        if tenon_lang::rt::stack_low() {
+            return tenon_lang::rt::on_new_stack(|| self.block(b, here));
         }
-    };
-    for s in &b.stmts {
-        let at = match &s.kind {
-            StmtKind::Let(l, _) => Some(*l),
-            _ => None,
+        let add = |a: &Atom, u: Use, here: &mut HashMap<LocalId, Vec<Use>>| {
+            if let Atom::Local(l) = a {
+                here.entry(*l).or_default().push(u);
+            }
         };
-        match &s.kind {
-            StmtKind::Let(_, r) | StmtKind::Do(r) => match r {
-                Rhs::Builtin(c) => {
-                    let sig = declared(&c.callee);
-                    for (k, a) in c.args.iter().enumerate() {
-                        let u = match sig.and_then(|s| s.param(k)).is_some_and(|p| p.tail) {
-                            true => Use::Tail,
-                            false => Use::Builtin,
-                        };
-                        add(a, u, out);
-                    }
-                    if let Some(a) = &c.last {
-                        add(a, Use::Other, out);
-                    }
-                }
-                Rhs::Apply(a) => {
-                    add(&a.f, Use::Apply, out);
-                    for x in a.args.iter().chain(&a.last).chain(&a.handed) {
-                        add(x, Use::Other, out);
-                    }
-                }
-                Rhs::Closure(c) => {
-                    for (o, _) in &c.captures {
-                        add(&Atom::Local(*o), Use::Other, out);
-                    }
-                    let mut more = HashMap::new();
-                    collect_uses(&c.body, &mut more, inner);
-                    let mut bound = Vec::new();
-                    bound_in(&c.body, &mut bound);
-                    let bound: HashSet<LocalId> = bound.into_iter().collect();
-                    for (l, us) in more {
-                        let own = bound.contains(&l);
-                        let calls = !own && c.kind == ClosureKind::ByRef && us.iter().all(|u| matches!(u, Use::Builtin | Use::Apply));
-                        if calls && let Some(at) = at {
-                            inner.entry(at).or_default().push(l);
+        for s in &b.stmts {
+            let at = match &s.kind {
+                StmtKind::Let(l, _) => Some(*l),
+                _ => None,
+            };
+            match &s.kind {
+                StmtKind::Let(_, r) | StmtKind::Do(r) => match r {
+                    Rhs::Builtin(c) => {
+                        let sig = declared(&c.callee);
+                        for (k, a) in c.args.iter().enumerate() {
+                            let u = match sig.and_then(|s| s.param(k)).is_some_and(|p| p.tail) {
+                                true => Use::Tail,
+                                false => Use::Builtin,
+                            };
+                            add(a, u, here);
                         }
-                        out.entry(l).or_default().extend(us.into_iter().map(|u| if own || calls { u } else { Use::Other }));
+                        if let Some(a) = &c.last {
+                            add(a, Use::Other, here);
+                        }
                     }
-                }
-                r => {
-                    rhs_atoms(r, &mut |a| add(a, Use::Other, out));
-                    for blk in rhs_blocks(r) {
-                        collect_uses(blk, out, inner);
+                    Rhs::Apply(a) => {
+                        add(&a.f, Use::Apply, here);
+                        for x in a.args.iter().chain(&a.last).chain(&a.handed) {
+                            add(x, Use::Other, here);
+                        }
                     }
+                    Rhs::Closure(c) => {
+                        for (o, _) in &c.captures {
+                            add(&Atom::Local(*o), Use::Other, here);
+                        }
+                        let start = self.at;
+                        let mut more = HashMap::new();
+                        self.block(&c.body, &mut more);
+                        for (l, us) in more {
+                            if self.bound.get(&l).is_some_and(|b| *b > start) {
+                                self.out.entry(l).or_default().extend(us);
+                                continue;
+                            }
+                            let calls = c.kind == ClosureKind::ByRef && us.iter().all(|u| matches!(u, Use::Builtin | Use::Apply));
+                            if calls && let Some(at) = at {
+                                self.inner.entry(at).or_default().push(l);
+                            }
+                            here.entry(l).or_default().extend(us.into_iter().map(|u| if calls { u } else { Use::Other }));
+                        }
+                    }
+                    r => {
+                        rhs_atoms(r, &mut |a| add(a, Use::Other, here));
+                        if let Rhs::Case(c) = r {
+                            c.arms.iter().filter_map(|a| a.bind).for_each(|l| self.bind(l));
+                        }
+                        for blk in rhs_blocks(r) {
+                            self.block(blk, here);
+                        }
+                    }
+                },
+                StmtKind::SetGlobal(_, a) => add(a, Use::Other, here),
+                StmtKind::Unpack(ls, a) => {
+                    add(a, Use::Other, here);
+                    ls.iter().flatten().for_each(|l| self.bind(*l));
                 }
-            },
-            StmtKind::SetGlobal(_, a) | StmtKind::Unpack(_, a) => add(a, Use::Other, out),
+            }
+            if let Some(l) = at {
+                self.bind(l);
+            }
         }
+        add(&b.ret, Use::Other, here);
     }
-    add(&b.ret, Use::Other, out);
 }
 
 /// `b` and the blocks inside it.
@@ -230,7 +267,12 @@ pub(super) fn gives_new(b: &Block, me: FnId, k: usize, q: LocalId) -> bool {
 
 /// Whether the statement `s` binds the local `l`, inside its blocks too.
 pub(super) fn stmt_binds(s: &Stmt, l: LocalId) -> bool {
-    binds(&Block { stmts: vec![s.clone()], ret: Atom::Nothing }, l)
+    match &s.kind {
+        StmtKind::Let(x, r) => *x == l || rhs_binds(r, l),
+        StmtKind::Do(r) => rhs_binds(r, l),
+        StmtKind::Unpack(ls, _) => ls.contains(&Some(l)),
+        StmtKind::SetGlobal(..) => false,
+    }
 }
 
 /// Whether `b` binds the local `l`, inside its blocks too.
@@ -238,12 +280,7 @@ pub(super) fn binds(b: &Block, l: LocalId) -> bool {
     if tenon_lang::rt::stack_low() {
         return tenon_lang::rt::on_new_stack(|| binds(b, l));
     }
-    b.stmts.iter().any(|s| match &s.kind {
-        StmtKind::Let(x, r) => *x == l || rhs_binds(r, l),
-        StmtKind::Do(r) => rhs_binds(r, l),
-        StmtKind::Unpack(ls, _) => ls.contains(&Some(l)),
-        StmtKind::SetGlobal(..) => false,
-    })
+    b.stmts.iter().any(|s| stmt_binds(s, l))
 }
 
 /// The locals `b` binds, inside its blocks too.

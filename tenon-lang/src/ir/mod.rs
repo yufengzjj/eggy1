@@ -15,7 +15,7 @@ pub(crate) mod rules;
 mod text;
 
 pub use crate::host::rep::Shape;
-pub use crate::types::{Hint, Rep as ParamRep, Sum, Ty};
+pub use crate::types::{Elem, Hint, Rep as ParamRep, Sum, Ty};
 pub use dump::{dump, dump_with, ty_text};
 pub use lint::lint;
 pub(crate) use lower::{Left, Lowered, State};

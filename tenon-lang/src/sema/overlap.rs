@@ -38,7 +38,7 @@ pub(crate) fn check<'d>(defs: &'d [Arc<Def>]) -> Result<(), String> {
 }
 
 fn pair((x, y): (Ty, Ty)) -> Ty {
-    Ty::Tuple(Arc::from([x, y]))
+    Ty::Tuple(crate::types::Tys::from([x, y]))
 }
 
 /// Whether `a` and `b` are the same type up to the names of their variables.

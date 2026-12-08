@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt::Write;
 use tenon_lang::Carrier;
 use tenon_lang::ir::*;
@@ -17,7 +17,7 @@ pub(super) struct Fc<'f> {
     pub(super) repr: Vec<Repr>,
     pub(super) used_cx: bool,
     pub(super) closure_depth: u32,
-    pub(super) declared: Vec<HashSet<LocalId>>,
+    pub(super) declared: Declared,
     pub(super) inline_tail: HashMap<LocalId, &'f Closure>,
     /// The function values applied where they are made, written in place.
     pub(super) inline_apply: HashMap<LocalId, &'f Closure>,
@@ -33,6 +33,62 @@ pub(super) struct Fc<'f> {
     pub(super) bound_var: bool,
     /// `bound_var` where each closure of a step was made, by its address.
     pub(super) made_at: HashMap<usize, bool>,
+}
+
+/// The locals declared in the Rust blocks open, innermost last.
+pub(super) struct Declared {
+    blocks: Vec<Vec<LocalId>>,
+    /// For each local, the blocks it is declared in, outermost first.
+    at: Vec<Vec<usize>>,
+}
+
+impl Declared {
+    fn new(locals: usize) -> Declared {
+        Declared { blocks: vec![Vec::new()], at: vec![Vec::new(); locals] }
+    }
+
+    pub(super) fn push(&mut self, ls: impl IntoIterator<Item = LocalId>) {
+        self.blocks.push(Vec::new());
+        ls.into_iter().for_each(|l| self.insert(l));
+    }
+
+    pub(super) fn pop(&mut self) {
+        let k = self.blocks.len() - 1;
+        for l in self.blocks.pop().unwrap_or_default() {
+            if self.at[l as usize].last() == Some(&k) {
+                self.at[l as usize].pop();
+            }
+        }
+    }
+
+    /// Declares `l` in the innermost block.
+    pub(super) fn insert(&mut self, l: LocalId) {
+        let k = self.blocks.len() - 1;
+        if self.at[l as usize].last() != Some(&k) {
+            self.at[l as usize].push(k);
+            self.blocks[k].push(l);
+        }
+    }
+
+    pub(super) fn any(&self, l: LocalId) -> bool {
+        !self.at[l as usize].is_empty()
+    }
+
+    pub(super) fn in_last(&self, l: LocalId) -> bool {
+        self.at[l as usize].last() == Some(&(self.blocks.len() - 1))
+    }
+
+    /// Takes `l` out of every block, giving those it was in.
+    pub(super) fn hide(&mut self, l: LocalId) -> Vec<usize> {
+        std::mem::take(&mut self.at[l as usize])
+    }
+
+    pub(super) fn unhide(&mut self, l: LocalId, ks: Vec<usize>) {
+        let at = &mut self.at[l as usize];
+        at.extend(ks);
+        at.sort_unstable();
+        at.dedup();
+    }
 }
 
 impl<'f> Fc<'f> {
@@ -69,7 +125,7 @@ impl<'f> Fc<'f> {
             repr,
             used_cx: false,
             closure_depth: 0,
-            declared: vec![HashSet::new()],
+            declared: Declared::new(f.locals.len()),
             inline_tail: HashMap::new(),
             inline_apply: HashMap::new(),
             guards: Vec::new(),
@@ -171,7 +227,7 @@ impl<'f> Fc<'f> {
     }
 
     fn is_declared(&self, l: LocalId) -> bool {
-        self.declared.iter().any(|s| s.contains(&l))
+        self.declared.any(l)
     }
 
     // Atoms.
@@ -268,7 +324,7 @@ impl<'f> Fc<'f> {
             }
             return Ok(());
         }
-        self.declared.last_mut().unwrap().insert(l);
+        self.declared.insert(l);
         let rt = self.local_ty(g, l, &ty)?;
         match self.repr[l as usize] {
             Repr::Cell => writeln!(out, "let {n}: Cell<{rt}> = Cell::new({v});").unwrap(),
@@ -304,17 +360,17 @@ impl<'f> Fc<'f> {
         self.uses.clear();
         if let Atom::Local(l) = b.ret
             && self.repr[l as usize] == Repr::Plain
-            && self.declared.last().is_some_and(|d| d.contains(&l))
+            && self.declared.in_last(l)
         {
             self.moves.push(l);
         }
         let ret = self.read(g, &b.ret)?;
-        Ok((out, ret))
+        Ok((g.piece(out), ret))
     }
 
     /// `b` as a Rust block expression, its locals its own.
     fn block_expr(&mut self, g: &mut Gen, b: &'f Block) -> R<String> {
-        self.declared.push(HashSet::new());
+        self.declared.push([]);
         let r = self.block_parts(g, b);
         self.declared.pop();
         let (stmts, ret) = r?;
@@ -353,7 +409,7 @@ impl<'f> Fc<'f> {
                 {
                     let e = self.by_ref(g, *l, c)?;
                     let n = self.name(*l);
-                    self.declared.last_mut().unwrap().insert(*l);
+                    self.declared.insert(*l);
                     writeln!(out, "let {n} = {e};").unwrap();
                     return Ok(());
                 }

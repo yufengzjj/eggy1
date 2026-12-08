@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::fmt::Write;
 use tenon_lang::{Full, Sym};
 use tenon_lang::ir::*;
@@ -256,7 +255,7 @@ impl<'f> Fc<'f> {
 
     /// The body of the closure `c` in place, its parameter the value of the Rust expression `x`.
     fn inline_body(&mut self, g: &mut Gen, c: &'f Closure, x: &str, ty: &Ty) -> R<String> {
-        self.declared.push(HashSet::new());
+        self.declared.push([]);
         let mut pre = String::new();
         if let [p] = c.params[..] {
             self.bind(g, p, x, &mut pre)?;

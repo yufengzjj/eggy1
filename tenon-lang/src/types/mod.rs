@@ -59,10 +59,126 @@ impl Spelling {
     }
 }
 
-/// The arguments of a foreign type without parameters, one allocation shared by all.
-pub(crate) fn no_args() -> Arc<[Ty]> {
-    static NONE: LazyLock<Arc<[Ty]>> = LazyLock::new(|| Arc::new([]));
-    NONE.clone()
+/// The arguments of a foreign type without parameters.
+pub(crate) fn no_args() -> Tys {
+    Tys::default()
+}
+
+/// The types a foreign type or a tuple holds, with what is known of them together: whether they
+/// hold a type variable and their hash, so neither walks them; none for no types.
+#[derive(Clone, Default)]
+pub struct Tys(Option<Arc<TysData>>);
+
+struct TysData {
+    vars: bool,
+    hash: u64,
+    items: Items,
+}
+
+enum Items {
+    One(Ty),
+    Many(Box<[Ty]>),
+}
+
+impl Tys {
+    /// The list of the one type `t`.
+    pub fn one(t: Ty) -> Tys {
+        Tys::made(Items::One(t))
+    }
+
+    fn made(items: Items) -> Tys {
+        let ts: &[Ty] = match &items {
+            Items::One(t) => std::slice::from_ref(t),
+            Items::Many(ts) => ts,
+        };
+        if ts.is_empty() {
+            return Tys(None);
+        }
+        let vars = ts.iter().any(Ty::has_vars);
+        let hash = ts.iter().fold(ts.len() as u64, |h, t| mix(h, t.shape_hash()));
+        Tys(Some(Arc::new(TysData { vars, hash, items })))
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+
+    /// The place of the list they share, for a table keyed by it while it holds them; 0 for none.
+    pub fn place(&self) -> usize {
+        self.0.as_ref().map_or(0, |d| Arc::as_ptr(d) as usize)
+    }
+
+    /// Whether they hold a type variable.
+    #[inline]
+    pub fn has_vars(&self) -> bool {
+        self.0.as_ref().is_some_and(|d| d.vars)
+    }
+
+    #[inline]
+    fn hash(&self) -> u64 {
+        self.0.as_ref().map_or(0, |d| d.hash)
+    }
+}
+
+impl std::ops::Deref for Tys {
+    type Target = [Ty];
+
+    #[inline]
+    fn deref(&self) -> &[Ty] {
+        match self.0.as_deref() {
+            None => &[],
+            Some(TysData { items: Items::One(t), .. }) => std::slice::from_ref(t),
+            Some(TysData { items: Items::Many(ts), .. }) => ts,
+        }
+    }
+}
+
+impl FromIterator<Ty> for Tys {
+    fn from_iter<I: IntoIterator<Item = Ty>>(i: I) -> Tys {
+        let mut i = i.into_iter();
+        match (i.next(), i.next()) {
+            (None, _) => Tys(None),
+            (Some(t), None) => Tys::one(t),
+            (Some(a), Some(b)) => Tys::made(Items::Many([a, b].into_iter().chain(i).collect())),
+        }
+    }
+}
+
+impl From<Vec<Ty>> for Tys {
+    fn from(ts: Vec<Ty>) -> Tys {
+        ts.into_iter().collect()
+    }
+}
+
+impl<const N: usize> From<[Ty; N]> for Tys {
+    fn from(ts: [Ty; N]) -> Tys {
+        ts.into_iter().collect()
+    }
+}
+
+impl PartialEq for Tys {
+    #[inline]
+    fn eq(&self, o: &Tys) -> bool {
+        match (&self.0, &o.0) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b) || (a.hash == b.hash && **self == **o),
+            _ => false,
+        }
+    }
+}
+
+impl Eq for Tys {}
+
+impl fmt::Debug for Tys {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
+}
+
+#[inline]
+fn mix(h: u64, x: u64) -> u64 {
+    (h.rotate_left(5) ^ x).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95)
 }
 
 impl ForeignType {
@@ -162,7 +278,7 @@ impl Elem {
 pub enum Ty {
     /// A value of a type a library registers (`term`), with its type arguments
     /// (`(table term num)`), as many as its parameters; `[X]` is the `@brackets` one.
-    Foreign(Elem, Arc<[Ty]>),
+    Foreign(Elem, Tys),
     /// A type variable: in a declaration, the letters by first appearance (`a` is 0); while a
     /// pipeline is checked, a variable of the inference (`infer::Infer`).
     Var(u32),
@@ -172,7 +288,7 @@ pub enum Ty {
     /// function takes `A` alone and gives that function value. Only as the result of `Fn`.
     Returned(Arc<Ty>),
     /// `(A, B, ...)`: a tuple of two or more values, each position of its own type.
-    Tuple(Arc<[Ty]>),
+    Tuple(Tys),
     /// The result of a function declared without one (`print`, `assert`): a step that gives it
     /// passes on the value it is given.
     Nothing,
@@ -197,7 +313,7 @@ impl PartialEq for Ty {
             (Ty::Returned(t), Ty::Returned(u)) => t == u,
             (Ty::Tuple(ts), Ty::Tuple(us)) => ts == us,
             (Ty::Nothing, Ty::Nothing) => true,
-            (Ty::Sum(s), Ty::Sum(t)) | (Ty::Rec(s), Ty::Rec(t)) => s == t,
+            (Ty::Sum(s), Ty::Sum(t)) | (Ty::Rec(s), Ty::Rec(t)) => Arc::ptr_eq(s, t) || (s.hash == t.hash && s.tags == t.tags),
             _ => false,
         }
     }
@@ -207,25 +323,7 @@ impl PartialEq for Ty {
 impl std::hash::Hash for Ty {
     #[inline]
     fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
-        if crate::interp::eval::stack_low() {
-            return crate::interp::eval::on_new_stack(|| self.hash(h));
-        }
-        std::mem::discriminant(self).hash(h);
-        match self {
-            Ty::Foreign(e, ts) => {
-                e.hash(h);
-                ts.hash(h);
-            }
-            Ty::Var(k) | Ty::RecVar(k) => k.hash(h),
-            Ty::Fn(a, b) => {
-                a.hash(h);
-                b.hash(h);
-            }
-            Ty::Returned(t) => t.hash(h),
-            Ty::Tuple(ts) => ts.hash(h),
-            Ty::Nothing => {}
-            Ty::Sum(s) | Ty::Rec(s) => s.tags.hash(h),
-        }
+        h.write_u64(self.shape_hash());
     }
 }
 
@@ -245,6 +343,9 @@ impl Drop for Ty {
 pub struct Sum {
     pub tags: Arc<[(Sym, Option<Ty>)]>,
     pub hint: Hint,
+    /// Whether the types it holds hold a type variable, and the hash of its tags.
+    vars: bool,
+    hash: u64,
 }
 
 /// The alias a type came from and its arguments, which it is printed by; types are equal
@@ -261,6 +362,15 @@ impl PartialEq for Hint {
 impl Eq for Hint {}
 
 impl Sum {
+    /// The sum of the tags `tags`, written by `hint`.
+    pub fn new(tags: Arc<[(Sym, Option<Ty>)]>, hint: Hint) -> Sum {
+        let hash = tags.iter().fold(tags.len() as u64, |h, (n, t)| mix(mix(h, n.0 as u64), t.as_ref().map_or(1, Ty::shape_hash)));
+        let mut s = Sum { tags, hint, vars: false, hash };
+        let vars = s.parts().any(Ty::has_vars);
+        s.vars = vars;
+        s
+    }
+
     /// The types it holds: those its tags carry, then its hint's arguments.
     pub fn parts(&self) -> impl Iterator<Item = &Ty> {
         self.tags.iter().filter_map(|(_, t)| t.as_ref()).chain(self.hint.0.iter().flat_map(|h| h.1.iter()))
@@ -270,7 +380,7 @@ impl Sum {
     pub fn map(&self, f: &mut dyn FnMut(&Ty, bool) -> Ty) -> Sum {
         let tags = self.tags.iter().map(|(n, t)| (*n, t.as_ref().map(|t| f(t, false)))).collect();
         let hint = Hint(self.hint.0.as_ref().map(|h| Arc::new((h.0, h.1.iter().map(|t| f(t, true)).collect()))));
-        Sum { tags, hint }
+        Sum::new(tags, hint)
     }
 
     /// The type a tag carries: `None` for a tag it lacks, `Some(None)` for one without a value.
@@ -315,7 +425,7 @@ impl Ty {
     /// `[t]`: the `@brackets` type of `t`, where an installed source declares one.
     pub(crate) fn list(t: Ty) -> Result<Ty, String> {
         let e = Spelling::Brackets.elem().ok_or("no installed source declares a foreign type @brackets, which [X] writes")?;
-        Ok(Ty::Foreign(e, Arc::new([t])))
+        Ok(Ty::Foreign(e, Tys::one(t)))
     }
 
     /// `t?`: the `@postfix` alias of `t`, where an installed source declares one.
@@ -325,7 +435,7 @@ impl Ty {
             0 => Arc::new([(p.value, Some(t.clone())), (p.empty, None)]),
             _ => Arc::new([(p.empty, None), (p.value, Some(t.clone()))]),
         };
-        Ok(Ty::Sum(Arc::new(Sum { tags, hint: Hint(Some(Arc::new((p.alias, Arc::new([t]))))) })))
+        Ok(Ty::Sum(Arc::new(Sum::new(tags, Hint(Some(Arc::new((p.alias, Arc::new([t])))))))))
     }
 
     pub(crate) fn func(a: Ty, b: Ty) -> Ty {
@@ -444,13 +554,28 @@ impl Ty {
     pub(crate) fn has_vars(&self) -> bool {
         match self {
             Ty::Var(_) => true,
-            Ty::Foreign(_, ts) if ts.is_empty() => false,
+            Ty::Tuple(ts) | Ty::Foreign(_, ts) => ts.has_vars(),
+            Ty::Sum(s) | Ty::Rec(s) => s.vars,
             _ if crate::interp::eval::stack_low() => crate::interp::eval::on_new_stack(|| self.has_vars()),
             Ty::Returned(t) => t.has_vars(),
             Ty::Fn(a, b) => a.has_vars() || b.has_vars(),
-            Ty::Tuple(ts) | Ty::Foreign(_, ts) => ts.iter().any(Ty::has_vars),
-            Ty::Sum(s) | Ty::Rec(s) => s.parts().any(Ty::has_vars),
             _ => false,
+        }
+    }
+
+    /// A hash of its structure, as `==` compares: a sum by its tags, whatever its hint.
+    pub(crate) fn shape_hash(&self) -> u64 {
+        match self {
+            Ty::Foreign(e, ts) => mix(mix(1, e.0 as u64), ts.hash()),
+            Ty::Var(k) => mix(2, *k as u64),
+            Ty::Tuple(ts) => mix(3, ts.hash()),
+            Ty::Sum(s) => mix(4, s.hash),
+            Ty::Rec(s) => mix(5, s.hash),
+            Ty::RecVar(k) => mix(6, *k as u64),
+            Ty::Nothing => 7,
+            _ if crate::interp::eval::stack_low() => crate::interp::eval::on_new_stack(|| self.shape_hash()),
+            Ty::Fn(a, b) => mix(mix(8, a.shape_hash()), b.shape_hash()),
+            Ty::Returned(t) => mix(9, t.shape_hash()),
         }
     }
 
@@ -1074,7 +1199,7 @@ mod tests {
         assert!(recursive && body.has_free_rec());
         let list = Ty::Rec(Arc::new(body.sum().unwrap().clone()));
         assert!(!list.has_free_rec());
-        let rose_body = Ty::Sum(Arc::new(Sum { tags: vec![("node".into(), Some(Ty::Tuple(vec![Ty::Var(0), crate::types::sums::subst(&list, &[Ty::RecVar(0)])].into())))].into(), hint: Hint::default() }));
+        let rose_body = Ty::Sum(Arc::new(Sum::new(vec![("node".into(), Some(Ty::Tuple(vec![Ty::Var(0), crate::types::sums::subst(&list, &[Ty::RecVar(0)])].into())))].into(), Hint::default())));
         let Ty::Sum(s) = &rose_body else { unreachable!() };
         let Some(Ty::Tuple(ts)) = &s.tags[0].1 else { unreachable!() };
         let Ty::Rec(inner) = &ts[1] else { unreachable!("the list inside") };

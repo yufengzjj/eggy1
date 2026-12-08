@@ -355,27 +355,78 @@ fn var_text(k: u32) -> String {
 
 /// `t` written out with full names, the same in any process.
 pub fn ty_text(t: &Ty) -> String {
+    let mut out = String::new();
+    ty_into(t, &mut out);
+    out
+}
+
+fn ty_into(t: &Ty, out: &mut String) {
     if crate::interp::eval::stack_low() {
-        return crate::interp::eval::on_new_stack(|| ty_text(t));
+        return crate::interp::eval::on_new_stack(|| ty_into(t, out));
     }
+    let list = |ts: &mut dyn Iterator<Item = &Ty>, sep: &str, out: &mut String| {
+        for (i, x) in ts.enumerate() {
+            if i > 0 {
+                out.push_str(sep);
+            }
+            ty_into(x, out);
+        }
+    };
     match t {
-        Ty::Foreign(_, args) if t.is_list() => format!("[{}]", args.first().map_or_else(String::new, ty_text)),
-        Ty::Foreign(e, args) if args.is_empty() => e.name().to_string(),
-        Ty::Foreign(e, args) => format!("({} {})", e.name(), args.iter().map(ty_text).collect::<Vec<_>>().join(" ")),
-        Ty::Var(k) => var_text(*k),
+        Ty::Foreign(_, args) if t.is_list() => {
+            out.push('[');
+            if let Some(a) = args.first() {
+                ty_into(a, out);
+            }
+            out.push(']');
+        }
+        Ty::Foreign(e, args) if args.is_empty() => out.push_str(&e.name()),
+        Ty::Foreign(e, args) => {
+            write!(out, "({} ", e.name()).unwrap();
+            list(&mut args.iter(), " ", out);
+            out.push(')');
+        }
+        Ty::Var(k) => out.push_str(&var_text(*k)),
         Ty::Fn(..) => {
             let (ps, r) = t.params_of();
-            format!("fn({}) -> {}", ps.iter().map(|p| ty_text(p)).collect::<Vec<_>>().join(", "), ty_text(r))
+            out.push_str("fn(");
+            list(&mut ps.into_iter(), ", ", out);
+            out.push_str(") -> ");
+            ty_into(r, out);
         }
-        Ty::Returned(t) => ty_text(t),
-        Ty::Tuple(ts) => format!("({})", ts.iter().map(ty_text).collect::<Vec<_>>().join(", ")),
-        Ty::Nothing => "nothing".into(),
+        Ty::Returned(t) => ty_into(t, out),
+        Ty::Tuple(ts) => {
+            out.push('(');
+            list(&mut ts.iter(), ", ", out);
+            out.push(')');
+        }
+        Ty::Nothing => out.push_str("nothing"),
         Ty::Sum(s) | Ty::Rec(s) => match (t.opt_of(), &s.hint.0) {
-            (Some(x), _) => format!("{}?", ty_text(x)),
-            (None, Some(h)) if h.1.is_empty() => h.0.to_string(),
-            (None, Some(h)) => format!("({} {})", h.0, h.1.iter().map(ty_text).collect::<Vec<_>>().join(" ")),
-            (None, None) => format!("<{}>", s.tags.iter().map(|(n, c)| c.as_ref().map_or_else(|| n.to_string(), |c| format!("{n}: {}", ty_text(c)))).collect::<Vec<_>>().join(" | ")),
+            (Some(x), _) => {
+                ty_into(x, out);
+                out.push('?');
+            }
+            (None, Some(h)) if h.1.is_empty() => out.push_str(&h.0.to_string()),
+            (None, Some(h)) => {
+                write!(out, "({} ", h.0).unwrap();
+                list(&mut h.1.iter(), " ", out);
+                out.push(')');
+            }
+            (None, None) => {
+                out.push('<');
+                for (i, (n, c)) in s.tags.iter().enumerate() {
+                    if i > 0 {
+                        out.push_str(" | ");
+                    }
+                    out.push_str(n);
+                    if let Some(c) = c {
+                        out.push_str(": ");
+                        ty_into(c, out);
+                    }
+                }
+                out.push('>');
+            }
         },
-        Ty::RecVar(k) => format!("rec{k}"),
+        Ty::RecVar(k) => write!(out, "rec{k}").unwrap(),
     }
 }

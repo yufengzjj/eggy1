@@ -20,7 +20,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use tenon_lang::{Carrier, Full};
 use tenon_lang::ir::*;
-use types::{Shapes, word};
+use types::{Types, word};
 use dicts::Dm;
 use body::Fc;
 use calls::back_expr;
@@ -42,6 +42,10 @@ const CX_PARAM: char = '\u{1}';
 
 const CX_ARG: char = '\u{2}';
 
+/// Marks the place of a block's statements kept in `Gen::pieces`, so that the text of a block is
+/// copied once however deep it is nested.
+const PIECE: char = '\u{3}';
+
 struct Gen<'p> {
     p: &'p Program,
     enums: Vec<String>,
@@ -62,6 +66,8 @@ struct Gen<'p> {
     /// from the caller's type parameters is passed to them as `&dyn rt::Func`, so the instances
     /// rustc makes stay finitely many.
     cycles: Vec<HashSet<FnId>>,
+    pieces: Vec<String>,
+    types: Types,
 }
 
 /// How the Rust code holds a local.
@@ -109,6 +115,8 @@ impl<'p> Gen<'p> {
             apply_types: HashMap::new(),
             takes_cx: vec![false; p.fns.len()],
             cycles: cycles(p),
+            pieces: Vec::new(),
+            types: Types::default(),
         }
     }
 
@@ -179,9 +187,7 @@ impl<'p> Gen<'p> {
                 read.push(format!("({:?}, {:?}, rt::global({i}, &G{i}))", g.name.module().as_str(), g.name.name().as_str()));
                 continue;
             }
-            let mut s = Shapes::default();
-            let root = s.build(&g.ty, &mut Vec::new())?;
-            if s.has_fn(root) {
+            if self.holds_fn(&g.ty)? {
                 continue;
             }
             let t = self.rty(&g.ty)?;
@@ -238,20 +244,31 @@ impl<'p> Gen<'p> {
     /// `text` with the context parameters and arguments put where the functions read it.
     fn settle(&self, text: String) -> String {
         let mut out = String::with_capacity(text.len());
-        let mut rest = text.as_str();
-        while let Some(k) = rest.find([CX_PARAM, CX_ARG]) {
+        let mut todo = vec![text.as_str()];
+        while let Some(rest) = todo.pop() {
+            let Some(k) = rest.find([CX_PARAM, CX_ARG, PIECE]) else {
+                out.push_str(rest);
+                continue;
+            };
             out.push_str(&rest[..k]);
             let mark = rest[k..].chars().next().unwrap();
             let tail = &rest[k + mark.len_utf8()..];
             let end = tail.find(mark).expect("a closed mark");
-            let f: usize = tail[..end].parse().expect("a function number");
-            if self.takes_cx[f] {
-                out.push_str(if mark == CX_PARAM { "cx: &Cx, " } else { "cx, " });
+            let n: usize = tail[..end].parse().expect("a number");
+            todo.push(&tail[end + mark.len_utf8()..]);
+            match mark {
+                PIECE => todo.push(&self.pieces[n]),
+                _ if self.takes_cx[n] => out.push_str(if mark == CX_PARAM { "cx: &Cx, " } else { "cx, " }),
+                _ => {}
             }
-            rest = &tail[end + mark.len_utf8()..];
         }
-        out.push_str(rest);
         out
+    }
+
+    /// The mark of `text` kept in `pieces`, which `settle` puts back.
+    fn piece(&mut self, text: String) -> String {
+        self.pieces.push(text);
+        format!("{PIECE}{}{PIECE}", self.pieces.len() - 1)
     }
 
     // Functions.
@@ -303,10 +320,10 @@ impl<'p> Gen<'p> {
             }
         }
         for q in &f.params {
-            fc.declared.last_mut().unwrap().insert(q.local);
+            fc.declared.insert(q.local);
         }
         if let Some(l) = f.input {
-            fc.declared.last_mut().unwrap().insert(l);
+            fc.declared.insert(l);
         }
         let (stmts, ret) = fc.block_parts(self, &f.body)?;
         match f.loops {

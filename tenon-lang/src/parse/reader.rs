@@ -1186,7 +1186,7 @@ impl<'t> Reader<'t> {
             return Ok(Ty::Nothing);
         }
         tags.sort_by_key(|t| t.0);
-        Ok(Ty::Sum(Arc::new(crate::types::Sum { tags: tags.into(), hint: crate::types::Hint::default() })))
+        Ok(Ty::Sum(Arc::new(crate::types::Sum::new(tags.into(), crate::types::Hint::default()))))
     }
 
     /// What the name `w` names besides a foreign type: the alias whose body is read, or an

@@ -347,7 +347,7 @@ pub(crate) fn item(item: &str, defs: &Defs, registered: bool) -> Result<Vec<Arc<
         None => return Err(format!("{name}: @postfix is declared by a registered source")),
     }
     let vars: Arc<[Ty]> = (0..letters.len() as u32).map(Ty::Var).collect();
-    let sum = Sum { tags: sum.tags.clone(), hint: Hint(Some(Arc::new((full, vars)))) };
+    let sum = Sum::new(sum.tags.clone(), Hint(Some(Arc::new((full, vars)))));
     let ty = if recursive { Ty::Rec(Arc::new(sum.clone())) } else { Ty::Sum(Arc::new(sum.clone())) };
     if recursive && !inhabited(&Ty::Sum(Arc::new(sum.clone())), 0) {
         return Err(format!("{name} has no finite value: some tag must carry no {name}"));

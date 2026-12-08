@@ -170,7 +170,7 @@ pub(crate) fn instance_of(a: &Ty, b: &Ty) -> bool {
 }
 
 fn pair((x, y): (Ty, Ty)) -> Ty {
-    Ty::Tuple(Arc::from([x, y]))
+    Ty::Tuple(crate::types::Tys::from([x, y]))
 }
 
 /// The one of `found` more specific than every other, by their patterns; else all of them.
@@ -238,7 +238,7 @@ pub(crate) fn junction(roles: &[Arc<Def>], g: &Ty, param: &Ty, result: &Ty, conv
         Ty::Var(i as u32)
     };
     let key = [g.map_vars(&mut named), param.map_vars(&mut named), result.map_vars(&mut named)];
-    let key = Ty::Tuple(Arc::from(key));
+    let key = Ty::Tuple(crate::types::Tys::from(key));
     let key = (key, converts);
     let same = |r: &[Weak<Def>]| {
         r.len() == roles.len() && r.iter().zip(roles).all(|(a, b)| std::ptr::eq(a.as_ptr(), Arc::as_ptr(b)))

@@ -4,7 +4,7 @@ use tenon_lang::ir::*;
 use super::{R, Gen, Repr};
 use super::types::{params_of, sum_of, word};
 use super::body::{Fc, local};
-use super::uses::{binds, bound_in, free_locals, walk_closures};
+use super::uses::{binds, bound_in, free_locals};
 
 impl<'f> Fc<'f> {
     /// The number the function argument or value `a` holds tells itself apart by in memo keys
@@ -68,7 +68,7 @@ impl<'f> Fc<'f> {
                     (Some(k), false) => format!("{name}::V{k}"),
                 }
             };
-            self.declared.push(HashSet::new());
+            self.declared.push([]);
             let mut pre = String::new();
             let pattern = match (a.form, a.bind) {
                 (Form::Carried, Some(l)) => {
@@ -171,7 +171,7 @@ impl<'f> Fc<'f> {
     /// The body of a closure as a Rust block giving `Result`, its result taking its conversion.
     fn closure_body(&mut self, g: &mut Gen, c: &'f Closure, out: &Ty, prelude: &str) -> R<String> {
         self.closure_depth += 1;
-        self.declared.push(c.params.iter().copied().chain(c.handed).chain(c.captures.iter().map(|(_, i)| *i)).collect());
+        self.declared.push(c.params.iter().copied().chain(c.handed).chain(c.captures.iter().map(|(_, i)| *i)));
         let guards = std::mem::take(&mut self.guards);
         let r = self.block_parts(g, &c.body);
         let conv = match (&c.out, &r) {
@@ -314,10 +314,8 @@ impl<'f> Fc<'f> {
     /// Whether the function value of `l` may read the value an application hands it: it is not
     /// a closure of this function whose body leaves that value unread.
     fn reads_handed(&self, l: LocalId) -> bool {
-        let mut lets = Vec::new();
-        walk_closures(&self.f.body, &mut lets);
-        match lets.iter().find(|(x, _)| *x == l) {
-            Some((_, c)) => c.handed.is_some_and(|h| free_locals(&c.body, &[]).contains(&h)),
+        match self.all.get(&l) {
+            Some(c) => c.handed.is_some_and(|h| free_locals(&c.body, &[]).contains(&h)),
             None => true,
         }
     }
@@ -364,7 +362,7 @@ impl<'f> Fc<'f> {
             writeln!(pre, "let {} = {v};", self.name(h)).unwrap();
         }
         let hidden = self.hide_own(c);
-        self.declared.push(c.params.iter().copied().chain(c.handed).chain(c.captures.iter().map(|(_, i)| *i)).collect());
+        self.declared.push(c.params.iter().copied().chain(c.handed).chain(c.captures.iter().map(|(_, i)| *i)));
         let guards = std::mem::take(&mut self.guards);
         let r = self.block_parts(g, &c.body);
         let conv = match (&c.out, &r) {
@@ -385,24 +383,16 @@ impl<'f> Fc<'f> {
 
     /// Takes out of the declared locals those the body of the function value `c` binds before
     /// reading them: each call binds its own, never a variable of the run that made it.
-    fn hide_own(&mut self, c: &Closure) -> Vec<(usize, LocalId)> {
-        let free = free_locals(&c.body, &c.params);
+    fn hide_own(&mut self, c: &Closure) -> Vec<(LocalId, Vec<usize>)> {
+        let free: HashSet<LocalId> = free_locals(&c.body, &c.params).into_iter().collect();
         let mut own = Vec::new();
         bound_in(&c.body, &mut own);
-        let mut hidden = Vec::new();
-        for l in own.into_iter().filter(|l| !free.contains(l)) {
-            for (k, d) in self.declared.iter_mut().enumerate() {
-                if d.remove(&l) {
-                    hidden.push((k, l));
-                }
-            }
-        }
-        hidden
+        own.into_iter().filter(|l| !free.contains(l)).map(|l| (l, self.declared.hide(l))).filter(|(_, ks)| !ks.is_empty()).collect()
     }
 
-    fn unhide(&mut self, hidden: Vec<(usize, LocalId)>) {
-        for (k, l) in hidden {
-            self.declared[k].insert(l);
+    fn unhide(&mut self, hidden: Vec<(LocalId, Vec<usize>)>) {
+        for (l, ks) in hidden {
+            self.declared.unhide(l, ks);
         }
     }
 
@@ -419,10 +409,8 @@ impl<'f> Fc<'f> {
     }
 
     fn closure_name(&self, l: LocalId) -> String {
-        let mut lets = Vec::new();
-        walk_closures(&self.f.body, &mut lets);
-        match lets.iter().find(|(x, _)| *x == l) {
-            Some((_, c)) => c.name.to_string(),
+        match self.all.get(&l) {
+            Some(c) => c.name.to_string(),
             None => "function value".into(),
         }
     }

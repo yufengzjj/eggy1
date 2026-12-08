@@ -7,7 +7,6 @@
 use super::lower::FREE;
 use super::*;
 use crate::error::Error;
-use std::collections::BTreeSet;
 
 /// Checks `p` as its stage requires: the first error, with the function it is in.
 pub fn lint(p: &Program) -> Result<(), Error> {
@@ -46,6 +45,7 @@ struct Lint<'p> {
     me: Option<FnId>,
     /// After `ownership`, where each local is read.
     reads: Reads,
+    free: std::cell::OnceCell<super::own::Free>,
 }
 
 type R = Result<(), String>;
@@ -166,7 +166,7 @@ impl<'p> Lint<'p> {
             Stage::Owned => Reads::of(f),
             _ => Reads::default(),
         };
-        Lint { p, f, me, reads }
+        Lint { p, f, me, reads, free: std::cell::OnceCell::new() }
     }
 }
 
@@ -580,17 +580,10 @@ impl Lint<'_> {
         defined.undo(mark);
         defined.floor = floor;
         body?;
-        if c.kind == ClosureKind::Copy {
-            let mut used = BTreeSet::new();
-            super::own::block_uses(&c.body, &mut used);
-            let mut bound = BTreeSet::new();
-            super::own::bound_in(&c.body, &mut bound);
-            let caps: BTreeSet<LocalId> = c.captures.iter().map(|(_, i)| *i).collect();
-            for l in &used {
-                if !caps.contains(l) && !bound.contains(l) && !c.params.contains(l) && c.handed != Some(*l) {
-                    return Err(format!("a function value reads {} of the run it is written in without copying it", self.name(*l)));
-                }
-            }
+        if c.kind == ClosureKind::Copy
+            && let Some(l) = self.free.get_or_init(|| super::own::Free::of(&self.f.body)).get(c).iter().find(|l| !c.captures.iter().any(|(_, i)| i == *l))
+        {
+            return Err(format!("a function value reads {} of the run it is written in without copying it", self.name(*l)));
         }
         if let Some(o) = &c.out {
             self.conv(o)?;
@@ -639,6 +632,9 @@ fn concrete_dict(d: &DictExpr) -> R {
 
 /// Whether `a` and `b` agree; before `mono` a variable past the signature's agrees with any type.
 fn agree(a: &Ty, b: &Ty, mono: bool) -> bool {
+    if a == b {
+        return true;
+    }
     if crate::interp::eval::stack_low() {
         return crate::interp::eval::on_new_stack(|| agree(a, b, mono));
     }
