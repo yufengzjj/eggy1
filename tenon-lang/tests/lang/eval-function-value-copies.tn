@@ -43,3 +43,17 @@
 # expect stderr: [12, 13] 10
 # expect stderr: [12, 14] 12
 # expect value: 12
+
+# ---
+# A closure passed to a def, which copies it, reads a function value and a list of the run and
+# binds a list of it; the closure inside reads them through it.
+(def @junction (apply step x) (step x))
+(def (ap g:num->num) (g 1))
+(def (apv g:num->num) h:num->num = g |> (h 1) + (h 2))
+(def (inc n:num) n + 1)
+(def (f n:num) h:num->num = inc |> l = (list.one n) |> s = (list.one 7) |> (print (apv (l = (list.concat l (list.one id)) |> (h id) + (ap ((h id) + (else 0 (list.index 0 s))))))) |> (print l) |> n)
+(f 5)
+
+# expect stderr: 23
+# expect stderr: [5]
+# expect value: 5

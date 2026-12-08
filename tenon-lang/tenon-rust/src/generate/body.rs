@@ -5,6 +5,7 @@ use tenon_lang::ir::*;
 use super::{R, Gen, Repr, Pass, CX_ARG};
 use super::types::{params_of, sum_of, word};
 use super::calls::{HostLast, short_name};
+use super::closures::Env;
 use super::uses::{Use, all_blocks, collect_uses, count_atoms, stmt_binds, walk_closures};
 
 /// What the code of one function needs while it is written.
@@ -33,6 +34,8 @@ pub(super) struct Fc<'f> {
     pub(super) bound_var: bool,
     /// `bound_var` where each closure of a step was made, by its address.
     pub(super) made_at: HashMap<usize, bool>,
+    /// What the function of each frozen closure takes of the run, by the local it is bound to.
+    pub(super) envs: HashMap<LocalId, Vec<Env>>,
 }
 
 /// The locals declared in the Rust blocks open, innermost last.
@@ -135,6 +138,7 @@ impl<'f> Fc<'f> {
             all: HashMap::new(),
             bound_var: false,
             made_at: HashMap::new(),
+            envs: HashMap::new(),
         };
         let mut lets = Vec::new();
         walk_closures(&f.body, &mut lets);
@@ -407,7 +411,7 @@ impl<'f> Fc<'f> {
                 if let Rhs::Closure(c) = r
                     && c.kind == ClosureKind::ByRef
                 {
-                    let e = self.by_ref(g, *l, c)?;
+                    let e = self.by_ref(g, *l, c, out)?;
                     let n = self.name(*l);
                     self.declared.insert(*l);
                     writeln!(out, "let {n} = {e};").unwrap();

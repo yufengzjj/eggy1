@@ -101,64 +101,120 @@ impl<'f> Fc<'f> {
     // Closures and applications.
 
     /// A closure of a function argument: a Rust closure borrowing the locals of this run, with
-    /// the maker of its function value where it is `Frozen`.
-    pub(super) fn by_ref(&mut self, g: &mut Gen, l: LocalId, c: &'f Closure) -> R<String> {
+    /// the maker of its function value where it is `Frozen`. A frozen one's body is written once,
+    /// as the function `b{l}` put in `out`, which both call on the variables it reads.
+    pub(super) fn by_ref(&mut self, g: &mut Gen, l: LocalId, c: &'f Closure, out: &mut String) -> R<String> {
         self.made_at.insert(std::ptr::from_ref(c) as usize, self.bound_var);
         let id = self.rule_id(c)?;
         let ty = self.f.local(l).ty.clone();
         let (pa, pr) = g.fn_parts(&ty)?;
         let params = self.closure_params(c);
-        let body = self.closure_body(g, c, &ty, "")?;
-        let call = format!("|cx: &Cx, {params}: {pa}| -> Result<{pr}, Error> {body}");
         if self.repr[l as usize] != Repr::Frozen {
-            return Ok(call);
+            let body = self.closure_body(g, c, &ty, "")?;
+            return Ok(format!("|cx: &Cx, {params}: {pa}| -> Result<{pr}, Error> {body}"));
         }
-        let (pre, fbody) = self.kept(g, c, &ty, false)?;
-        Ok(format!("rt::Frozen({:?}, {id}, {call}, || {{\n{pre}rt::FnVal::new({:?}, {id}, move |cx: &Cx, {params}: {pa}| -> Result<{pr}, Error> {fbody})\n}})", c.name, c.value_name))
+        let env = self.env_of(g, c)?;
+        let outer: Vec<Repr> = env.iter().map(|e| self.repr[e.l as usize]).collect();
+        for e in &env {
+            self.repr[e.l as usize] = e.inner();
+        }
+        let body = self.closure_body(g, c, &ty, "");
+        for (e, r) in env.iter().zip(outer) {
+            self.repr[e.l as usize] = r;
+        }
+        let body = body?;
+        let generics: Vec<&str> = env.iter().filter_map(|e| e.bound.as_deref()).collect();
+        let generics = match generics.is_empty() {
+            true => String::new(),
+            false => format!("<{}>", generics.join(", ")),
+        };
+        let decl: String = env.iter().map(|e| format!(", {}: {}", self.name(e.l), e.param)).collect();
+        writeln!(out, "fn b{l}{generics}(cx: &Cx, {params}: {pa}{decl}) -> Result<{pr}, Error> {body}").unwrap();
+        let args: String = env.iter().map(|e| format!(", {}", e.by_ref(&self.name(e.l)))).collect();
+        let call = format!("|cx: &Cx, x: {pa}| -> Result<{pr}, Error> {{ b{l}(cx, x{args}) }}");
+        let made = self.frozen_value(g, l, c, &env, &format!("{:?}", c.value_name), false)?;
+        self.envs.insert(l, env);
+        Ok(format!("rt::Frozen({:?}, {id}, {call}, || {made})", c.name))
     }
 
-    /// The function value of the function argument `c` of type `ty`: the copies of what it reads
-    /// made now (`pre`) and its body. `shared`: the variables it binds stay bound from one call
-    /// to the next (an argument a self tail call gives, which runs in the round that made it);
-    /// else each call starts from the copies.
-    pub(super) fn kept(&mut self, g: &mut Gen, c: &'f Closure, ty: &Ty, shared: bool) -> R<(String, String)> {
-        let free = free_locals(&c.body, &c.params);
-        let saved = self.repr.clone();
+    /// The variables the body of the frozen closure `c` reads or binds of the run around it, as
+    /// its function `b{l}` takes them.
+    fn env_of(&self, g: &mut Gen, c: &Closure) -> R<Vec<Env>> {
+        let mut ls = free_locals(&c.body, &c.params);
+        let free = ls.len();
+        bound_in(&c.body, &mut ls);
+        let mut seen: HashSet<LocalId> = c.params.iter().copied().chain(c.handed).collect();
+        let mut env = Vec::new();
+        for (k, l) in ls.into_iter().enumerate() {
+            if !self.declared.any(l) || !seen.insert(l) {
+                continue;
+            }
+            let n = self.name(l);
+            let ty = &self.f.local(l).ty;
+            let r = self.repr[l as usize];
+            let kind = match (ty, r) {
+                (Ty::Fn(..), Repr::FnRef) => EnvKind::Generic,
+                (Ty::Fn(..), Repr::FnVal) => EnvKind::FnVal,
+                (Ty::Fn(..), Repr::Frozen | Repr::FnArg) => EnvKind::Dyn,
+                (Ty::Fn(..), r) => return Err(format!("a frozen closure reading {n} held as {r:?}")),
+                (_, Repr::Cell) => EnvKind::Cell,
+                (_, Repr::RefCell) => EnvKind::RefCell,
+                (_, r) if k >= free => return Err(format!("a frozen closure binding {n} held as {r:?}")),
+                (t, _) if word(t) || *t == Ty::Nothing => EnvKind::Word,
+                _ => EnvKind::Ref,
+            };
+            let (param, bound) = match kind {
+                EnvKind::Generic | EnvKind::FnVal | EnvKind::Dyn => {
+                    let (a, b) = g.fn_parts(ty)?;
+                    match kind {
+                        EnvKind::Generic => (format!("&G{l}"), Some(format!("G{l}: rt::Func<{a}, {b}> + ?Sized"))),
+                        EnvKind::FnVal => (format!("&rt::FnVal<{a}, {b}>"), None),
+                        _ => (format!("&dyn rt::Func<{a}, {b}>"), None),
+                    }
+                }
+                EnvKind::Cell => (format!("&Cell<{}>", g.rty(ty)?), None),
+                EnvKind::RefCell => (format!("&RefCell<{}>", g.rty(ty)?), None),
+                EnvKind::Word => (g.rty(ty)?, None),
+                EnvKind::Ref => (format!("&{}", g.rty(ty)?), None),
+            };
+            env.push(Env { l, kind, outer: r, param, bound, fresh: k >= free });
+        }
+        Ok(env)
+    }
+
+    /// The function value of the frozen closure `c` bound to `l`, over copies of the variables
+    /// `env` made now. `shared`: the variables it binds stay bound from one call to the next (an
+    /// argument a self tail call gives, which runs in the round that made it); else each call
+    /// starts from the copies.
+    pub(super) fn frozen_value(&self, g: &mut Gen, l: LocalId, c: &Closure, env: &[Env], name: &str, shared: bool) -> R<String> {
+        let id = self.rule_id(c)?;
+        let (pa, pr) = g.fn_parts(&self.f.local(l).ty)?;
         let mut pre = String::new();
         let mut prelude = String::new();
-        for x in &free {
-            let n = self.name(*x);
-            let lt = self.f.local(*x).ty.clone();
-            match (&lt, self.repr[*x as usize]) {
-                (Ty::Fn(..), Repr::FnVal) => writeln!(pre, "let {n} = {n}.clone();").unwrap(),
-                (Ty::Fn(..), Repr::FnRef | Repr::Frozen | Repr::FnArg) => writeln!(pre, "let {n} = {n}.freeze();").unwrap(),
-                (Ty::Fn(..), r) => return Err(format!("a function value of {n} held as {r:?}")),
-                (_, Repr::Cell) if shared => writeln!(pre, "let {n} = Rc::new(Cell::new({n}.get()));").unwrap(),
-                (_, Repr::RefCell) if shared => writeln!(pre, "let {n} = Rc::new(RefCell::new({n}.borrow().clone()));").unwrap(),
-                (_, Repr::Cell) => {
+        let mut args = String::new();
+        for e in env {
+            let n = self.name(e.l);
+            let keep = shared && !e.fresh;
+            match e.kind {
+                EnvKind::Generic | EnvKind::Dyn => writeln!(pre, "let {n} = {n}.freeze();").unwrap(),
+                EnvKind::Cell if keep => writeln!(pre, "let {n} = Rc::new(Cell::new({n}.get()));").unwrap(),
+                EnvKind::RefCell if keep => writeln!(pre, "let {n} = Rc::new(RefCell::new({n}.borrow().clone()));").unwrap(),
+                EnvKind::Cell => {
                     writeln!(pre, "let {n} = {n}.get();").unwrap();
                     writeln!(prelude, "let {n} = Cell::new({n});").unwrap();
                 }
-                (_, Repr::RefCell) => {
+                EnvKind::RefCell => {
                     writeln!(pre, "let {n} = {n}.borrow().clone();").unwrap();
                     writeln!(prelude, "let {n} = RefCell::new({n}.clone());").unwrap();
                 }
                 _ => writeln!(pre, "let {n} = {n}.clone();").unwrap(),
             }
-            self.repr[*x as usize] = match (&lt, self.repr[*x as usize]) {
-                (Ty::Fn(..), _) => Repr::FnVal,
-                (_, r @ (Repr::Cell | Repr::RefCell)) => r,
-                _ => Repr::Plain,
-            };
+            match e.kind {
+                EnvKind::Word => write!(args, ", {n}").unwrap(),
+                _ => write!(args, ", &{n}").unwrap(),
+            }
         }
-        let at = self.bound_at(c);
-        let bound = std::mem::replace(&mut self.bound_var, at);
-        let hidden = self.hide_own(c);
-        let fbody = self.closure_body(g, c, ty, &prelude);
-        self.unhide(hidden);
-        self.bound_var = bound;
-        self.repr = saved;
-        Ok((pre, fbody?))
+        Ok(format!("{{\n{pre}rt::FnVal::new({name}, {id}, move |cx: &Cx, x: {pa}| -> Result<{pr}, Error> {{\n{prelude}b{l}(cx, x{args})\n}})\n}}"))
     }
 
     pub(super) fn closure_params(&self, c: &Closure) -> String {
@@ -412,6 +468,56 @@ impl<'f> Fc<'f> {
         match self.all.get(&l) {
             Some(c) => c.name.to_string(),
             None => "function value".into(),
+        }
+    }
+}
+
+/// A variable of the run that a frozen closure's function `b{l}` takes.
+pub(super) struct Env {
+    l: LocalId,
+    kind: EnvKind,
+    /// How the run holds it.
+    outer: Repr,
+    /// The Rust type of the parameter.
+    param: String,
+    /// The bound of its type parameter (`Generic`).
+    bound: Option<String>,
+    /// The body binds it before reading it, so a function value's calls start from a new one.
+    fresh: bool,
+}
+
+/// How `b{l}` takes a variable: a function parameter of the run by a type parameter of its own,
+/// a function value by reference, a closure of the run as `&dyn rt::Func`, a cell by reference, a
+/// number by value, any other value by reference.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EnvKind {
+    Generic,
+    FnVal,
+    Dyn,
+    Cell,
+    RefCell,
+    Word,
+    Ref,
+}
+
+impl Env {
+    fn inner(&self) -> Repr {
+        match self.kind {
+            EnvKind::Generic | EnvKind::FnVal | EnvKind::Dyn => Repr::FnRef,
+            EnvKind::Cell => Repr::Cell,
+            EnvKind::RefCell => Repr::RefCell,
+            EnvKind::Word => Repr::Plain,
+            EnvKind::Ref => Repr::Borrowed,
+        }
+    }
+
+    /// The argument the closure gives for it, `n` its name.
+    fn by_ref(&self, n: &str) -> String {
+        match (self.kind, self.outer) {
+            (EnvKind::Generic, _) | (EnvKind::Ref, Repr::Borrowed) => n.to_string(),
+            (EnvKind::Word, Repr::Borrowed) => format!("{n}.clone()"),
+            (EnvKind::Word, _) => n.to_string(),
+            _ => format!("&{n}"),
         }
     }
 }

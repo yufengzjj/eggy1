@@ -73,3 +73,36 @@ x = 1
 
 # expect stderr: 1
 # expect value: 1
+
+# ---
+# Closures nested 12 deep, each passed to a def that calls it or copies it, reading and binding a
+# variable of the run: each is compiled once, whatever the depth.
+(def @junction (apply step x) (step x))
+(def (ap g:num->num) (g 1))
+(def (apv g:num->num) h:num->num = g |> (h 1) + (h 2))
+(def (f n:num) c = n |> (print (ap (c = c + 1 |> id + c + (apv (c = c + 1 |> id + c + (ap (c = c + 1 |> id + c + (apv (c = c + 1 |> id + c + (ap (c = c + 1 |> id + c + (apv (c = c + 1 |> id + c + (ap (c = c + 1 |> id + c + (apv (c = c + 1 |> id + c + (ap (c = c + 1 |> id + c + (apv (c = c + 1 |> id + c + (ap (c = c + 1 |> id + c + (apv (c = c + 1 |> id + c))))))))))))))))))))))))) |> c)
+(f 5)
+
+# expect stderr: 3060
+# expect value: 6
+
+# ---
+# The same binding the variable before reading it: a copy binds its own.
+(def @junction (apply step x) (step x))
+(def (ap g:num->num) (g 1))
+(def (apv g:num->num) h:num->num = g |> (h 1) + (h 2))
+(def (f n:num) c = n |> (print (apv (c = id |> c + n + (apv (c = id |> c + n + (ap (c = id |> c + n + (apv (c = id |> c + n + (ap (c = id |> c + n + (apv (c = id |> c + n + (ap (c = id |> c + n + (apv (c = id |> c + n + (ap (c = id |> c + n + (apv (c = id |> c + n + (ap (c = id |> c + n + (apv (c = id |> c + n))))))))))))))))))))))))) |> c)
+(f 5)
+
+# expect stderr: 2395
+# expect value: 5
+
+# ---
+# The same in a function value, binding a variable of its own run.
+(def @junction (apply step x) (step x))
+(def (ap g:num->num) (g 1))
+(def (apv g:num->num) h:num->num = g |> (h 1) + (h 2))
+(def (f n:num) h:num->num = (k = id |> k = k + 1 |> id + k + (apv (k = k + 1 |> id + k + (ap (k = k + 1 |> id + k + (apv (k = k + 1 |> id + k + (ap (k = k + 1 |> id + k + (apv (k = k + 1 |> id + k + (ap (k = k + 1 |> id + k + (apv (k = k + 1 |> id + k + (ap (k = k + 1 |> id + k + (apv (k = k + 1 |> id + k + (ap (k = k + 1 |> id + k + (apv (k = k + 1 |> id + k))))))))))))))))))))))) |> (h n) + (h 1))
+(f 5)
+
+# expect value: 5368

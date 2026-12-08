@@ -243,12 +243,8 @@ impl<'f> Fc<'f> {
             Repr::FnRef | Repr::FnArg => Ok(format!("{n}.freeze()")),
             _ => {
                 let c = *self.all.get(&l).ok_or_else(|| format!("the function argument {n} held as {:?}", self.repr[l as usize]))?;
-                let ty = self.f.local(l).ty.clone();
-                let (pa, pr) = g.fn_parts(&ty)?;
-                let params = self.closure_params(c);
-                let id = self.rule_id(c)?;
-                let (pre, body) = self.kept(g, c, &ty, true)?;
-                Ok(format!("{{\n{pre}rt::FnVal::new({:?}, {id}, move |cx: &Cx, {params}: {pa}| -> Result<{pr}, Error> {body})\n}}", c.name))
+                let env = self.envs.get(&l).ok_or_else(|| format!("the function argument {n} held as {:?}", self.repr[l as usize]))?;
+                self.frozen_value(g, l, c, env, &format!("{:?}", c.name), true)
             }
         }
     }
