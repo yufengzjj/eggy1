@@ -195,7 +195,7 @@ pub(crate) enum Method {
     /// The method of `eq` or `show` that `@derive` makes, by each tag and the type it carries:
     /// it runs the implementation for that type, which `recipes` gives by the tag's place once
     /// the source is settled.
-    Derived { tags: Vec<(u32, Option<Ty>)>, recipes: OnceLock<Vec<Option<DictSrc>>> },
+    Derived { tags: Vec<(Sym, Option<Ty>)>, recipes: OnceLock<Vec<Option<DictSrc>>> },
 }
 
 impl ImplDef {
@@ -300,7 +300,7 @@ impl Dict {
             }
             Method::Derived { tags, recipes } => {
                 let recipes = recipes.get().expect("the recipes of a settled source");
-                let carried = |t: u32| {
+                let carried = |t: Sym| {
                     let k = tags.iter().position(|(id, _)| *id == t).expect("a tag of the sum");
                     recipes[k].as_ref().expect("a tag that carries a value").get(Some(&self.0.subs))
                 };
@@ -316,12 +316,12 @@ impl Dict {
                         (Value::Sum(s, Some(x)), Value::Sum(t, Some(y))) if s == t && m == 1 => carried(*s).le(env, x, y)?,
                         (Value::Sum(s, Some(x)), Value::Sum(t, Some(y))) if s == t => carried(*s).lt(env, x, y)?,
                         (Value::Sum(s, _), Value::Sum(t, _)) if s == t => m == 1,
-                        (Value::Sum(s, _), Value::Sum(t, _)) => super::sums::tag_name(*s) < super::sums::tag_name(*t),
+                        (Value::Sum(s, _), Value::Sum(t, _)) => s.as_str() < t.as_str(),
                         _ => false,
                     } as u64)),
                     _ => Ok(Value::Str(Rc::new(match last.get() {
-                        Value::Sum(t, None) => super::sums::tag_name(*t).to_string(),
-                        Value::Sum(t, Some(v)) => format!("({} {})", super::sums::tag_name(*t), carried(*t).show(env, v)?),
+                        Value::Sum(t, None) => t.to_string(),
+                        Value::Sum(t, Some(v)) => format!("({t} {})", carried(*t).show(env, v)?),
                         v => unreachable!("a derived show of a sum, not {}", super::builtins::shown(v)),
                     }
                     .into()))),
@@ -789,9 +789,9 @@ fn pattern(t: &Ty) -> String {
         t if t.is_list() => "[a]".into(),
         Ty::Foreign(e, ts) if !ts.is_empty() => format!("({} {})", e.name(), letters(ts.len())),
         Ty::Sum(s) | Ty::Rec(s) => match &s.hint.0 {
-            Some(h) if super::sums::is_postfix(&h.0) => "a?".into(),
-            Some(h) if h.1.is_empty() => super::sums::shown_alias(&h.0),
-            Some(h) => format!("({} {})", super::sums::shown_alias(&h.0), letters(h.1.len())),
+            Some(h) if super::sums::is_postfix_alias(h.0) => "a?".into(),
+            Some(h) if h.1.is_empty() => super::sums::shown_alias(h.0),
+            Some(h) => format!("({} {})", super::sums::shown_alias(h.0), letters(h.1.len())),
             None => t.to_string(),
         },
         t => t.to_string(),
@@ -1200,7 +1200,7 @@ pub(crate) fn impl_item(item: &str, toks: Option<&[Tok<'_>]>, defs: &super::defs
     let module = match &head {
         Ty::Foreign(e, ts) if distinct(ts) => e.ty().module,
         Ty::Sum(s) | Ty::Rec(s) => match &s.hint.0 {
-            Some(h) if distinct(&h.1) => Sym::of(super::names::split(&h.0).0),
+            Some(h) if distinct(&h.1) => h.0.module,
             _ => return Err(bad()),
         },
         _ => return Err(bad()),
@@ -1386,7 +1386,7 @@ pub(crate) fn method_sig(full: &str) -> Option<&'static Sig> {
 /// type `head` (its letters `letters`) whose tags carry `tags` (the alias itself where it refers
 /// to itself): by the tag, then by the implementations for the types they carry. An alias of
 /// the same type with an implementation `@derive` made has that one; none is made again.
-pub(crate) fn derive(w: &str, alias: &str, head: &Ty, letters: &[char], tags: Vec<(u32, Option<Ty>)>) -> Result<Option<Arc<ImplDef>>, String> {
+pub(crate) fn derive(w: &str, alias: &str, head: &Ty, letters: &[char], tags: Vec<(Sym, Option<Ty>)>) -> Result<Option<Arc<ImplDef>>, String> {
     let tr = match lookup(Sym::of(w))? {
         Some(t) => t,
         None => {

@@ -11,7 +11,7 @@ use super::types::Ty;
 use super::value::Obj;
 use std::any::{Any, TypeId};
 use std::cell::{Cell, RefCell};
-use super::sym::Name;
+use super::sym::{Name, Sym};
 use std::rc::Rc;
 
 pub(crate) type Steps = Result<Value, Error>;
@@ -231,8 +231,8 @@ pub enum Value {
     Obj(Obj),
     Fn(Closure),
     Tuple(Rc<Vec<Value>>),
-    /// A value of a sum: its tag (`sums::tag_id`) and the value it carries.
-    Sum(u32, Option<Rc<Value>>),
+    /// A value of a sum: its tag and the value it carries.
+    Sum(Sym, Option<Rc<Value>>),
     /// The value of `Ty::Nothing`: what a branch of a tag without a value starts on, and the
     /// places of arguments a call does not evaluate.
     Nothing,
@@ -267,9 +267,9 @@ impl Value {
     }
 
     /// The name of its tag, where it is a value of a sum.
-    pub fn tag_name(&self) -> Option<std::sync::Arc<str>> {
+    pub fn tag_name(&self) -> Option<Sym> {
         match self {
-            Value::Sum(t, _) => Some(super::sums::tag_name(*t)),
+            Value::Sum(t, _) => Some(*t),
             _ => None,
         }
     }

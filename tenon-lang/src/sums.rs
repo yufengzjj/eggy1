@@ -6,12 +6,11 @@ use super::ast::{Fun, Holds, Pipe, Slot};
 use super::builtins::{Builtin, Impl};
 use super::defs::Defs;
 use super::eval::{Last, Value};
-use super::hash::FastMap;
 use super::sym::{Fresh, Full, Name, Sym};
 use super::syntax::{Node, Syn};
 use super::types::{Hint, Param, Rep, Sig, Sum, Ty};
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// An alias `(type (NAME a ...) <...>)`: its type, `Ty::Sum` or `Ty::Rec`, its parameters the
 /// type variables in order, and its tags in the order of the sum.
@@ -92,7 +91,7 @@ fn shift(t: &Ty, by: u32) -> Ty {
 /// full name of that function: the alias its hint names, else one of the same structure.
 pub fn defaulted(t: &Ty) -> Option<(Ty, Full)> {
     let Ty::Sum(s) = t else { return None };
-    let named = s.hint.0.as_ref().and_then(|h| Full::find(&h.0));
+    let named = s.hint.0.as_ref().map(|h| h.0);
     super::names::with(|sp| {
         let with_default = |a: &&Arc<Alias>| a.default.is_some() && a.params.len() == 1;
         let hinted = named.and_then(|n| sp.aliases.get(&n)).filter(with_default);
@@ -182,8 +181,8 @@ pub fn lookup(w: &str) -> Result<Option<Arc<Alias>>, String> {
 }
 
 /// How the alias of full name `f` is written here.
-pub fn shown_alias(f: &str) -> String {
-    super::names::with(|s| s.shown_type(Full::of_text(f)))
+pub fn shown_alias(f: Full) -> String {
+    super::names::with(|s| s.shown_type(f))
 }
 
 /// The constructor of the tag of full name `f`.
@@ -196,42 +195,14 @@ fn tag_of(f: Full) -> Option<(Arc<Alias>, usize)> {
     super::names::with(|s| s.tags.get(&f).cloned())
 }
 
-struct Tags {
-    names: Vec<Arc<str>>,
-    ids: FastMap<Arc<str>, u32>,
-}
-
-static TAGS: Mutex<Option<Tags>> = Mutex::new(None);
-
-/// The number of the tag name `n` in this process, which values hold.
-pub fn tag_id(n: &str) -> u32 {
-    let mut t = TAGS.lock().unwrap();
-    let t = t.get_or_insert_with(|| Tags { names: Vec::new(), ids: FastMap::default() });
-    if let Some(k) = t.ids.get(n) {
-        return *k;
-    }
-    let k = t.names.len() as u32;
-    let n: Arc<str> = n.into();
-    t.names.push(n.clone());
-    t.ids.insert(n, k);
-    k
-}
-
-/// The tag name of number `k`.
-pub fn tag_name(k: u32) -> Arc<str> {
-    TAGS.lock().unwrap().as_ref().expect("a tag made").names[k as usize].clone()
-}
-
 /// The alias marked `@postfix`, which `X?` writes and prints: its full name and short name, its
 /// tag that carries the value and the one that carries none, and the place of the first among
 /// the sorted tags. A registered source declares it; it is read before any signature, which may
 /// write `X?`.
 pub struct Postfix {
-    pub full: Arc<str>,
     pub alias: Full,
-    pub name: String,
-    pub value: Arc<str>,
-    pub empty: Arc<str>,
+    pub value: Sym,
+    pub empty: Sym,
     pub value_at: usize,
 }
 
@@ -253,7 +224,7 @@ pub(crate) fn read_postfix() -> &'static Result<Option<Postfix>, String> {
                         return Ok(None);
                     }
                     if let Some(o) = &found {
-                        return Err(format!("@postfix is declared on {} and on {}: one type has it", o.name, t.name));
+                        return Err(format!("@postfix is declared on {} and on {}: one type has it", o.alias.name, t.name));
                     }
                     postfix_of(&t, module).map(Some)
                 };
@@ -265,11 +236,6 @@ pub(crate) fn read_postfix() -> &'static Result<Option<Postfix>, String> {
         Ok(found)
     });
     &P
-}
-
-/// Whether `full` is the full name of the `@postfix` alias.
-pub(crate) fn is_postfix(full: &str) -> bool {
-    postfix().is_some_and(|p| *p.full == *full)
 }
 
 /// Whether the alias of full name `f` is the `@postfix` one.
@@ -299,16 +265,16 @@ fn postfix_of(t: &super::reader::TypeItem, module: &str) -> Result<Postfix, Stri
         [(_, Some(Ty::Var(0))), (_, None)] => 0,
         _ => return Err(bad()),
     };
-    Ok(Postfix { full: super::names::full_text(module, name).into(), alias: Full::new(Sym::of(module), Sym::of(name)), name: name.clone(), value: tags[value_at].0.clone(), empty: tags[1 - value_at].0.clone(), value_at })
+    Ok(Postfix { alias: Full::new(Sym::of(module), Sym::of(name)), value: tags[value_at].0, empty: tags[1 - value_at].0, value_at })
 }
 
-/// The tags of the `@postfix` alias in this process: the one that carries nothing, and the one
-/// that carries the value.
+/// The tags of the `@postfix` alias: the one that carries nothing, and the one that carries the
+/// value.
 #[inline]
-pub fn opt_ids() -> (u32, u32) {
-    static IDS: std::sync::LazyLock<(u32, u32)> = std::sync::LazyLock::new(|| {
+pub fn opt_ids() -> (Sym, Sym) {
+    static IDS: std::sync::LazyLock<(Sym, Sym)> = std::sync::LazyLock::new(|| {
         let p = postfix().expect("a value of X? is of a type @postfix");
-        (tag_id(&p.empty), tag_id(&p.value))
+        (p.empty, p.value)
     });
     *IDS
 }
@@ -370,22 +336,22 @@ pub(crate) fn item(item: &str, defs: &Defs, registered: bool) -> Result<Vec<Arc<
     match postfix() {
         _ if !marked => {}
         Some(p) if registered && p.alias == full => {}
-        Some(p) => return Err(format!("@postfix is declared on {} and on {name}: one type has it", p.name)),
+        Some(p) => return Err(format!("@postfix is declared on {} and on {name}: one type has it", p.alias.name)),
         None => return Err(format!("{name}: @postfix is declared by a registered source")),
     }
     let vars: Arc<[Ty]> = (0..letters.len() as u32).map(Ty::Var).collect();
-    let sum = Sum { tags: sum.tags.clone(), hint: Hint(Some(Arc::new((full.to_string().into(), vars)))) };
+    let sum = Sum { tags: sum.tags.clone(), hint: Hint(Some(Arc::new((full, vars)))) };
     let ty = if recursive { Ty::Rec(Arc::new(sum.clone())) } else { Ty::Sum(Arc::new(sum.clone())) };
     if recursive && !inhabited(&Ty::Sum(Arc::new(sum.clone())), 0) {
         return Err(format!("{name} has no finite value: some tag must carry no {name}"));
     }
     let mut tags = Vec::with_capacity(sum.tags.len());
     let mut derived = Vec::with_capacity(sum.tags.len());
-    for (t, c) in sum.tags.iter() {
+    for &(t, ref c) in sum.tags.iter() {
         if c.as_ref().is_some_and(Ty::has_fn) {
             return Err(format!("tag {t} carries a function, which a tag does not carry yet: {}", super::source::shown(item)));
         }
-        let tag = Sym::of(t);
+        let tag = t;
         let tag_full = Full::new(own, tag);
         if super::names::with(|s| s.has(own, tag)) {
             let kind = match () {
@@ -402,7 +368,7 @@ pub(crate) fn item(item: &str, defs: &Defs, registered: bool) -> Result<Vec<Arc<
             false => c.clone(),
         });
         let sig = Sig { name: tag, module: own, params: Vec::new(), last: carries.clone().map(|ty| Param { name: Sym::of_static("v"), ty, rep: Rep::One, tail: false, literal: false }), result: ty.clone(), pure: true, doc: format!("The tag {t} of {written}."), wheres: Vec::new(), settles: Default::default() };
-        let id = tag_id(t);
+        let id = tag;
         let some = carries.is_some();
         let key = format!("tag {t} {sig:?}");
         let ctor = super::builtins::made(key, sig, || match some {
@@ -439,7 +405,7 @@ pub enum Form {
 /// whether its argument starts with the binding the pattern makes.
 #[derive(Debug)]
 pub struct Branch {
-    pub tag: Option<u32>,
+    pub tag: Option<Sym>,
     pub form: Form,
     pub pat: String,
     pub binds: bool,
@@ -620,7 +586,7 @@ impl<'a> super::elab::Elab<'a> {
         }
         let Some((_, alias, _)) = pats.iter().find_map(|p| p.tag.clone()) else { return Err(whole()) };
         let sum = alias.ty.sum().expect("an alias names a sum");
-        let names: Vec<&str> = sum.tags.iter().map(|(n, _)| &**n).collect();
+        let names: Vec<Sym> = sum.tags.iter().map(|(n, _)| *n).collect();
         let mut seen: Vec<usize> = Vec::new();
         for (k, p) in pats.iter().enumerate() {
             let Some((_, a, i)) = &p.tag else {
@@ -630,9 +596,9 @@ impl<'a> super::elab::Elab<'a> {
                 continue;
             };
             let t = &a.tags[*i].name;
-            let at = names.iter().position(|n| *t == *n);
+            let at = names.iter().position(|n| t == n);
             let Some(at) = at.filter(|_| a.ty == alias.ty) else {
-                return Err(format!("case takes {}; {t} is not one of its tags: {}", alias.shown(), names.join(" ")));
+                return Err(format!("case takes {}; {t} is not one of its tags: {}", alias.shown(), names.iter().map(|n| n.as_str()).collect::<Vec<_>>().join(" ")));
             };
             if seen.contains(&at) {
                 return Err(format!("case has two branches for {t}"));
@@ -643,7 +609,7 @@ impl<'a> super::elab::Elab<'a> {
             }
         }
         let default = pats.last().is_some_and(|p| p.tag.is_none());
-        let missing: Vec<&str> = names.iter().enumerate().filter(|(i, _)| !seen.contains(i)).map(|(_, n)| *n).collect();
+        let missing: Vec<&str> = names.iter().enumerate().filter(|(i, _)| !seen.contains(i)).map(|(_, n)| n.as_str()).collect();
         if !default && let Some(first) = missing.first() {
             return Err(format!("case on {} has no branch for {}: write {first} BODY, or _ BODY", alias.shown(), missing.join(" and ")));
         }
@@ -696,7 +662,7 @@ impl<'a> super::elab::Elab<'a> {
             self.fns.truncate(fns);
             let name = p.tag.as_ref().map_or(Sym::of_static("_"), |(_, a, i)| a.tags[*i].name);
             params.push(Param { name, ty: on.map_or(r.clone(), |t| Ty::func(t, r.clone())), rep: Rep::One, tail: false, literal: false });
-            shape.push((p.tag.as_ref().map(|(_, a, i)| super::sums::tag_id(&a.tags[*i].name)), form, p.text.clone(), binds));
+            shape.push((p.tag.as_ref().map(|(_, a, i)| a.tags[*i].name), form, p.text.clone(), binds));
             out.push(body);
         }
         let nothing_at: Vec<bool> = out.iter().map(|b| super::eval::step_kind(b) == super::eval::StepKind::Nothing).collect();

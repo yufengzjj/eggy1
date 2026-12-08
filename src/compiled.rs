@@ -29,7 +29,7 @@ pub fn settings(cli: &Cli, expr: &str) -> Option<Settings> {
 /// Runs the compiled program with `settings`: its text, and whether a step was skipped past the
 /// time limit.
 pub fn run(settings: &Settings) -> Result<(String, bool), String> {
-    crate::builtin_passes::begin(command::global(TIME_LIMIT));
+    crate::builtin_passes::begin(command::global(crate::builtin_passes::time_limit()));
     match tenon_lang::rt::run(&tenon_lang::Options::default(), |cx| command::run_with(cx, settings)) {
         Ok(Some(t)) => Ok((t, skips() > 0)),
         Ok(None) => Err("the program gave no text".into()),

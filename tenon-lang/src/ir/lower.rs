@@ -1384,9 +1384,9 @@ impl<'a, 'c> Fb<'a, 'c> {
             let call = MethodCall { tr, method: b.name, index: *m, dict, types, params, result: sig.result.clone(), args: vals, last };
             return Ok(self.let_(result, Rhs::Method(call), span));
         }
-        if let Some((name, id)) = tag_of_ctor(b) {
+        if let Some(name) = tag_of_ctor(b) {
             let result = plain_ty(&args.cell).unwrap_or(result);
-            return Ok(self.let_(result, Rhs::Tag(TagMake { name, id, value: last }), span));
+            return Ok(self.let_(result, Rhs::Tag(TagMake { name, value: last }), span));
         }
         let call = BuiltinCall { callee: self.lw.callee(b), types, dicts, args: vals, last, tail };
         match sig.gives_nothing() {
@@ -1573,11 +1573,11 @@ impl<'a, 'c> Fb<'a, 'c> {
         let mut arms = Vec::new();
         let mut result: Option<Ty> = None;
         for (i, br) in c.branches.iter().enumerate() {
-            let tag = br.tag.map(|t| (Sym::of(&crate::sums::tag_name(t)), t));
+            let tag = br.tag;
             let (bind, x) = match br.form {
                 crate::sums::Form::Carried => {
-                    let name = tag.map_or_else(|| Sym::of_static(""), |t| t.0);
-                    let ct = sum.tag(&name).flatten().map(|t| unfold(t, &st)).ok_or_else(|| format!("tag {name} carries no value"))?;
+                    let name = tag.unwrap_or_default();
+                    let ct = sum.tag(name).flatten().map(|t| unfold(t, &st)).ok_or_else(|| format!("tag {name} carries no value"))?;
                     let l = self.local(Sym::of_fmt(format_args!("#{name}")), ct, LocalKind::Temp);
                     (Some(l), Atom::Local(l))
                 }
@@ -2414,7 +2414,7 @@ pub fn extern_methods(full: Full, m: usize) -> Vec<(Full, Ty)> {
 /// `None` where no installed source declares one.
 pub fn opt_tags() -> Option<[(Sym, bool); 2]> {
     let p = crate::sums::postfix()?;
-    let (v, e) = ((Sym::of(&p.value), true), (Sym::of(&p.empty), false));
+    let (v, e) = ((p.value, true), (p.empty, false));
     Some(match p.value_at {
         0 => [v, e],
         _ => [e, v],
@@ -2457,9 +2457,9 @@ pub fn callee(b: &crate::builtins::Builtin) -> Callee {
 }
 
 /// The tag `b` makes a value of, where it is a tag's constructor.
-fn tag_of_ctor(b: &BuiltinRef) -> Option<(Sym, u32)> {
+fn tag_of_ctor(b: &BuiltinRef) -> Option<Sym> {
     let c = crate::sums::ctor_of(Full::new(b.module, b.name))?;
-    (c == *b).then(|| (b.name, crate::sums::tag_id(&b.name)))
+    (c == *b).then_some(b.name)
 }
 
 /// The type the check gives the node of `cell` where it is fed as it is: through a junction or

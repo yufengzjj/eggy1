@@ -194,9 +194,15 @@ thread_local! {
 /// The full name of the variable that holds the time limit, in ms of `clock`.
 pub const TIME_LIMIT: &str = "mba.time_limit";
 
+/// `TIME_LIMIT` interned.
+pub(crate) fn time_limit() -> tenon_lang::Full {
+    static FULL: LazyLock<tenon_lang::Full> = LazyLock::new(|| tenon_lang::Full::of_text(TIME_LIMIT));
+    *FULL
+}
+
 /// Starts a program on this thread (`on_start`).
 fn start(s: &Start) {
-    begin(s.global(TIME_LIMIT));
+    begin(s.global(time_limit()));
 }
 
 /// Starts a program on this thread whose time limit `time_limit` holds: no egglog round timed

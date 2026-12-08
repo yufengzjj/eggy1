@@ -56,14 +56,14 @@ fn to_py(py: Python<'_>, v: &Value, t: Option<&Ty>) -> PyResult<Py<PyAny>> {
             let ts = t.and_then(Ty::positions);
             PyTuple::new(py, vs.iter().enumerate().map(|(i, x)| to_py(py, x, ts.and_then(|ts| ts.get(i)))).collect::<PyResult<Vec<_>>>()?)?.into_any().unbind()
         }
-        Value::Sum(_, carried) => {
-            let tag = v.tag_name().expect("a value of a sum has a tag");
+        Value::Sum(tag, carried) => {
+            let tag = *tag;
             match carried {
-                None if Some(&tag) == Value::none().tag_name().as_ref() => py.None(),
-                Some(x) if Some(&tag) == Value::some(Value::Nothing).tag_name().as_ref() => to_py(py, x, t.and_then(Ty::opt_of))?,
+                None if Some(tag) == Value::none().tag_name() => py.None(),
+                Some(x) if Some(tag) == Value::some(Value::Nothing).tag_name() => to_py(py, x, t.and_then(Ty::opt_of))?,
                 _ => {
                     let ty = match t {
-                        Some(Ty::Sum(s)) => s.tag(&tag).flatten(),
+                        Some(Ty::Sum(s)) => s.tag(tag).flatten(),
                         _ => None,
                     };
                     let value = carried.as_deref().map(|x| to_py(py, x, ty)).transpose()?;

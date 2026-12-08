@@ -324,8 +324,8 @@ pub struct Case {
 
 #[derive(Clone, Debug)]
 pub struct Arm {
-    /// The tag's name and number; `None` for `_`.
-    pub tag: Option<(Sym, u32)>,
+    /// The tag; `None` for `_`.
+    pub tag: Option<Sym>,
     /// The local the arm starts on: the value the tag carries, nothing, or the whole value.
     pub bind: Option<LocalId>,
     pub form: Form,
@@ -342,7 +342,6 @@ pub enum Form {
 #[derive(Clone, Debug)]
 pub struct TagMake {
     pub name: Sym,
-    pub id: u32,
     pub value: Option<Atom>,
 }
 

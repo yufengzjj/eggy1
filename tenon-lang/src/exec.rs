@@ -169,15 +169,15 @@ pub(crate) fn literals(p: &Compiled) -> Result<Rc<[Value]>, Error> {
     }
     let env = Run::new(p, super::run::DEFAULT_MAX_DEPTH, Rc::from([]));
     ls.iter()
-        .map(|l| convert(&env, l.callee, &l.text).unwrap_or_else(|| Err(Error::new(format!("{} has no code to convert {}", l.callee, crate::lexer::quoted(&l.text))))))
+        .map(|l| convert(&env, l.callee, l.text.clone()).unwrap_or_else(|| Err(Error::new(format!("{} has no code to convert {}", l.callee, crate::lexer::quoted(&l.text))))))
         .collect()
 }
 
 /// The value the function `callee` converts the literal `text` to; `None` where its code is not
 /// installed.
-fn convert(env: &Run, callee: super::sym::Full, text: &str) -> Option<Result<Value, Error>> {
+fn convert(env: &Run, callee: super::sym::Full, text: Arc<str>) -> Option<Result<Value, Error>> {
     match super::builtins::builtin(callee).map(|b| b.imp.clone()) {
-        Some(super::builtins::Impl::Native(f)) => Some(f.call(&Call::of_ir(&NoFns, &[], env), Last::Own(Value::Str(Rc::new(text.into()))))),
+        Some(super::builtins::Impl::Native(f)) => Some(f.call(&Call::of_ir(&NoFns, &[], env), Last::Own(Value::Str(Rc::new(text))))),
         _ => None,
     }
 }
@@ -185,7 +185,7 @@ fn convert(env: &Run, callee: super::sym::Full, text: &str) -> Option<Result<Val
 /// `convert` while a program is read, so that a literal the function refuses is an error there.
 pub(crate) fn convert_now(callee: super::sym::Full, text: &str) -> Option<Result<Value, Error>> {
     let p = Compiled::default();
-    convert(&Run::new(&p, super::run::DEFAULT_MAX_DEPTH, Rc::from([])), callee, text)
+    convert(&Run::new(&p, super::run::DEFAULT_MAX_DEPTH, Rc::from([])), callee, text.into())
 }
 
 /// The method `m` of the implementation `imp`, a `def`, on the values `vals` (function values
@@ -1160,7 +1160,7 @@ pub(crate) struct CopyCode {
 /// A conversion of a value.
 pub(crate) enum ConvCode {
     Fn(Target, Dicts),
-    Tag(u32),
+    Tag(super::sym::Sym),
     Native(NativeFn, bool, Dicts),
 }
 
@@ -1990,7 +1990,7 @@ impl<'f> Cc<'f> {
             Rhs::Method(m) => self.method(m, fused, here)?,
             Rhs::Case(c) => self.case(c, fused, here)?,
             Rhs::Tag(t) => {
-                let id = t.id;
+                let id = t.name;
                 match &t.value {
                     None => Ex::V(Box::new(move |_| Ok(Value::Sum(id, None)))),
                     Some(a) => {
@@ -2226,7 +2226,7 @@ impl<'f> Cc<'f> {
 
     fn case(&mut self, c: &'f ir::Case, fused: &mut Vec<(LocalId, Ex)>, here: Here) -> R<Ex> {
         let on = self.operand(&c.on, fused, here)?.e();
-        let mut arms: Vec<(Option<u32>, Form, Option<At>, BlockCode)> = Vec::new();
+        let mut arms: Vec<(Option<super::sym::Sym>, Form, Option<At>, BlockCode)> = Vec::new();
         let before = self.bound;
         let mut after = before;
         for a in &c.arms {
@@ -2237,7 +2237,7 @@ impl<'f> Cc<'f> {
             };
             let body = self.block(&a.body)?;
             after |= self.bound;
-            arms.push((a.tag.as_ref().map(|t| t.1), a.form, bind, body));
+            arms.push((a.tag, a.form, bind, body));
         }
         self.bound = after;
         Ok(Ex::V(Box::new(move |cx| {
@@ -2562,7 +2562,7 @@ impl<'f> Cc<'f> {
                     Impl::Native(f) => ConvCode::Native(f.clone(), b.constrained, self.dicts(dicts)?),
                     _ => return Err(format!("the conversion {} runs in place", callee.name)),
                 },
-                None => ConvCode::Tag(super::sums::tag_id(&callee.name.name)),
+                None => ConvCode::Tag(callee.name.name),
             },
         })
     }

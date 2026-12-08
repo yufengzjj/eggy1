@@ -371,7 +371,7 @@ impl Lint<'_> {
             return Ok(());
         }
         let s = t.sum().ok_or_else(|| format!("tag {} of {}", m.name, super::dump::ty_text(t)))?;
-        match (s.tag(&m.name), &m.value) {
+        match (s.tag(m.name), &m.value) {
             (None, _) => Err(format!("tag {} of {}, which lacks it", m.name, super::dump::ty_text(t))),
             (Some(Some(c)), Some(v)) => self.same(&self.atom_ty(v), &super::lower::unfold(c, t)).map_err(|e| format!("tag {}: {e}", m.name)),
             (Some(None), None) => Ok(()),

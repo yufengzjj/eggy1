@@ -906,14 +906,14 @@ fn fits(s: &Shape, t: &Ty) -> bool {
 
 /// What a library's `on_start` is given: the global variables of the program starting, those
 /// of code compiled to Rust where it is that program.
-pub struct Start(Option<&'static [(&'static str, Global)]>);
+pub struct Start(Option<&'static [(Full, Global)]>);
 
 impl Start {
     /// The global variable of full name `full` where the program defines it; of a compiled
     /// program, one whose type holds no function value.
-    pub fn global(&self, full: &str) -> Option<Global> {
+    pub fn global(&self, full: Full) -> Option<Global> {
         match self.0 {
-            None => Full::find(full).and_then(super::vars::position).filter(|i| super::vars::is_defined(*i)).map(|i| Global(GlobalAt::Var(i))),
+            None => super::vars::position(full).filter(|i| super::vars::is_defined(*i)).map(|i| Global(GlobalAt::Var(i))),
             Some(gs) => gs.iter().find(|(n, _)| *n == full).map(|(_, g)| *g),
         }
     }
@@ -1004,9 +1004,14 @@ pub(crate) fn start() {
     }
 }
 
+/// Whether a library installed has an `on_start`.
+pub(crate) fn starts() -> bool {
+    INSTALLED.get().is_some_and(|r| !r.starts.is_empty())
+}
+
 /// Runs the `on_start` of each library installed, as a program compiled to Rust whose global
 /// variables hosts read are `globals` starts.
-pub(crate) fn start_compiled(globals: &'static [(&'static str, Global)]) {
+pub(crate) fn start_compiled(globals: &'static [(Full, Global)]) {
     if let Some(r) = INSTALLED.get() {
         for f in &r.starts {
             f(&Start(Some(globals)));

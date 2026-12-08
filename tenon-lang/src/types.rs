@@ -182,14 +182,14 @@ pub enum Ty {
 /// it is written by.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sum {
-    pub tags: Arc<[(Arc<str>, Option<Ty>)]>,
+    pub tags: Arc<[(Sym, Option<Ty>)]>,
     pub hint: Hint,
 }
 
 /// The alias a type came from and its arguments, which it is printed by; types are equal
 /// whatever their hints.
 #[derive(Clone, Debug, Default)]
-pub struct Hint(pub Option<Arc<(Arc<str>, Arc<[Ty]>)>>);
+pub struct Hint(pub Option<Arc<(Full, Arc<[Ty]>)>>);
 
 impl PartialEq for Hint {
     fn eq(&self, _: &Hint) -> bool {
@@ -207,14 +207,14 @@ impl Sum {
 
     /// The sum with `f` on the types its tags carry (`false`) and on its hint's arguments (`true`).
     pub fn map(&self, f: &mut dyn FnMut(&Ty, bool) -> Ty) -> Sum {
-        let tags = self.tags.iter().map(|(n, t)| (n.clone(), t.as_ref().map(|t| f(t, false)))).collect();
-        let hint = Hint(self.hint.0.as_ref().map(|h| Arc::new((h.0.clone(), h.1.iter().map(|t| f(t, true)).collect()))));
+        let tags = self.tags.iter().map(|(n, t)| (*n, t.as_ref().map(|t| f(t, false)))).collect();
+        let hint = Hint(self.hint.0.as_ref().map(|h| Arc::new((h.0, h.1.iter().map(|t| f(t, true)).collect()))));
         Sum { tags, hint }
     }
 
     /// The type a tag carries: `None` for a tag it lacks, `Some(None)` for one without a value.
-    pub fn tag(&self, n: &str) -> Option<Option<&Ty>> {
-        self.tags.iter().find(|(t, _)| &**t == n).map(|(_, t)| t.as_ref())
+    pub fn tag(&self, n: Sym) -> Option<Option<&Ty>> {
+        self.tags.iter().find(|(t, _)| *t == n).map(|(_, t)| t.as_ref())
     }
 
     /// The type of the value where the sum has the structure of the `@postfix` alias, as
@@ -254,11 +254,11 @@ impl Ty {
     /// `t?`: the `@postfix` alias of `t`, where an installed source declares one.
     pub(crate) fn opt(t: Ty) -> Result<Ty, String> {
         let p = super::sums::postfix().ok_or_else(super::sums::no_postfix)?;
-        let tags: Arc<[(Arc<str>, Option<Ty>)]> = match p.value_at {
-            0 => Arc::new([(p.value.clone(), Some(t.clone())), (p.empty.clone(), None)]),
-            _ => Arc::new([(p.empty.clone(), None), (p.value.clone(), Some(t.clone()))]),
+        let tags: Arc<[(Sym, Option<Ty>)]> = match p.value_at {
+            0 => Arc::new([(p.value, Some(t.clone())), (p.empty, None)]),
+            _ => Arc::new([(p.empty, None), (p.value, Some(t.clone()))]),
         };
-        Ok(Ty::Sum(Arc::new(Sum { tags, hint: Hint(Some(Arc::new((p.full.clone(), Arc::new([t]))))) })))
+        Ok(Ty::Sum(Arc::new(Sum { tags, hint: Hint(Some(Arc::new((p.alias, Arc::new([t]))))) })))
     }
 
     pub(crate) fn func(a: Ty, b: Ty) -> Ty {
@@ -538,12 +538,12 @@ impl Ty {
                 format!("({} {})", e.name(), args.join(" "))
             }
             Ty::Sum(s) | Ty::Rec(s) => match &s.hint.0 {
-                Some(h) if super::sums::is_postfix(&h.0) && matches!(h.1[0], Ty::Fn(..)) => format!("({})?", h.1[0].shown(names)),
-                Some(h) if super::sums::is_postfix(&h.0) => format!("{}?", h.1[0].shown(names)),
-                Some(h) if h.1.is_empty() => super::sums::shown_alias(&h.0),
+                Some(h) if super::sums::is_postfix_alias(h.0) && matches!(h.1[0], Ty::Fn(..)) => format!("({})?", h.1[0].shown(names)),
+                Some(h) if super::sums::is_postfix_alias(h.0) => format!("{}?", h.1[0].shown(names)),
+                Some(h) if h.1.is_empty() => super::sums::shown_alias(h.0),
                 Some(h) => {
                     let args: Vec<String> = h.1.iter().map(|t| if matches!(t, Ty::Fn(..)) { format!("({})", t.shown(names)) } else { t.shown(names) }).collect();
-                    format!("({} {})", super::sums::shown_alias(&h.0), args.join(" "))
+                    format!("({} {})", super::sums::shown_alias(h.0), args.join(" "))
                 }
                 None => {
                     let tags: Vec<String> = s.tags.iter().map(|(n, t)| t.as_ref().map_or_else(|| n.to_string(), |t| format!("{n}: {}", t.shown(names)))).collect();
@@ -687,7 +687,7 @@ impl<'s> TypeReader<'s, '_> {
     /// `<tag: T | tag2 | ...>` after its `<`.
     fn sum(&mut self) -> Result<Ty, String> {
         let start = self.at - 1;
-        let mut tags: Vec<(Arc<str>, Option<Ty>)> = Vec::new();
+        let mut tags: Vec<(Sym, Option<Ty>)> = Vec::new();
         loop {
             if tags.is_empty() && self.peek() == Some('>') {
                 return Err(format!("a sum has one or more tags: {}", &self.s[start..=self.at]));
@@ -706,10 +706,10 @@ impl<'s> TypeReader<'s, '_> {
                 }
                 _ => None,
             };
-            if tags.iter().any(|(m, _)| &**m == n) {
+            if tags.iter().any(|(m, _)| *m == n) {
                 return Err(format!("tag {n} appears twice in {}", self.s));
             }
-            tags.push((n.into(), t));
+            tags.push((Sym::of(n), t));
             match self.peek() {
                 Some('|') => self.at += 1,
                 Some('>') => {

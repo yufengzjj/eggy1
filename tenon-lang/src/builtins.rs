@@ -617,7 +617,7 @@ pub(crate) fn shown(v: &Value) -> String {
         Value::Str(t) => t.to_string(),
         Value::Fn(_) => unreachable!("a function value has no show"),
         Value::Tuple(vs) => format!("({})", vs.iter().map(shown).collect::<Vec<_>>().join(", ")),
-        Value::Sum(t, None) => super::sums::tag_name(*t).to_string(),
-        Value::Sum(t, Some(v)) => format!("({} {})", super::sums::tag_name(*t), shown(v)),
+        Value::Sum(t, None) => t.to_string(),
+        Value::Sum(t, Some(v)) => format!("({t} {})", shown(v)),
     }
 }

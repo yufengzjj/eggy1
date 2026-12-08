@@ -6,6 +6,7 @@ use super::error::Error;
 use super::eval::Cx;
 use super::run::Options;
 use super::step::{Cond, Step, Tail, TailParam};
+use super::sym::Sym;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -738,23 +739,75 @@ conv_tuples!(
     (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5, A6 6, A7 7, A8 8, A9 9, A10 10, A11 11)
 );
 
-/// The value of a sum's tag `name` carrying `carried` (`Conv` of a compiled sum).
-pub fn sum_value(name: &str, carried: Option<super::eval::Value>) -> super::eval::Value {
-    super::eval::Value::Sum(super::sums::tag_id(name), carried.map(Rc::new))
+/// The value of a sum's tag `tag` carrying `carried` (`Conv` of a compiled sum).
+pub fn sum_value(tag: Sym, carried: Option<super::eval::Value>) -> super::eval::Value {
+    super::eval::Value::Sum(tag, carried.map(Rc::new))
 }
 
 /// The tag of the value of a sum `v` and the value it carries.
-pub fn sum_parts(v: &super::eval::Value) -> (Arc<str>, Option<&super::eval::Value>) {
+pub fn sum_parts(v: &super::eval::Value) -> (Sym, Option<&super::eval::Value>) {
     match v {
-        super::eval::Value::Sum(t, c) => (super::sums::tag_name(*t), c.as_deref()),
+        super::eval::Value::Sum(t, c) => (*t, c.as_deref()),
         _ => unreachable!("a value of a sum, which the check gives"),
     }
 }
 
+/// The tags of a compiled sum in the order of its variants, interned once per process.
+pub struct Tags<const N: usize> {
+    names: [&'static str; N],
+    syms: std::sync::OnceLock<[Sym; N]>,
+}
+
+impl<const N: usize> Tags<N> {
+    pub const fn new(names: [&'static str; N]) -> Tags<N> {
+        Tags { names, syms: std::sync::OnceLock::new() }
+    }
+
+    /// The tag of variant `k`.
+    #[inline]
+    pub fn get(&self, k: usize) -> Sym {
+        self.syms.get_or_init(|| self.names.map(Sym::of_static))[k]
+    }
+
+    /// The variant of the tag `t`.
+    #[inline]
+    pub fn at(&self, t: Sym) -> Option<usize> {
+        self.syms.get_or_init(|| self.names.map(Sym::of_static)).iter().position(|s| *s == t)
+    }
+}
+
 /// Runs the `on_start` of each library installed, the global variables hosts read being
-/// `globals`, by full name.
-pub fn start(globals: &'static [(&'static str, super::registry::Global)]) {
-    super::registry::start_compiled(globals);
+/// `globals`.
+pub fn start<const N: usize>(globals: &'static Globals<N>) {
+    if super::registry::starts() {
+        super::registry::start_compiled(globals.all());
+    }
+}
+
+/// The global variables of compiled code that hosts read, by module and name, their full names
+/// interned once per process.
+pub struct Globals<const N: usize> {
+    named: [(&'static str, &'static str, super::registry::Global); N],
+    full: std::sync::OnceLock<[(super::sym::Full, super::registry::Global); N]>,
+}
+
+impl<const N: usize> Globals<N> {
+    pub const fn new(named: [(&'static str, &'static str, super::registry::Global); N]) -> Globals<N> {
+        Globals { named, full: std::sync::OnceLock::new() }
+    }
+
+    /// Each variable by its full name.
+    pub fn all(&self) -> &[(super::sym::Full, super::registry::Global)] {
+        self.full.get_or_init(|| self.named.map(|(m, n, g)| (super::sym::Full::new(Sym::of_static(m), Sym::of_static(n)), g)))
+    }
+
+    /// The variable of full name `full`, as `Start::global` gives it.
+    pub fn get(&self, full: super::sym::Full) -> Option<super::registry::Global> {
+        match self.full.get() {
+            Some(all) => all.iter().find(|(f, _)| *f == full).map(|(_, g)| *g),
+            None => self.named.iter().find(|(m, n, _)| full.module() == *m && full.name() == *n).map(|(.., g)| *g),
+        }
+    }
 }
 
 /// The scopes of the global variables of compiled code: a binding keeps the value it hides

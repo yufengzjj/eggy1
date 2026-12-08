@@ -7,7 +7,8 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use tenon_lang::{Cond, Cx, Error, Foreign, Global, Library, RepRef, RunCond, RunStep, Start, Step, Tail, TailParam, Value, typed};
+use std::sync::LazyLock;
+use tenon_lang::{Cond, Cx, Error, Foreign, Full, Global, Library, RepRef, RunCond, RunStep, Start, Step, Tail, TailParam, Value, typed};
 use tenon_lang::std::time::clock_ns;
 
 /// The value of the toy's `unlimited`: no limit.
@@ -364,9 +365,11 @@ fn past() -> bool {
 }
 
 fn start(s: &Start) {
-    TIME_LIMIT.with(|t| t.set(s.global("toy.time_limit")));
-    MODE.with(|m| m.set(s.global("toy.mode")));
-    BUDGET.with(|b| b.set(s.global("toy.budget")));
+    static NAMES: LazyLock<[Full; 3]> = LazyLock::new(|| ["toy.time_limit", "toy.mode", "toy.budget"].map(Full::of_text));
+    let [time_limit, mode, budget] = *NAMES;
+    TIME_LIMIT.with(|t| t.set(s.global(time_limit)));
+    MODE.with(|m| m.set(s.global(mode)));
+    BUDGET.with(|b| b.set(s.global(budget)));
     MEMO.with(|m| m.borrow_mut().clear());
     FAST_CALLS.with(|f| f.set(0));
     MEMO_HITS.with(|h| h.set(0));

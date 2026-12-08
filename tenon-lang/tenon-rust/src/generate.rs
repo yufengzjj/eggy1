@@ -158,7 +158,7 @@ impl<'p> Gen<'p> {
                 continue;
             }
             if word(&g.ty) {
-                read.push(format!("({:?}, rt::global({i}, &G{i}))", g.name.to_string()));
+                read.push(format!("({:?}, {:?}, rt::global({i}, &G{i}))", g.name.module().as_str(), g.name.name().as_str()));
                 continue;
             }
             let mut s = Shapes::default();
@@ -169,10 +169,10 @@ impl<'p> Gen<'p> {
             let t = self.rty(&g.ty)?;
             writeln!(globals, "fn value_g{i}() -> tenon_lang::Value {{ rt::Conv::value(&g{i}()) }}").unwrap();
             writeln!(globals, "fn bind_g{i}(v: tenon_lang::Value) {{ set_g{i}(<{t} as rt::Conv>::of(&v)) }}").unwrap();
-            read.push(format!("({:?}, rt::global_value({i}, value_g{i}, bind_g{i}))", g.name.to_string()));
+            read.push(format!("({:?}, {:?}, rt::global_value({i}, value_g{i}, bind_g{i}))", g.name.module().as_str(), g.name.name().as_str()));
         }
-        writeln!(globals, "/// The global variables hosts read, by full name.\npub static GLOBALS: [(&str, tenon_lang::Global); {}] = [{}];", read.len(), read.join(", ")).unwrap();
-        writeln!(globals, "/// The global variable of full name `name` that hosts read, as `Start::global` gives it.\npub fn global(name: &str) -> Option<tenon_lang::Global> {{\n    GLOBALS.iter().find(|(n, _)| *n == name).map(|(_, g)| *g)\n}}\n").unwrap();
+        writeln!(globals, "/// The global variables hosts read, by full name.\npub static GLOBALS: rt::Globals<{}> = rt::Globals::new([{}]);", read.len(), read.join(", ")).unwrap();
+        writeln!(globals, "/// The global variable of full name `full` that hosts read, as `Start::global` gives it.\npub fn global(full: tenon_lang::Full) -> Option<tenon_lang::Global> {{\n    GLOBALS.get(full)\n}}\n").unwrap();
         globals.push_str(&self.settings()?);
         let mut out = String::new();
         out.push_str("use tenon_lang::rt::{self, Func, Plain};\nuse tenon_lang::{Cx, Error};\nuse std::cell::{Cell, RefCell};\nuse std::rc::Rc;\nuse std::sync::Arc;\n\n");
@@ -334,21 +334,39 @@ impl<'p> Gen<'p> {
                 write!(def, "impl rt::Same for {name} {{\n    fn same(&self, o: &{name}) -> bool {{\n        match (self, o) {{\n{same}            _ => false,\n        }}\n    }}\n}}\n\n").unwrap();
                 if !g.has_fn(n) {
                     let (mut value, mut of) = (String::new(), String::new());
-                    for (k, (tag, c)) in tags.iter().enumerate() {
+                    for (k, (_, c)) in tags.iter().enumerate() {
                         match c {
                             None => {
-                                writeln!(value, "            {name}::V{k} => rt::sum_value({tag:?}, None),").unwrap();
-                                writeln!(of, "            ({tag:?}, None) => {name}::V{k},").unwrap();
+                                writeln!(value, "            {name}::V{k} => rt::sum_value({name}_TAGS.get({k}), None),").unwrap();
+                                writeln!(of, "            (Some({k}), None) => {name}::V{k},").unwrap();
                             }
                             Some(_) => {
-                                writeln!(value, "            {name}::V{k}(x) => rt::sum_value({tag:?}, Some(rt::Conv::value(x))),").unwrap();
-                                writeln!(of, "            ({tag:?}, Some(x)) => {name}::V{k}(rt::Conv::of(x)),").unwrap();
+                                writeln!(value, "            {name}::V{k}(x) => rt::sum_value({name}_TAGS.get({k}), Some(rt::Conv::value(x))),").unwrap();
+                                writeln!(of, "            (Some({k}), Some(x)) => {name}::V{k}(rt::Conv::of(x)),").unwrap();
                             }
                         }
                     }
+                    let names: Vec<String> = tags.iter().map(|(t, _)| format!("{:?}", t.as_str())).collect();
                     write!(
                         def,
-                        "impl rt::Conv for {name} {{\n    fn value(&self) -> tenon_lang::Value {{\n        match self {{\n{value}        }}\n    }}\n    fn of(v: &tenon_lang::Value) -> {name} {{\n        let (t, c) = rt::sum_parts(v);\n        match (&*t, c) {{\n{of}            _ => unreachable!(\"a value of the sum, which the check gives\"),\n        }}\n    }}\n}}\n\n"
+                        "static {name}_TAGS: rt::Tags<{}> = rt::Tags::new([{}]);
+
+impl rt::Conv for {name} {{
+    fn value(&self) -> tenon_lang::Value {{
+        match self {{
+{value}        }}
+    }}
+    fn of(v: &tenon_lang::Value) -> {name} {{
+        let (t, c) = rt::sum_parts(v);
+        match ({name}_TAGS.at(t), c) {{
+{of}            _ => unreachable!(\"a value of the sum, which the check gives\"),
+        }}
+    }}
+}}
+
+",
+                        tags.len(),
+                        names.join(", ")
                     )
                     .unwrap();
                 }
@@ -1501,7 +1519,7 @@ impl<'f> Fc<'f> {
         for a in &c.arms {
             self.bound_var = before;
             let k = match &a.tag {
-                Some((n, _)) => Some(s.tags.iter().position(|(m, _)| **m == **n).ok_or("a tag the sum lacks")?),
+                Some(n) => Some(s.tags.iter().position(|(m, _)| *m == *n).ok_or("a tag the sum lacks")?),
                 None => None,
             };
             let carries = k.is_some_and(|k| s.tags[k].1.is_some());
@@ -2270,8 +2288,8 @@ fn unfold(c: &Ty, whole: &Ty) -> Ty {
 fn put_rec(t: &Ty, depth: u32, whole: &Ty) -> Ty {
     match t {
         Ty::RecVar(k) if *k == depth => whole.clone(),
-        Ty::Rec(s) => Ty::Rec(std::sync::Arc::new(Sum { tags: s.tags.iter().map(|(n, c)| (n.clone(), c.as_ref().map(|c| put_rec(c, depth + 1, whole)))).collect(), hint: s.hint.clone() })),
-        Ty::Sum(s) => Ty::Sum(std::sync::Arc::new(Sum { tags: s.tags.iter().map(|(n, c)| (n.clone(), c.as_ref().map(|c| put_rec(c, depth, whole)))).collect(), hint: s.hint.clone() })),
+        Ty::Rec(s) => Ty::Rec(std::sync::Arc::new(Sum { tags: s.tags.iter().map(|(n, c)| (*n, c.as_ref().map(|c| put_rec(c, depth + 1, whole)))).collect(), hint: s.hint.clone() })),
+        Ty::Sum(s) => Ty::Sum(std::sync::Arc::new(Sum { tags: s.tags.iter().map(|(n, c)| (*n, c.as_ref().map(|c| put_rec(c, depth, whole)))).collect(), hint: s.hint.clone() })),
         Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|x| put_rec(x, depth, whole)).collect()),
         Ty::Foreign(e, ts) => Ty::Foreign(*e, ts.iter().map(|x| put_rec(x, depth, whole)).collect()),
         Ty::Fn(a, b) => Ty::Fn(std::sync::Arc::new(put_rec(a, depth, whole)), std::sync::Arc::new(put_rec(b, depth, whole))),
@@ -2295,7 +2313,7 @@ enum Node {
     Foreign(Ty, Vec<usize>),
     Tuple(Vec<usize>),
     Fn(Vec<usize>, usize),
-    Sum(Vec<(std::sync::Arc<str>, Option<usize>)>),
+    Sum(Vec<(Sym, Option<usize>)>),
     Pending,
 }
 
@@ -2335,7 +2353,7 @@ impl Shapes {
             Ty::Sum(s) => {
                 let mut tags = Vec::new();
                 for (n, c) in s.tags.iter() {
-                    tags.push((n.clone(), match c {
+                    tags.push((*n, match c {
                         Some(c) => Some(self.build(c, recs)?),
                         None => None,
                     }));
@@ -2348,12 +2366,10 @@ impl Shapes {
                 let mut tags = Vec::new();
                 for (n, c) in s.tags.iter() {
                     let c = match c {
-                        Some(c) => Some(self.build(c, recs)),
+                        Some(c) => Some(self.build(c, recs)?),
                         None => None,
                     };
-                    tags.push((n.clone(), c.transpose().map_err(|e| {
-                        e
-                    })?));
+                    tags.push((*n, c));
                 }
                 recs.pop();
                 self.nodes[me] = Node::Sum(tags);
@@ -2450,8 +2466,8 @@ impl Shapes {
 }
 
 /// Whether a sum is `X?`.
-fn is_opt(tags: &[(std::sync::Arc<str>, Option<usize>)]) -> bool {
-    tags.len() == 2 && opt_tags().is_some_and(|o| tags.iter().zip(o).all(|((n, c), (m, carries))| **n == *m && c.is_some() == carries))
+fn is_opt(tags: &[(Sym, Option<usize>)]) -> bool {
+    tags.len() == 2 && opt_tags().is_some_and(|o| tags.iter().zip(o).all(|((n, c), (m, carries))| *n == m && c.is_some() == carries))
 }
 
 /// Whether the head of an implementation, in its letters, matches `t`.
