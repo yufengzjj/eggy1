@@ -1712,9 +1712,14 @@ impl<'f> Cc<'f> {
             }
             let k = self.consumable(&pending, &all_ops[i - 1]);
             let mut fused = pending.split_off(pending.len() - k);
-            let nest = fused.iter().map(|(l, _)| self.nest[*l as usize]).max().map_or(1, |n| n + 1);
+            let mut nest = fused.iter().map(|(l, _)| self.nest[*l as usize]).max().map_or(1, |n| n + 1);
+            if nest >= NEST {
+                pending.append(&mut fused);
+                self.store(&mut pending, &mut out)?;
+                nest = 1;
+            }
             let deferred = match &st.kind {
-                StmtKind::Let(l, _) => nest < NEST && self.local(*l).kind == LocalKind::Temp && self.uses[*l as usize] == 1 && direct.binary_search(l).is_ok() && !self.is_static(*l),
+                StmtKind::Let(l, _) => self.local(*l).kind == LocalKind::Temp && self.uses[*l as usize] == 1 && direct.binary_search(l).is_ok() && !self.is_static(*l),
                 _ => false,
             };
             let code: Option<S> = match &st.kind {

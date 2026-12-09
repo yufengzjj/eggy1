@@ -1,0 +1,86 @@
+# A self tail call ending a chain of 13 calls fed one into the next, the code of the last ones split at every 16 levels.
+(def @inline (h n) (f (f (f (f (f (f (f (f (f (f (f (f (f (n + 0)))))))))))))))
+(def (f n) (if (n < 1) 0 (h (n - 1)) 0))
+(f 3)
+
+# expect value: 0
+
+# ---
+# A self tail call ending a chain of 14 calls fed one into the next, the code of the last ones split at every 16 levels.
+(def @inline (h n) (f (f (f (f (f (f (f (f (f (f (f (f (f (f (n + 0))))))))))))))))
+(def (f n) (if (n < 1) 0 (h (n - 1)) 0))
+(f 3)
+
+# expect value: 0
+
+# ---
+# A self tail call ending a chain of 15 calls fed one into the next, the code of the last ones split at every 16 levels.
+(def @inline (h n) (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (n + 0)))))))))))))))))
+(def (f n) (if (n < 1) 0 (h (n - 1)) 0))
+(f 3)
+
+# expect value: 0
+
+# ---
+# A self tail call ending a chain of 16 calls fed one into the next, the code of the last ones split at every 16 levels.
+(def @inline (h n) (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (n + 0))))))))))))))))))
+(def (f n) (if (n < 1) 0 (h (n - 1)) 0))
+(f 3)
+
+# expect value: 0
+
+# ---
+# A self tail call ending a chain of 17 calls fed one into the next, the code of the last ones split at every 16 levels.
+(def @inline (h n) (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (n + 0)))))))))))))))))))
+(def (f n) (if (n < 1) 0 (h (n - 1)) 0))
+(f 3)
+
+# expect value: 0
+
+# ---
+# A self tail call ending a chain of 29 calls fed one into the next, the code of the last ones split at every 16 levels.
+(def @inline (h n) (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (n + 0)))))))))))))))))))))))))))))))
+(def (f n) (if (n < 1) 0 (h (n - 1)) 0))
+(f 3)
+
+# expect value: 0
+
+# ---
+# A self tail call ending a chain of 30 calls fed one into the next, the code of the last ones split at every 16 levels.
+(def @inline (h n) (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (n + 0))))))))))))))))))))))))))))))))
+(def (f n) (if (n < 1) 0 (h (n - 1)) 0))
+(f 3)
+
+# expect value: 0
+
+# ---
+# A self tail call ending a chain of 31 calls fed one into the next, the code of the last ones split at every 16 levels.
+(def @inline (h n) (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (n + 0)))))))))))))))))))))))))))))))))
+(def (f n) (if (n < 1) 0 (h (n - 1)) 0))
+(f 3)
+
+# expect value: 0
+
+# ---
+# A self tail call ending a chain of 32 calls fed one into the next, the code of the last ones split at every 16 levels.
+(def @inline (h n) (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (n + 0))))))))))))))))))))))))))))))))))
+(def (f n) (if (n < 1) 0 (h (n - 1)) 0))
+(f 3)
+
+# expect value: 0
+
+# ---
+# A self tail call ending a chain of 46 calls fed one into the next, the code of the last ones split at every 16 levels.
+(def @inline (h n) (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (n + 0))))))))))))))))))))))))))))))))))))))))))))))))
+(def (f n) (if (n < 1) 0 (h (n - 1)) 0))
+(f 3)
+
+# expect value: 0
+
+# ---
+# A self tail call ending a chain of 47 calls fed one into the next, the code of the last ones split at every 16 levels.
+(def @inline (h n) (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (n + 0)))))))))))))))))))))))))))))))))))))))))))))))))
+(def (f n) (if (n < 1) 0 (h (n - 1)) 0))
+(f 3)
+
+# expect value: 0
