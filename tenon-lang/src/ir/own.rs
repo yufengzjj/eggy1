@@ -135,9 +135,18 @@ fn consumed(r: &Rhs, takes: &[Vec<bool>], f: &mut dyn FnMut(&Atom)) {
     }
 }
 
-/// Marks in `f` the last read of each local a statement may move: not one borrowed, shared with
-/// a function argument, bound again, read inside a closure, or of a type copied as a word.
+/// Marks in `f` the moves `last_reads` finds.
 fn moves(f: &mut FnDef, borrowed: &BTreeSet<LocalId>, takes: &[Vec<bool>]) {
+    let mut found = Vec::new();
+    last_reads(f, borrowed, takes, &mut |_, m| found.push(m));
+    put_moves(&mut f.body, &mut found.into_iter());
+}
+
+/// `put` on each statement of `f` and the locals read there for the last time that it may move:
+/// not one borrowed, shared with a function argument, read inside a closure, or of a type
+/// copied as a word; the statements of a block last first, each after the blocks inside it.
+pub(crate) fn last_reads(f: &FnDef, borrowed: &BTreeSet<LocalId>, takes: &[Vec<bool>], put: &mut dyn FnMut(&Stmt, Vec<LocalId>)) {
+    let n = f.locals.len();
     let movable: Vec<bool> = f
         .locals
         .iter()
@@ -147,11 +156,24 @@ fn moves(f: &mut FnDef, borrowed: &BTreeSet<LocalId>, takes: &[Vec<bool>]) {
             kind && !l.shared && !borrowed.contains(&(i as LocalId)) && !is_word(&l.ty) && !matches!(l.ty, Ty::Fn(..) | Ty::Nothing)
         })
         .collect();
-    let mut body = std::mem::take(&mut f.body);
-    let free = Free::of(&body);
-    let refs = through_all(&free);
-    block_moves(&mut body, &BTreeSet::new(), &movable, &refs, &free, takes);
-    f.body = body;
+    let free = Free::of(&f.body, n);
+    let refs = Refs::of(&free, &movable);
+    let live = Live { on: vec![0; n], epoch: 1, log: Vec::new() };
+    let mut w = Moves { movable, refs, free, takes, live, epochs: 1, mark: vec![0; n], stamp: 0, held: Vec::new(), direct: Vec::new(), put };
+    w.block(&f.body);
+}
+
+/// The moves `last_reads` found, put on the statements of `b` in the order it gives them.
+fn put_moves(b: &mut Block, found: &mut impl Iterator<Item = Vec<LocalId>>) {
+    if crate::interp::eval::stack_low() {
+        return crate::interp::eval::on_new_stack(|| put_moves(b, found));
+    }
+    for s in b.stmts.iter_mut().rev() {
+        if let StmtKind::Let(_, r) | StmtKind::Do(r) = &mut s.kind {
+            walk::blocks_mut(r).for_each(|b| put_moves(b, found));
+        }
+        s.moves = found.next().unwrap_or_default();
+    }
 }
 
 fn is_word(t: &Ty) -> bool {
@@ -159,45 +181,52 @@ fn is_word(t: &Ty) -> bool {
 }
 
 /// For each closure of a body, by its place, the locals its body reads that the body does not
-/// bind, its parameters and the value it is handed left out; and the by-reference closures by
-/// the local each is bound to.
+/// bind, its parameters and the value it is handed left out, in order; and the by-reference
+/// closures by the local each is bound to.
 pub(super) struct Free {
-    of: crate::hash::FastMap<usize, BTreeSet<LocalId>>,
+    of: crate::hash::FastMap<usize, Vec<LocalId>>,
     by_ref: Vec<(LocalId, usize)>,
 }
 
 impl Free {
-    pub(super) fn of(b: &Block) -> Free {
-        let mut w = FreeWalk { at: 0, bound: Default::default(), reads: Vec::new(), free: Free { of: Default::default(), by_ref: Vec::new() } };
+    /// The closures of `b`, a body of a function of `n` locals.
+    pub(super) fn of(b: &Block, n: usize) -> Free {
+        let mut w = FreeWalk { at: 0, bound: vec![0; n], inside: 0, reads: Vec::new(), free: Free { of: Default::default(), by_ref: Vec::new() } };
         w.block(b);
         w.free
     }
 
-    pub(super) fn get(&self, c: &Closure) -> &BTreeSet<LocalId> {
+    pub(super) fn get(&self, c: &Closure) -> &[LocalId] {
         &self.of[&(std::ptr::from_ref(c) as usize)]
     }
 }
 
-/// `Free::of`: each binding numbered in the order of the walk, so that a closure's body binds a
-/// local where the local's last binding so far is numbered after the body's start; `reads` what
-/// the closure being walked reads.
+/// `Free::of`: each binding numbered in the order of the walk (0 for none), so that a closure's
+/// body binds a local where the local's last binding so far is numbered after the body's start;
+/// `reads` what the closures being walked, `inside` deep, read.
 struct FreeWalk {
     at: u32,
-    bound: crate::hash::FastMap<LocalId, u32>,
+    bound: Vec<u32>,
+    inside: u32,
     reads: Vec<LocalId>,
     free: Free,
 }
 
 impl Scoped for FreeWalk {
     fn read(&mut self, a: &Atom) {
-        if let Atom::Local(l) = a {
+        if let Atom::Local(l) = a
+            && self.inside > 0
+        {
             self.reads.push(*l);
         }
     }
 
     fn bind(&mut self, l: LocalId) {
         self.at += 1;
-        self.bound.insert(l, self.at);
+        if l as usize >= self.bound.len() {
+            self.bound.resize(l as usize + 1, 0);
+        }
+        self.bound[l as usize] = self.at;
     }
 
     fn closure(&mut self, at: Option<LocalId>, c: &Closure) {
@@ -208,11 +237,16 @@ impl Scoped for FreeWalk {
         }
         closure_binds(c).for_each(|l| self.bind(l));
         let start = self.at;
-        let outer = std::mem::take(&mut self.reads);
+        let mark = self.reads.len();
+        self.inside += 1;
         self.block(&c.body);
-        let inner = std::mem::replace(&mut self.reads, outer);
-        let free: BTreeSet<LocalId> = inner.into_iter().filter(|l| self.bound.get(l).is_none_or(|at| *at <= start) && !c.params.contains(l) && c.handed != Some(*l)).collect();
-        self.reads.extend(free.iter().copied());
+        self.inside -= 1;
+        let mut free: Vec<LocalId> = self.reads.drain(mark..).filter(|l| self.bound.get(*l as usize).is_none_or(|at| *at <= start) && !c.params.contains(l) && c.handed != Some(*l)).collect();
+        free.sort_unstable();
+        free.dedup();
+        if self.inside > 0 {
+            self.reads.extend_from_slice(&free);
+        }
         self.free.of.insert(std::ptr::from_ref(c) as usize, free);
     }
 
@@ -222,130 +256,302 @@ impl Scoped for FreeWalk {
     }
 }
 
-/// For each local a by-reference closure is bound to, the locals of the run it reads, also
-/// through the closures it reads, and those they read, and so on.
-type Refs = crate::hash::FastMap<LocalId, BTreeSet<LocalId>>;
-
-/// `Refs` of the by-reference closures of `free`.
-fn through_all(free: &Free) -> Refs {
-    let reads: crate::hash::FastMap<LocalId, &BTreeSet<LocalId>> = free.by_ref.iter().map(|(l, c)| (*l, &free.of[c])).collect();
-    let mut all = Refs::default();
-    let mut order: Vec<LocalId> = reads.keys().copied().collect();
-    order.sort_unstable();
-    for l in order {
-        through_one(l, &reads, &mut all, &mut Vec::new());
-    }
-    all
+/// For each local a by-reference closure is bound to, the movable locals of the run it reads,
+/// also through the closures it reads, and those they read, and so on.
+struct Refs {
+    /// The place in `sets` of each local's, `u32::MAX` for none.
+    at: Vec<u32>,
+    sets: Vec<Vec<LocalId>>,
 }
 
-fn through_one(l: LocalId, reads: &crate::hash::FastMap<LocalId, &BTreeSet<LocalId>>, all: &mut Refs, on: &mut Vec<LocalId>) {
-    if all.contains_key(&l) {
-        return;
-    }
-    let Some(used) = reads.get(&l) else { return };
-    let mut out = (*used).clone();
-    on.push(l);
-    for k in used.iter().filter(|k| reads.contains_key(k)) {
-        if on.contains(k) {
-            let mut todo: Vec<LocalId> = vec![*k];
-            let mut seen = BTreeSet::new();
-            while let Some(j) = todo.pop() {
-                if seen.insert(j)
-                    && let Some(js) = reads.get(&j)
-                {
-                    out.extend(js.iter().copied());
-                    todo.extend(js.iter().copied());
-                }
+impl Refs {
+    fn of(free: &Free, movable: &[bool]) -> Refs {
+        if free.by_ref.is_empty() {
+            return Refs { at: Vec::new(), sets: Vec::new() };
+        }
+        let mut reads: Vec<Option<&[LocalId]>> = vec![None; movable.len()];
+        for (l, c) in &free.by_ref {
+            if *l as usize >= reads.len() {
+                reads.resize(*l as usize + 1, None);
             }
-            continue;
+            reads[*l as usize] = Some(&free.of[c]);
         }
-        crate::interp::eval::deep(|| through_one(*k, reads, all, on));
-        out.extend(all[k].iter().copied());
+        let mut w = Through { reads, movable, all: Vec::new(), done: Vec::new(), on: Vec::new() };
+        w.done = vec![u32::MAX; w.reads.len()];
+        for l in 0..w.reads.len() as LocalId {
+            w.one(l);
+        }
+        Refs { at: w.done, sets: w.all }
     }
-    on.pop();
-    all.insert(l, out);
+
+    fn get(&self, l: LocalId) -> &[LocalId] {
+        match self.at.get(l as usize) {
+            Some(i) if *i != u32::MAX => &self.sets[*i as usize],
+            _ => &[],
+        }
+    }
 }
 
-/// Adds to `out` the locals the by-reference closures among `ls` read, and those the closures
-/// they read read, and so on.
-fn reads_through(ls: &BTreeSet<LocalId>, refs: &Refs, out: &mut BTreeSet<LocalId>) {
-    for l in ls {
-        if let Some(rs) = refs.get(l) {
-            out.extend(rs.iter().copied());
-        }
-    }
+/// `Refs::of`: `reads` the free locals of the closure each local is bound to, `done` the place
+/// in `all` of those found, `on` those being found.
+struct Through<'a> {
+    reads: Vec<Option<&'a [LocalId]>>,
+    movable: &'a [bool],
+    all: Vec<Vec<LocalId>>,
+    done: Vec<u32>,
+    on: Vec<LocalId>,
 }
 
-/// Marks the moves of the statements of `b`, `after` the locals read after it; gives those read
-/// in it or after.
-fn block_moves(b: &mut Block, after: &BTreeSet<LocalId>, movable: &[bool], refs: &Refs, free: &Free, takes: &[Vec<bool>]) -> BTreeSet<LocalId> {
-    if crate::interp::eval::stack_low() {
-        return crate::interp::eval::on_new_stack(|| block_moves(b, after, movable, refs, free, takes));
+impl<'a> Through<'a> {
+    fn reads(&self, l: LocalId) -> Option<&'a [LocalId]> {
+        self.reads.get(l as usize).copied().flatten()
     }
-    let mut live = after.clone();
-    if let Atom::Local(l) = b.ret {
-        live.insert(l);
+
+    fn movable(&self, l: LocalId) -> bool {
+        self.movable.get(l as usize).copied().unwrap_or(false)
     }
-    for s in b.stmts.iter_mut().rev() {
-        let mut direct = BTreeSet::new();
-        if let StmtKind::Let(_, r) | StmtKind::Do(r) = &s.kind {
-            walk::operands(r, &mut |a| {
-                if let Atom::Local(l) = a {
-                    direct.insert(*l);
-                }
-            });
+
+    fn one(&mut self, l: LocalId) {
+        if self.done[l as usize] != u32::MAX {
+            return;
         }
-        if let StmtKind::SetGlobal(_, Atom::Local(l)) | StmtKind::Unpack(_, Atom::Local(l)) = &s.kind {
-            direct.insert(*l);
-        }
-        let mut through = BTreeSet::new();
-        reads_through(&direct, refs, &mut through);
-        let mut inner = BTreeSet::new();
-        if let StmtKind::Let(_, r) | StmtKind::Do(r) = &mut s.kind {
-            match r {
-                Rhs::Case(c) => {
-                    for a in c.arms.iter_mut() {
-                        inner.extend(block_moves(&mut a.body, &live, movable, refs, free, takes));
+        let Some(used) = self.reads(l) else { return };
+        let mut out: Vec<LocalId> = used.iter().copied().filter(|x| self.movable(*x)).collect();
+        self.on.push(l);
+        for k in used.iter().copied() {
+            if self.reads(k).is_none() {
+                continue;
+            }
+            if self.on.contains(&k) {
+                let mut todo: Vec<LocalId> = vec![k];
+                let mut seen = BTreeSet::new();
+                while let Some(j) = todo.pop() {
+                    if seen.insert(j)
+                        && let Some(js) = self.reads(j)
+                    {
+                        out.extend(js.iter().copied().filter(|x| self.movable(*x)));
+                        todo.extend_from_slice(js);
                     }
                 }
-                Rhs::Scope(b) | Rhs::Define(_, b) => inner.extend(block_moves(b, &live, movable, refs, free, takes)),
+                continue;
+            }
+            crate::interp::eval::deep(|| self.one(k));
+            out.extend_from_slice(&self.all[self.done[k as usize] as usize]);
+        }
+        out.sort_unstable();
+        out.dedup();
+        self.on.pop();
+        self.done[l as usize] = self.all.len() as u32;
+        self.all.push(out);
+    }
+}
+
+/// The movable locals read after the statement being walked: those whose entry is `epoch`, each
+/// change logged so that `undo` puts back what was before.
+struct Live {
+    on: Vec<u32>,
+    epoch: u32,
+    log: Vec<(LocalId, u32)>,
+}
+
+impl Live {
+    fn has(&self, l: LocalId) -> bool {
+        self.on[l as usize] == self.epoch
+    }
+
+    fn add(&mut self, l: LocalId) {
+        let x = &mut self.on[l as usize];
+        if *x != self.epoch {
+            self.log.push((l, *x));
+            *x = self.epoch;
+        }
+    }
+
+    fn remove(&mut self, l: LocalId) {
+        let x = &mut self.on[l as usize];
+        if *x == self.epoch {
+            self.log.push((l, *x));
+            *x = 0;
+        }
+    }
+
+    fn undo(&mut self, to: usize) {
+        while self.log.len() > to {
+            let (l, v) = self.log.pop().expect("a change");
+            self.on[l as usize] = v;
+        }
+    }
+}
+
+/// `last_reads` of a function, its movable locals alone tracked. A statement's blocks are walked
+/// in `live` as it is after the statement, then put back: a case's arms and a scope (adding to
+/// `held` what they read), a closure's body (under an `epoch` of its own, its free locals read
+/// after it); `mark` numbers by `stamp` what is already in `held`.
+struct Moves<'a> {
+    movable: Vec<bool>,
+    refs: Refs,
+    free: Free,
+    takes: &'a [Vec<bool>],
+    live: Live,
+    epochs: u32,
+    mark: Vec<u32>,
+    stamp: u32,
+    held: Vec<LocalId>,
+    direct: Vec<LocalId>,
+    put: &'a mut dyn FnMut(&Stmt, Vec<LocalId>),
+}
+
+impl Moves<'_> {
+    fn movable(&self, l: LocalId) -> bool {
+        self.movable.get(l as usize).copied().unwrap_or(false)
+    }
+
+    fn block(&mut self, b: &Block) {
+        if crate::interp::eval::stack_low() {
+            return crate::interp::eval::on_new_stack(|| self.block(b));
+        }
+        if let Atom::Local(l) = b.ret
+            && self.movable(l)
+        {
+            self.live.add(l);
+        }
+        for s in b.stmts.iter().rev() {
+            self.stmt(s);
+        }
+    }
+
+    fn stmt(&mut self, s: &Stmt) {
+        let def = match &s.kind {
+            StmtKind::Let(d, _) => Some(*d),
+            _ => None,
+        };
+        let from = self.held.len();
+        let (mut arms, mut def_kills) = (0, 0);
+        let mut closure = None;
+        if let StmtKind::Let(_, r) | StmtKind::Do(r) = &s.kind {
+            match r {
+                Rhs::Case(c) => {
+                    for a in &c.arms {
+                        def_kills += self.arm(&a.body, def);
+                        arms += 1;
+                    }
+                }
+                Rhs::Scope(b) | Rhs::Define(_, b) => {
+                    def_kills += self.arm(b, def);
+                    arms = 1;
+                }
                 Rhs::Closure(c) => {
-                    let outer = free.get(c);
-                    block_moves(&mut c.body, outer, movable, refs, free, takes);
-                    // What a closure bound in the body reads through others, the body reads too.
-                    reads_through(outer, refs, &mut through);
-                    through.extend(outer.iter().copied());
-                    through.extend(c.captures.iter().map(|(o, _)| *o));
+                    self.body(c);
+                    closure = Some(c);
                 }
                 _ => {}
             }
         }
-        let mut kept = BTreeSet::new();
+        self.stamp += 1;
+        let st = self.stamp;
+        for l in &self.held[from..] {
+            self.mark[*l as usize] = st;
+        }
+        let mut direct = std::mem::take(&mut self.direct);
+        direct.clear();
         match &s.kind {
-            StmtKind::Let(_, r) | StmtKind::Do(r) => consumed(r, takes, &mut |a| {
+            StmtKind::Let(_, r) | StmtKind::Do(r) => walk::operands(r, &mut |a| {
                 if let Atom::Local(l) = a {
-                    kept.insert(*l);
+                    direct.push(*l);
                 }
             }),
-            StmtKind::SetGlobal(_, Atom::Local(l)) | StmtKind::Unpack(_, Atom::Local(l)) => {
-                kept.insert(*l);
-            }
+            StmtKind::SetGlobal(_, Atom::Local(l)) | StmtKind::Unpack(_, Atom::Local(l)) => direct.push(*l),
             _ => {}
         }
-        let mut moved: Vec<LocalId> = kept.iter().copied().filter(|l| !live.contains(l) && !through.contains(l) && !inner.contains(l) && movable.get(*l as usize).copied().unwrap_or(false)).collect();
-        moved.sort_unstable();
-        s.moves = moved;
-        if let StmtKind::Let(l, _) = &s.kind {
-            live.remove(l);
+        let (mark, held, movable) = (&mut self.mark, &mut self.held, &self.movable);
+        let mut hold = |l: LocalId| {
+            if movable.get(l as usize).copied().unwrap_or(false) && mark[l as usize] != st {
+                mark[l as usize] = st;
+                held.push(l);
+            }
+        };
+        for l in &direct {
+            self.refs.get(*l).iter().for_each(|x| hold(*x));
         }
-        if let StmtKind::Unpack(ls, _) = &s.kind {
-            for l in ls.iter().flatten() {
-                live.remove(l);
+        if let Some(c) = closure {
+            // What a closure bound in the body reads through others, the body reads too.
+            for k in self.free.get(c) {
+                self.refs.get(*k).iter().for_each(|x| hold(*x));
+                hold(*k);
+            }
+            c.captures.iter().for_each(|(o, _)| hold(*o));
+        }
+        let mut moved = Vec::new();
+        let mut keep = |a: &Atom| {
+            if let Atom::Local(l) = a
+                && self.movable(*l)
+                && !self.live.has(*l)
+                && self.mark[*l as usize] != st
+            {
+                moved.push(*l);
+            }
+        };
+        match &s.kind {
+            StmtKind::Let(_, r) | StmtKind::Do(r) => consumed(r, self.takes, &mut keep),
+            StmtKind::SetGlobal(_, a) | StmtKind::Unpack(_, a) => keep(a),
+        }
+        moved.sort_unstable();
+        moved.dedup();
+        (self.put)(s, moved);
+        for l in walk::defines(s) {
+            if self.movable(l) && !(arms > 0 && self.live.has(l) && def_kills < arms) {
+                self.live.remove(l);
             }
         }
-        live.extend(direct);
-        live.extend(through);
-        live.extend(inner);
+        for l in &direct {
+            if self.movable(*l) {
+                self.live.add(*l);
+            }
+        }
+        for l in self.held.drain(from..) {
+            self.live.add(l);
+        }
+        self.direct = direct;
     }
-    live
+
+    /// Walks `b`, an arm of a case or a scope, adds to `held` what it reads that is not read
+    /// after it and puts back `live`; gives 1 where it binds `def` read after it, else 0.
+    fn arm(&mut self, b: &Block, def: Option<LocalId>) -> u32 {
+        let to = self.live.log.len();
+        self.block(b);
+        self.stamp += 1;
+        let seen = self.stamp;
+        let mut kills = 0;
+        for i in to..self.live.log.len() {
+            let (l, old) = self.live.log[i];
+            if self.mark[l as usize] == seen {
+                continue;
+            }
+            self.mark[l as usize] = seen;
+            let (was, now) = (old == self.live.epoch, self.live.has(l));
+            if !was && now {
+                self.held.push(l);
+            }
+            if was && !now && def == Some(l) {
+                kills = 1;
+            }
+        }
+        self.live.undo(to);
+        kills
+    }
+
+    /// Walks the body of `c` with its free locals read after it, then puts back `live`.
+    fn body(&mut self, c: &Closure) {
+        let (to, outer) = (self.live.log.len(), self.live.epoch);
+        self.epochs += 1;
+        self.live.epoch = self.epochs;
+        for l in self.free.get(c) {
+            if self.movable.get(*l as usize).copied().unwrap_or(false) {
+                self.live.add(*l);
+            }
+        }
+        self.block(&c.body);
+        self.live.undo(to);
+        self.live.epoch = outer;
+    }
 }

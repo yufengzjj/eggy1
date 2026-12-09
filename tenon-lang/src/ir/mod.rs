@@ -11,7 +11,7 @@ mod dump;
 mod lint;
 mod lower;
 mod mono;
-mod own;
+pub(crate) mod own;
 pub(crate) mod rules;
 mod text;
 pub mod walk;
