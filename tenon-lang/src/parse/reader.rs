@@ -1517,8 +1517,10 @@ mod tests {
     use crate::parse::source::{Program, items_of, top_assignment};
     use crate::interp::vars::var;
 
-    /// How a program divides into steps, calls and arguments, without what the items are.
-    #[derive(Debug, PartialEq)]
+    /// How a program divides into steps, calls and arguments, without what the items are. A
+    /// call takes the step before it as its last argument (`steps`), so a long pipeline is a deep
+    /// shape: it compares and drops on a new stack where the stack runs low.
+    #[derive(Debug)]
     enum Shape {
         /// A name; `N`, `S` and `E` for a number, a text and an expression.
         Leaf(String),
@@ -1527,6 +1529,28 @@ mod tests {
         Steps(Vec<Shape>),
         Tuple(Vec<Shape>),
         Assign(String, Box<Shape>),
+    }
+
+    impl PartialEq for Shape {
+        fn eq(&self, o: &Shape) -> bool {
+            if crate::interp::eval::stack_low() {
+                return crate::interp::eval::on_new_stack(|| self == o);
+            }
+            match (self, o) {
+                (Shape::Leaf(a), Shape::Leaf(b)) => a == b,
+                (Shape::Call(a), Shape::Call(b)) | (Shape::Steps(a), Shape::Steps(b)) | (Shape::Tuple(a), Shape::Tuple(b)) => a == b,
+                (Shape::Assign(a, x), Shape::Assign(b, y)) => a == b && x == y,
+                _ => false,
+            }
+        }
+    }
+
+    impl Drop for Shape {
+        fn drop(&mut self) {
+            if !matches!(self, Shape::Leaf(_)) {
+                crate::interp::eval::drop_deep(self, || Shape::Leaf(String::new()));
+            }
+        }
     }
 
     fn leaf(s: &str) -> Shape {
@@ -1541,18 +1565,20 @@ mod tests {
     /// takes that step as its last argument, since `g |> (f x)` is the call `(f x g)`.
     fn steps(ss: impl IntoIterator<Item = Shape>) -> Shape {
         let mut out: Vec<Shape> = Vec::new();
-        for s in ss {
+        for mut s in ss {
             let given = out.last().is_some_and(|l| !matches!(l, Shape::Assign(..)));
-            match s {
-                Shape::Call(mut xs) if given => {
+            match &mut s {
+                Shape::Call(xs) if given => {
+                    let mut xs = std::mem::take(xs);
                     xs.push(out.pop().unwrap());
                     out.push(Shape::Call(xs));
                 }
                 Shape::Leaf(n) if given && !matches!(n.as_str(), "N" | "S" | "E") => {
+                    let n = std::mem::take(n);
                     let last = out.pop().unwrap();
                     out.push(Shape::Call(vec![Shape::Leaf(n), last]));
                 }
-                s => out.push(s),
+                _ => out.push(s),
             }
         }
         if out.len() == 1 { out.pop().unwrap() } else { Shape::Steps(out) }
@@ -1642,6 +1668,9 @@ mod tests {
     /// read as its steps: the reading the check puts in place of the `ast::Choice` of the steps
     /// after a call of a function of the group read together.
     fn seq_shapes(ps: &[Pipe]) -> Vec<Shape> {
+        if crate::interp::eval::stack_low() {
+            return crate::interp::eval::on_new_stack(|| seq_shapes(ps));
+        }
         let mut out = Vec::new();
         for p in ps {
             match p {
