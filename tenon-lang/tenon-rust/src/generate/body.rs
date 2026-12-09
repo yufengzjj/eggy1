@@ -36,6 +36,8 @@ pub(super) struct Fc<'f> {
     pub(super) made_at: FxHashMap<usize, bool>,
     /// What the function of each frozen closure takes of the run, by the local it is bound to.
     pub(super) envs: FxHashMap<LocalId, Vec<Env>>,
+    /// What the body of each closure reads and binds, found when first asked.
+    pub(super) bodies: std::cell::OnceCell<walk::Closures>,
 }
 
 /// The locals declared in the Rust blocks open, innermost last.
@@ -139,6 +141,7 @@ impl<'f> Fc<'f> {
             bound_var: false,
             made_at: FxHashMap::default(),
             envs: FxHashMap::default(),
+            bodies: std::cell::OnceCell::new(),
         };
         let mut lets = Vec::new();
         walk_closures(&f.body, &mut lets);

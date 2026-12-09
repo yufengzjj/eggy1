@@ -84,6 +84,7 @@ impl UseWalk<'_> {
                             add(&Atom::Local(*o), Use::Other, here);
                         }
                         let start = self.at;
+                        walk::closure_binds(c).for_each(|l| self.bind(l));
                         let mut more = FxHashMap::default();
                         self.block(&c.body, &mut more);
                         for (l, us) in more {
@@ -234,17 +235,4 @@ pub(super) fn gives_new(b: &Block, me: FnId, k: usize, q: LocalId) -> bool {
 /// Whether the statement `s` binds the local `l`, inside its blocks too.
 pub(super) fn stmt_binds(s: &Stmt, l: LocalId) -> bool {
     walk::any_bound(s, &mut |x| x == l)
-}
-
-/// Whether `b` binds the local `l`, inside its blocks too.
-pub(super) fn binds(b: &Block, l: LocalId) -> bool {
-    walk::block_any_bound(b, &mut |x| x == l)
-}
-
-/// The locals `b` binds, inside its blocks too.
-pub(super) fn bound_in(b: &Block, out: &mut Vec<LocalId>) {
-    walk::block_any_bound(b, &mut |x| {
-        out.push(x);
-        false
-    });
 }

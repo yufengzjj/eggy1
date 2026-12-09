@@ -4,12 +4,10 @@ use tenon_lang::ir::*;
 use super::{R, Gen, Repr};
 use super::types::{params_of, sum_of, word};
 use super::body::{Fc, local};
-use super::uses::{binds, bound_in};
 
 impl<'f> Fc<'f> {
-    /// The locals `b` reads that it does not bind, `params` bound.
-    fn free_locals(&self, b: &Block, params: &[LocalId]) -> Vec<LocalId> {
-        walk::Unbound::of(b, params, self.f.locals.len())
+    pub(super) fn bodies(&self) -> &walk::Closures {
+        self.bodies.get_or_init(|| walk::Closures::of(self.f))
     }
 
     /// The number the function argument or value `a` holds tells itself apart by in memo keys
@@ -146,9 +144,9 @@ impl<'f> Fc<'f> {
     /// The variables the body of the frozen closure `c` reads or binds of the run around it, as
     /// its function `b{l}` takes them.
     fn env_of(&self, g: &mut Gen, c: &Closure) -> R<Vec<Env>> {
-        let mut ls = self.free_locals(&c.body, &c.params);
+        let mut ls = self.bodies().reads(c).to_vec();
         let free = ls.len();
-        bound_in(&c.body, &mut ls);
+        ls.extend_from_slice(self.bodies().binds(c));
         let mut seen: FxHashSet<LocalId> = c.params.iter().copied().chain(c.handed).collect();
         let mut env = Vec::new();
         for (k, l) in ls.into_iter().enumerate() {
@@ -244,7 +242,7 @@ impl<'f> Fc<'f> {
         self.declared.pop();
         self.closure_depth -= 1;
         let (stmts, ret) = r?;
-        let handed = match (c.handed.filter(|h| self.free_locals(&c.body, &[]).contains(h)), c.params.last()) {
+        let handed = match (c.handed.filter(|h| self.bodies().reads(c).contains(h)), c.params.last()) {
             (Some(h), Some(p)) => format!("let {} = {}.clone();\n", self.name(h), self.name(*p)),
             _ => String::new(),
         };
@@ -276,7 +274,7 @@ impl<'f> Fc<'f> {
                     writeln!(prelude, "let {n} = RefCell::new({n}.clone());").unwrap();
                     Repr::RefCell
                 }
-                _ if binds(&c.body, *i) => {
+                _ if self.bodies().binds(c).contains(i) => {
                     writeln!(prelude, "let mut {n} = {n}.clone();").unwrap();
                     Repr::Plain
                 }
@@ -379,7 +377,7 @@ impl<'f> Fc<'f> {
     /// a closure of this function whose body leaves that value unread.
     fn reads_handed(&self, l: LocalId) -> bool {
         match self.all.get(&l) {
-            Some(c) => c.handed.is_some_and(|h| self.free_locals(&c.body, &[]).contains(&h)),
+            Some(c) => c.handed.is_some_and(|h| self.bodies().reads(c).contains(&h)),
             None => true,
         }
     }
@@ -418,7 +416,7 @@ impl<'f> Fc<'f> {
                 self.repr[*p as usize] = Repr::Plain;
             }
         }
-        if let Some(h) = c.handed.filter(|h| self.free_locals(&c.body, &[]).contains(h)) {
+        if let Some(h) = c.handed.filter(|h| self.bodies().reads(c).contains(h)) {
             let v = match handed {
                 Some(v) => v,
                 None => format!("{}.clone()", self.name(*c.params.last().ok_or("a function value without parameters")?)),
@@ -449,10 +447,10 @@ impl<'f> Fc<'f> {
     /// Takes out of the declared locals those the body of the function value `c` binds before
     /// reading them: each call binds its own, never a variable of the run that made it.
     fn hide_own(&mut self, c: &Closure) -> Vec<(LocalId, Vec<usize>)> {
-        let free: FxHashSet<LocalId> = self.free_locals(&c.body, &c.params).into_iter().collect();
-        let mut own = Vec::new();
-        bound_in(&c.body, &mut own);
-        own.into_iter().filter(|l| !free.contains(l)).map(|l| (l, self.declared.hide(l))).filter(|(_, ks)| !ks.is_empty()).collect()
+        let f = self.f;
+        let bodies = self.bodies.get_or_init(|| walk::Closures::of(f));
+        let free: FxHashSet<LocalId> = bodies.reads(c).iter().copied().collect();
+        bodies.binds(c).iter().filter(|l| !free.contains(l)).map(|l| (*l, self.declared.hide(*l))).filter(|(_, ks)| !ks.is_empty()).collect()
     }
 
     fn unhide(&mut self, hidden: Vec<(LocalId, Vec<usize>)>) {

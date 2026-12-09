@@ -178,14 +178,6 @@ impl Unbound {
         Unbound { bound: vec![0; n], log: Vec::new(), seen: vec![false; n], used: Vec::new() }
     }
 
-    /// The locals `b` reads that it does not bind, `params` bound, in a function of `n` locals.
-    pub fn of(b: &Block, params: &[LocalId], n: usize) -> Vec<LocalId> {
-        let mut u = Unbound::new(n);
-        params.iter().for_each(|p| u.bind(*p));
-        u.block(b);
-        u.take()
-    }
-
     /// What was read since the last `take`, every local unbound again.
     pub fn take(&mut self) -> Vec<LocalId> {
         self.back(0);
@@ -231,5 +223,207 @@ impl Scoped for Unbound {
         a.bind.into_iter().for_each(|l| self.bind(l));
         self.block(&a.body);
         self.back(mark);
+    }
+}
+
+/// What the body of each closure of a function reads and binds, by the closure's place, found in
+/// one walk of the function (and one before it numbering the places that bind each local).
+pub struct Closures {
+    of: crate::hash::FastMap<usize, (Vec<LocalId>, Vec<LocalId>)>,
+}
+
+impl Closures {
+    pub fn of(f: &FnDef) -> Closures {
+        let n = f.locals.len();
+        let mut w = ClosureWalk {
+            at: 0,
+            count: true,
+            first: vec![0; n],
+            last: vec![0; n],
+            effect: vec![0; n],
+            log: Vec::new(),
+            inside: None,
+            reads: Vec::new(),
+            binds: Vec::new(),
+            seen: vec![0; n],
+            serial: 0,
+            of: Default::default(),
+        };
+        w.function(f);
+        w.count = false;
+        w.function(f);
+        Closures { of: w.of }
+    }
+
+    /// The locals the body of `c` reads that it does not bind, its parameters bound, each once,
+    /// in the order first read, as `Unbound` finds them in the body alone.
+    pub fn reads(&self, c: &Closure) -> &[LocalId] {
+        &self.of[&(std::ptr::from_ref(c) as usize)].0
+    }
+
+    /// The locals the body of `c` binds, inside its blocks too, that are also bound outside it,
+    /// each once, in the order `block_any_bound` meets them.
+    pub fn binds(&self, c: &Closure) -> &[LocalId] {
+        &self.of[&(std::ptr::from_ref(c) as usize)].1
+    }
+}
+
+/// `Closures::of`: what a closure's body reads is found as `Unbound` finds it, the bindings in
+/// effect kept with their places in `log`, so that a binding made in the body is one after the
+/// body's start; each closure gives the reads of the run around it on to the closure around it.
+struct ClosureWalk {
+    /// The places that bind locals, numbered in the order of the walk; `count` notes the first
+    /// and last of each local.
+    at: u32,
+    count: bool,
+    first: Vec<u32>,
+    last: Vec<u32>,
+    /// The place in `log` of each local's binding in effect, 0 for none.
+    effect: Vec<u32>,
+    log: Vec<(LocalId, u32)>,
+    /// The length of `log` where the body of the closure walked starts.
+    inside: Option<u32>,
+    reads: Vec<LocalId>,
+    binds: Vec<LocalId>,
+    seen: Vec<u32>,
+    serial: u32,
+    of: crate::hash::FastMap<usize, (Vec<LocalId>, Vec<LocalId>)>,
+}
+
+impl ClosureWalk {
+    fn function(&mut self, f: &FnDef) {
+        self.at = 0;
+        self.log.clear();
+        self.effect.fill(0);
+        for l in f.params.iter().map(|q| q.local).chain(f.input) {
+            self.place(l);
+            self.bind(l);
+        }
+        self.block(&f.body);
+    }
+
+    fn place(&mut self, l: LocalId) {
+        self.at += 1;
+        if self.count {
+            let k = l as usize;
+            if self.first[k] == 0 {
+                self.first[k] = self.at;
+            }
+            self.last[k] = self.at;
+        }
+    }
+
+    fn bind(&mut self, l: LocalId) {
+        self.log.push((l, self.effect[l as usize]));
+        self.effect[l as usize] = self.log.len() as u32;
+    }
+
+    fn back(&mut self, mark: usize) {
+        while self.log.len() > mark {
+            let (l, e) = self.log.pop().expect("a bound local");
+            self.effect[l as usize] = e;
+        }
+    }
+
+    fn read(&mut self, a: &Atom) {
+        if let (Atom::Local(l), Some(m)) = (a, self.inside)
+            && self.effect[*l as usize] <= m
+        {
+            self.reads.push(*l);
+        }
+    }
+
+    /// A binding `block_any_bound` meets.
+    fn bound(&mut self, l: LocalId) {
+        self.place(l);
+        if self.inside.is_some() {
+            self.binds.push(l);
+        }
+    }
+
+    fn block(&mut self, b: &Block) {
+        if crate::interp::eval::stack_low() {
+            return crate::interp::eval::on_new_stack(|| self.block(b));
+        }
+        for s in &b.stmts {
+            self.stmt(s);
+        }
+        self.read(&b.ret);
+    }
+
+    fn stmt(&mut self, s: &Stmt) {
+        match &s.kind {
+            StmtKind::Let(_, r) | StmtKind::Do(r) => {
+                let at = match &s.kind {
+                    StmtKind::Let(l, _) => Some(*l),
+                    _ => None,
+                };
+                at.into_iter().for_each(|l| self.bound(l));
+                atoms(r, &mut |a| self.read(a));
+                match r {
+                    Rhs::Closure(c) => self.closure(c),
+                    Rhs::Case(c) => {
+                        c.arms.iter().filter_map(|a| a.bind).for_each(|l| self.bound(l));
+                        for a in &c.arms {
+                            let mark = self.log.len();
+                            a.bind.into_iter().for_each(|l| self.bind(l));
+                            self.block(&a.body);
+                            self.back(mark);
+                        }
+                    }
+                    Rhs::Scope(b) | Rhs::Define(_, b) => self.block(b),
+                    _ => {}
+                }
+                at.into_iter().for_each(|l| self.bind(l));
+            }
+            StmtKind::SetGlobal(_, a) => self.read(a),
+            StmtKind::Unpack(ls, a) => {
+                self.read(a);
+                for l in ls.iter().flatten() {
+                    self.bound(*l);
+                    self.bind(*l);
+                }
+            }
+        }
+    }
+
+    fn closure(&mut self, c: &Closure) {
+        let before = self.log.len();
+        for l in c.handed.iter().chain(c.captures.iter().map(|(_, i)| i)) {
+            self.place(*l);
+            self.bind(*l);
+        }
+        let mark = self.log.len() as u32;
+        for p in &c.params {
+            self.place(*p);
+            self.bind(*p);
+        }
+        let start = self.at;
+        let outer = self.inside.replace(mark);
+        let (r, b) = (self.reads.len(), self.binds.len());
+        self.block(&c.body);
+        self.inside = outer;
+        self.back(before);
+        let reads = self.reads.split_off(r);
+        let binds = self.binds.split_off(b);
+        if self.count {
+            return;
+        }
+        let end = self.at;
+        let reads = self.once(reads);
+        let binds = self.once(binds.into_iter().filter(|l| self.first[*l as usize] <= start || self.last[*l as usize] > end).collect());
+        if let Some(m) = outer {
+            let own = |l: &LocalId| c.handed == Some(*l) || c.captures.iter().any(|(_, i)| i == l);
+            self.reads.extend(reads.iter().filter(|l| !own(l) && self.effect[**l as usize] <= m));
+            self.binds.extend_from_slice(&binds);
+        }
+        self.of.insert(std::ptr::from_ref(c) as usize, (reads, binds));
+    }
+
+    /// `ls` with each local only where first met.
+    fn once(&mut self, mut ls: Vec<LocalId>) -> Vec<LocalId> {
+        self.serial += 1;
+        ls.retain(|l| std::mem::replace(&mut self.seen[*l as usize], self.serial) != self.serial);
+        ls
     }
 }
