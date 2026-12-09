@@ -321,7 +321,7 @@ fn conv(m: &mut Insts, src: &mut dyn Polys, c: &mut Conv, ty: &dyn Fn(&Ty) -> Ty
 }
 
 /// `d` with the dictionaries of the constraints of the function it is in put in place.
-fn put_dicts(d: &DictExpr, given: &[DictExpr]) -> DictExpr {
+pub(super) fn put_dicts(d: &DictExpr, given: &[DictExpr]) -> DictExpr {
     if crate::interp::eval::stack_low() {
         return crate::interp::eval::on_new_stack(|| put_dicts(d, given));
     }

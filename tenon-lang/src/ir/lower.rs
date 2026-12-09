@@ -297,6 +297,19 @@ impl Compiled {
         })
     }
 
+    /// `k` on the instance, reserved where it is new, of the method `m`, a `def`, of the
+    /// implementation of the dictionary `d`, for the types and dictionaries `d` gives, and what
+    /// lowering has made so far.
+    pub(crate) fn with_method_instance<T>(&self, d: &crate::types::traits::Dict, m: usize, k: impl FnOnce(InstId, &State) -> T) -> Result<T, Error> {
+        self.with_lowering(|lw| {
+            let DictExpr::Impl { imp, subs, .. } = lw.dict(d) else { return Err(format!("the method {m} of a tuple's dictionary is no def")) };
+            let MethodImpl::Def { f, dicts } = &lw.st.impls[imp as usize].methods[m] else { return Err(format!("the method {m} of implementation {imp} is no def")) };
+            let (f, ds) = (*f, dicts.iter().map(|x| super::mono::put_dicts(x, &subs)).collect());
+            let id = lw.with_insts(|ms, lw| ms.reserve(lw, f, d.method_types(m), ds))?;
+            Ok(k(id, &lw.st))
+        })
+    }
+
     /// `k` on the function of the method `m` of `imp`, a `def`, the dictionaries a call passes
     /// it (`MethodImpl::Def`) and what lowering has made so far.
     pub(crate) fn with_method<T>(&self, imp: &Arc<crate::types::traits::ImplDef>, m: usize, k: impl FnOnce(FnId, &[DictExpr], &State) -> T) -> Result<T, Error> {

@@ -310,7 +310,7 @@ impl Dict {
             };
         };
         match &imp.methods[m] {
-            Method::Def { .. } => crate::interp::exec::run_method(env, imp, m, &self.0.subs, vals, last.value()),
+            Method::Def { .. } => crate::interp::exec::run_method(env, self, m, vals, last.value()),
             Method::Extern { sig, imp: run } => {
                 let ctx = imp.context();
                 let mine: Arc<[Dict]> = sig.wheres.iter().map(|w| self.0.subs[ctx.iter().position(|c| c == w).expect("a constraint of the context")].clone()).collect();
@@ -477,6 +477,13 @@ impl ImplRef {
     fn get(&self) -> Option<Arc<ImplDef>> {
         self.0.as_ref().map(|w| w.upgrade().expect("an implementation of a program that is held"))
     }
+
+    fn same(&self, other: &ImplRef) -> bool {
+        match (&self.0, &other.0) {
+            (Some(a), Some(b)) => std::sync::Weak::ptr_eq(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        }
+    }
 }
 
 impl Dict {
@@ -487,8 +494,59 @@ impl Dict {
     }
 
     /// Its trait, its implementation (none for a tuple's) and the dictionaries of its context.
-    pub(crate) fn parts(&self) -> (&Arc<Trait>, Option<Arc<ImplDef>>, &[Dict]) {
+    pub(crate) fn parts(&self) -> (&Arc<Trait>, Option<Arc<ImplDef>>, &Arc<[Dict]>) {
         (&self.0.tr, self.0.imp.get(), &self.0.subs)
+    }
+
+    /// The type it is a dictionary for, as far as its implementations and theirs tell: a letter
+    /// of an implementation no constraint of its context names is `Nothing`.
+    pub(crate) fn ty(&self) -> Ty {
+        crate::interp::eval::deep(|| match self.0.imp.get() {
+            Some(i) => {
+                let ls = i.letter_tys(&self.0.subs);
+                i.head.map_vars(&mut |k| ls.get(k as usize).cloned().unwrap_or(Ty::Nothing))
+            }
+            None => Ty::Tuple(self.0.subs.iter().map(Dict::ty).collect()),
+        })
+    }
+
+    /// The types the variables of the method `m` stand for where it is a `def` of its
+    /// implementation (`Method::Def::vars`), `Nothing` where the implementation does not tell.
+    pub(crate) fn method_types(&self, m: usize) -> Vec<Ty> {
+        let Some(i) = self.0.imp.get() else { return Vec::new() };
+        let Method::Def { vars, .. } = &i.methods[m] else { return Vec::new() };
+        let ls = i.letter_tys(&self.0.subs);
+        vars.iter().map(|l| ls.get(*l as usize).cloned().unwrap_or(Ty::Nothing)).collect()
+    }
+}
+
+impl PartialEq for Dict {
+    fn eq(&self, other: &Dict) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || (Arc::ptr_eq(&self.0.tr, &other.0.tr) && self.0.imp.same(&other.0.imp) && self.0.subs == other.0.subs)
+    }
+}
+
+impl Eq for Dict {}
+
+impl std::hash::Hash for Dict {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        Arc::as_ptr(&self.0.tr).hash(h);
+        self.0.imp.0.as_ref().map(std::sync::Weak::as_ptr).hash(h);
+        self.0.subs.hash(h);
+    }
+}
+
+impl ImplDef {
+    /// The type each letter stands for, given the dictionaries `subs` of its context: that of
+    /// the first constraint on it, else `Nothing`.
+    fn letter_tys(&self, subs: &[Dict]) -> Vec<Ty> {
+        let mut out: Vec<Option<Ty>> = vec![None; self.letters.len()];
+        for ((l, _), d) in self.context().iter().zip(subs) {
+            if let Some(t) = out.get_mut(*l as usize).filter(|t| t.is_none()) {
+                *t = Some(d.ty());
+            }
+        }
+        out.into_iter().map(|t| t.unwrap_or(Ty::Nothing)).collect()
     }
 }
 

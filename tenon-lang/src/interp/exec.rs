@@ -28,15 +28,14 @@ type R<T> = Result<T, String>;
 pub(crate) struct Made(OnceLock<Arc<Table>>);
 
 /// The code made for a program, its only owner: its functions (by `InstId` where it runs on
-/// instances, else by `FnId`; the functions as lowered that `def` methods run through a
-/// dictionary by `FnId` at 1 there), the methods that are `def`s by implementation and place,
-/// and the code of the arguments of the call of a built-in a function without parameters is
+/// instances, else by `FnId`), the methods that are `def`s by dictionary and place, and the
+/// code of the arguments of the call of a built-in a function without parameters is
 /// (`NativeCode::Def`) by its definition and the built-in. Code names other code by these
 /// numbers and keys, never holding it, so recursion makes no cycle; a function value holds the
 /// table of its code.
 pub(crate) struct Table {
-    fns: [Grown<FnCode>; 2],
-    methods: Keyed<(usize, usize), MethodCode>,
+    fns: Grown<FnCode>,
+    methods: Keyed<(Dict, usize), MethodCode>,
     vals: Keyed<(usize, usize), Option<NativeVals>>,
     /// A session put a definition in the place of one whose code it may hold: until then every
     /// `Target` runs the definition it was lowered with.
@@ -58,31 +57,17 @@ impl Table {
     fn body(&self) -> Body {
         match self.inst {
             true => Body::Inst,
-            false => Body::Poly(0),
+            false => Body::Poly,
         }
-    }
-
-    /// What the code of the `def` methods a dictionary runs is made of.
-    fn method_body(&self) -> Body {
-        Body::Poly(usize::from(self.inst))
     }
 }
 
 /// What code is made of: an instance, whose calls name instances, or a function as lowered,
-/// whose calls name functions, their code at that place of `Table::fns`.
+/// whose calls name functions.
 #[derive(Clone, Copy)]
 enum Body {
     Inst,
-    Poly(usize),
-}
-
-impl Body {
-    fn place(self) -> usize {
-        match self {
-            Body::Inst => 0,
-            Body::Poly(i) => i,
-        }
-    }
+    Poly,
 }
 
 fn table(p: &Compiled) -> &Arc<Table> {
@@ -188,14 +173,14 @@ fn main_code(p: &Compiled) -> Result<FnCode, Error> {
 /// not yet.
 fn function(p: &Compiled, f: FnId, body: Body) -> Result<&FnCode, Error> {
     let t = table(p);
-    if let Some(c) = t.fns[body.place()].get(f) {
+    if let Some(c) = t.fns.get(f) {
         return Ok(c);
     }
     let code = match body {
         Body::Inst => p.with_instance(f, |fd, poly, st| Cc::new(fd, poly, st, body).function())?,
-        Body::Poly(_) => p.with_lowered(Some(f), |fd, st| Cc::new(fd, fd, st, body).function())?,
+        Body::Poly => p.with_lowered(Some(f), |fd, st| Cc::new(fd, fd, st, body).function())?,
     };
-    Ok(t.fns[body.place()].set(f, code.map_err(Error::new)?))
+    Ok(t.fns.set(f, code.map_err(Error::new)?))
 }
 
 /// Runs the top level of `p` (`run::execute_then`).
@@ -242,11 +227,10 @@ pub(crate) fn convert_now(callee: crate::sym::Full, text: &str) -> Option<Result
     EMPTY.with(|p| convert(&Run::new(p, super::run::DEFAULT_MAX_DEPTH, Rc::from([])), callee, text.into()))
 }
 
-/// The method `m` of the implementation `imp`, a `def`, on the values `vals` (function values
-/// for its function parameters) and `last`, `subs` the dictionaries of the implementation's
-/// context: a call one level deeper.
-pub(crate) fn run_method(env: &Run, imp: &Arc<ImplDef>, m: usize, subs: &Arc<[Dict]>, vals: &[Value], last: Value) -> Result<Value, Error> {
-    call_method(env, table(env.passes), method_code(env.passes, imp, m)?.1, subs, vals, last)
+/// The method `m` of the implementation of the dictionary `d`, a `def`, on the values `vals`
+/// (function values for its function parameters) and `last`: a call one level deeper.
+pub(crate) fn run_method(env: &Run, d: &Dict, m: usize, vals: &[Value], last: Value) -> Result<Value, Error> {
+    call_method(env, table(env.passes), method_code(env.passes, d, m)?.1, d.parts().2, vals, last)
 }
 
 /// `run_method` of the code `mc`, which `t` holds.
@@ -270,18 +254,22 @@ fn call_method(env: &Run, t: &Arc<Table>, mc: &MethodCode, subs: &Arc<[Dict]>, v
     })
 }
 
-/// The code of the method `m` of `imp`, a `def`: the function and the dictionaries a call
-/// passes it, made once for the program.
+/// The code of the method `m` of a dictionary's implementation, a `def`: its instance for the
+/// dictionary, or under `TENON_POLY` its function and the dictionaries a call passes it, made
+/// once for the program.
 struct MethodCode {
     target: Target,
     dicts: Dicts,
 }
 
-/// The number and code of the method `m` of `imp` in the table of `p`.
-fn method_code<'p>(p: &'p Compiled, imp: &Arc<ImplDef>, m: usize) -> Result<(u32, &'p MethodCode), Error> {
-    table(p).methods.get_or_make((Arc::as_ptr(imp) as usize, m), || {
-        let body = table(p).method_body();
-        p.with_method(imp, m, |f, ds, st| -> R<MethodCode> { Ok(MethodCode { target: Target::new(st, f, body), dicts: dicts_code(st, ds)? }) })?.map_err(Error::new)
+/// The number and code of the method `m` of the implementation of `d` in the table of `p`.
+fn method_code<'p>(p: &'p Compiled, d: &Dict, m: usize) -> Result<(u32, &'p MethodCode), Error> {
+    table(p).methods.get_or_make((d.clone(), m), || match table(p).body() {
+        Body::Inst => p.with_method_instance(d, m, |id, st| MethodCode { target: Target::new(st, id, Body::Inst), dicts: Dicts::new(Vec::new()) }),
+        Body::Poly => {
+            let imp = d.parts().1.ok_or_else(|| Error::new("a tuple's dictionary runs no def"))?;
+            p.with_method(&imp, m, |f, ds, st| -> R<MethodCode> { Ok(MethodCode { target: Target::new(st, f, Body::Poly), dicts: dicts_code(st, ds)? }) })?.map_err(Error::new)
+        }
     })
 }
 
@@ -1319,7 +1307,7 @@ impl Target {
                 let (g, key) = st.inst_key(f).expect("an instance reserved");
                 (g, Some(key.clone()))
             }
-            Body::Poly(_) => (f, None),
+            Body::Poly => (f, None),
         };
         let def = st.def_of(g).clone();
         let late = def.slot.filter(|_| def.late());
@@ -1332,7 +1320,7 @@ impl Target {
     #[inline]
     fn code<'t>(&self, p: &'t Compiled, t: &'t Arc<Table>) -> Result<(&'t FnCode, &'t Arc<Table>), Error> {
         if !t.redefined.load(std::sync::atomic::Ordering::Relaxed)
-            && let Some(c) = t.fns[self.body.place()].at(self.at)
+            && let Some(c) = t.fns.at(self.at)
         {
             return Ok((c, t));
         }
@@ -1351,7 +1339,7 @@ impl Target {
         {
             return Ok((self.code_of(p, d)?, home));
         }
-        if let Some(c) = t.fns[self.body.place()].get(self.f) {
+        if let Some(c) = t.fns.get(self.f) {
             return Ok((c, t));
         }
         match Arc::ptr_eq(t, home) {
@@ -2733,12 +2721,12 @@ fn dicts_code(st: &ir::State, ds: &[DictExpr]) -> R<Dicts> {
     Ok(Dicts::new(ds.iter().map(|d| dict_code(st, d)).collect::<R<_>>()?))
 }
 
-/// What a call of a method runs: its implementation's `def`, the dictionaries of the
-/// implementation's context and its number in the table once found there; its `extern`'s
+/// What a call of a method runs: its implementation's `def`, by the dictionary, and its number
+/// in the table once found there; its `extern`'s
 /// native code and the dictionaries its constraints are; else the method of the dictionary the
 /// run makes.
 enum MethodAt {
-    Def(Arc<ImplDef>, Arc<[Dict]>, OnceLock<u32>),
+    Def(Dict, OnceLock<u32>),
     Native(NativeFn, Arc<[Dict]>),
     Fixed(Dict),
     Dict(DictCode),
@@ -2749,7 +2737,7 @@ impl MethodAt {
         let (_, imp, subs) = d.parts();
         let Some(imp) = imp else { return MethodAt::Fixed(d) };
         match &imp.methods[m] {
-            crate::types::traits::Method::Def { .. } => MethodAt::Def(imp.clone(), subs.into(), OnceLock::new()),
+            crate::types::traits::Method::Def { .. } => MethodAt::Def(d.clone(), OnceLock::new()),
             crate::types::traits::Method::Extern { sig, imp: Impl::Native(f) } => {
                 let ctx = imp.context();
                 let mine = sig.wheres.iter().map(|w| subs[ctx.iter().position(|c| c == w).expect("a constraint of the context")].clone()).collect();
@@ -2761,14 +2749,15 @@ impl MethodAt {
 
     fn run(&self, cx: &Ctx, m: usize, vals: &[Value], last: Value) -> Result<Value, Error> {
         match self {
-            MethodAt::Def(imp, subs, at) => {
+            MethodAt::Def(d, at) => {
+                let subs = d.parts().2;
                 if let Some(&i) = at.get()
                     && let Some(c) = cx.table.methods.values.get(i)
                 {
                     return call_method(cx.env, cx.table, c, subs, vals, last);
                 }
                 let home = table(cx.env.passes);
-                let (i, c) = method_code(cx.env.passes, imp, m)?;
+                let (i, c) = method_code(cx.env.passes, d, m)?;
                 if Arc::ptr_eq(cx.table, home) {
                     at.get_or_init(|| i);
                 }
