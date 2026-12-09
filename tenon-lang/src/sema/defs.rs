@@ -1212,7 +1212,7 @@ fn def_body(d: &Def, s: String) -> String {
 /// checks of value variables and assignments see it.
 pub fn expand<'c>(c: &'c Call, args: &[Pipe]) -> std::borrow::Cow<'c, Pipe> {
     let pipes = args.iter().zip(&c.def.params).map(|(a, p)| p.ty.is_step().then_some(a)).collect();
-    let s = Subst { owned: Vec::new(), pipes, values: Vec::new(), runs: false, fresh: false, branches: Default::default() };
+    let s = Subst { owned: Vec::new(), pipes, values: Vec::new(), runs: false, fresh: false, branches: Default::default(), choices: Default::default() };
     match s.changed(&c.body).expect("no name to put in place") {
         Some(p) => std::borrow::Cow::Owned(p),
         None => std::borrow::Cow::Borrowed(&c.body),
@@ -1227,7 +1227,7 @@ pub(crate) fn instance(def: &Def, own: &Arc<Pipe>, args: &[Pipe]) -> Result<Arc<
     }
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let fresh = |g: Sym| Name::new(g, crate::sym::Fresh::Call(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
-    let mut s = Subst { owned: Vec::new(), pipes: vec![None; def.params.len()], values: Vec::new(), runs: true, fresh: false, branches: Default::default() };
+    let mut s = Subst { owned: Vec::new(), pipes: vec![None; def.params.len()], values: Vec::new(), runs: true, fresh: false, branches: Default::default(), choices: Default::default() };
     // An `@inline` call shares the caller's variables, so its last and value arguments are
     // bound under names of its own there.
     let mut binds = Vec::new();
@@ -1266,11 +1266,20 @@ pub(crate) struct Subst<'s> {
     runs: bool,
     fresh: bool,
     branches: std::cell::RefCell<Vec<(Name, Name)>>,
+    choices: Choices,
+}
+
+/// What `Subst::touches` and `Subst::pipe` found of each choice, by address: readings share
+/// them, so each is found once. Each holds its choice, so no other takes its address meanwhile.
+#[derive(Default)]
+struct Choices {
+    touches: std::cell::RefCell<crate::hash::FastMap<usize, (Arc<super::ast::Choice>, bool)>>,
+    copies: std::cell::RefCell<crate::hash::FastMap<usize, (Arc<super::ast::Choice>, Pipe)>>,
 }
 
 impl<'s> Subst<'s> {
     fn fresh() -> Subst<'s> {
-        Subst { owned: Vec::new(), pipes: Vec::new(), values: Vec::new(), runs: true, fresh: true, branches: Default::default() }
+        Subst { owned: Vec::new(), pipes: Vec::new(), values: Vec::new(), runs: true, fresh: true, branches: Default::default(), choices: Default::default() }
     }
 
     fn renamed(&self, n: Name) -> Option<Name> {
@@ -1344,7 +1353,14 @@ impl<'s> Subst<'s> {
                 super::ast::Head::Call { call, written, .. } => one(call) || one(written),
                 super::ast::Head::Value(h, args) => one(h) || args.iter().any(|(q, _)| one(q)),
             },
-            Pipe::Choice(c) => c.readings.iter().flatten().any(one),
+            Pipe::Choice(c) => {
+                if let Some((_, b)) = self.choices.touches.borrow().get(&(Arc::as_ptr(c) as usize)) {
+                    return *b;
+                }
+                let b = c.readings.iter().flatten().any(one);
+                self.choices.touches.borrow_mut().insert(Arc::as_ptr(c) as usize, (c.clone(), b));
+                b
+            }
             Pipe::Lit(_) | Pipe::Var(_) => false,
         }
     }
@@ -1396,16 +1412,23 @@ impl<'s> Subst<'s> {
                 Pipe::Var(Slot::Local(self.name(*n), self.holds(h)))
             }
             Pipe::FnValue(q) => Pipe::FnValue(Arc::new(self.pipe(q)?)),
-            Pipe::Choice(c) => match c.pick().filter(|_| !self.fresh) {
-                Some(k) => self.pipe(c.reading(k)?)?,
-                None => {
-                    let readings = c.readings.iter().map(|r| match r {
-                        Ok(q) => self.pipe(q).map(Ok),
-                        Err(e) => Ok(Err(e.clone())),
-                    });
-                    Pipe::Choice(Arc::new(super::ast::Choice { on: c.on, readings: readings.collect::<Result<_, String>>()?, picked: self.cell(&c.picked) }))
+            Pipe::Choice(c) => {
+                if let Some((_, q)) = self.choices.copies.borrow().get(&(Arc::as_ptr(c) as usize)) {
+                    return Ok(q.clone());
                 }
-            },
+                let q = match c.pick().filter(|_| !self.fresh) {
+                    Some(k) => self.pipe(c.reading(k)?)?,
+                    None => {
+                        let readings = c.readings.iter().map(|r| match r {
+                            Ok(q) => self.pipe(q).map(Ok),
+                            Err(e) => Ok(Err(e.clone())),
+                        });
+                        Pipe::Choice(Arc::new(super::ast::Choice { on: c.on, readings: readings.collect::<Result<_, String>>()?, picked: self.cell(&c.picked) }))
+                    }
+                };
+                self.choices.copies.borrow_mut().insert(Arc::as_ptr(c) as usize, (c.clone(), q.clone()));
+                q
+            }
             Pipe::Apply(a) => {
                 let mut b = a.map(|q| self.pipe(q))?;
                 if self.fresh {
@@ -1433,7 +1456,7 @@ pub(crate) fn renamed(p: &Pipe, names: Vec<(Name, Name)>) -> Result<Pipe, String
     if names.is_empty() {
         return Ok(p.clone());
     }
-    Subst { owned: names, pipes: Vec::new(), values: Vec::new(), runs: false, fresh: false, branches: Default::default() }.pipe(p)
+    Subst { owned: names, pipes: Vec::new(), values: Vec::new(), runs: false, fresh: false, branches: Default::default(), choices: Default::default() }.pipe(p)
 }
 
 /// What a body read in a group of functions that call each other runs once the group is
@@ -1583,7 +1606,7 @@ fn direct(c: &Call, args: &[Pipe]) -> Option<Arc<Pipe>> {
     let types = c.checked().map(|(ts, ..)| ts);
     let ty = |i: usize| types.as_ref().and_then(|ts| ts.get(i).cloned()).unwrap_or_else(|| def.params[i].ty.clone());
     let assigned = |i: usize| std::iter::once(&**own).chain(args).any(|q| any(q, true, &mut |b| matches!(b, Pipe::Bind(Slot::Global(j), _, _) if *j == i)));
-    let mut s = Subst { owned: Vec::new(), pipes: vec![None; args.len()], values: Vec::new(), runs: true, fresh: false, branches: Default::default() };
+    let mut s = Subst { owned: Vec::new(), pipes: vec![None; args.len()], values: Vec::new(), runs: true, fresh: false, branches: Default::default(), choices: Default::default() };
     for (i, (p, a)) in def.params.iter().zip(args).enumerate() {
         match (ty(i), a) {
             (t, Pipe::Lit(_)) if !matches!(t, Ty::Fn(..)) => s.values.push((p.name.into(), a)),
@@ -1693,35 +1716,45 @@ fn names(p: &Pipe, n: Name, reads: bool) -> bool {
 /// Whether `f` holds for `p` or a term inside it; with `bodies` also inside the bodies of the
 /// `@inline` calls, which run in the same run.
 pub(crate) fn any(p: &Pipe, bodies: bool, f: &mut dyn FnMut(&Pipe) -> bool) -> bool {
+    any_in(p, bodies, f, &mut Default::default())
+}
+
+/// `any`, `seen` the choices walked: readings share them, and one walked found nothing.
+fn any_in(p: &Pipe, bodies: bool, f: &mut dyn FnMut(&Pipe) -> bool, seen: &mut rustc_hash::FxHashSet<usize>) -> bool {
     if crate::interp::eval::stack_low() {
-        return crate::interp::eval::on_new_stack(|| any(p, bodies, f));
+        return crate::interp::eval::on_new_stack(|| any_in(p, bodies, f, seen));
+    }
+    if let Pipe::Choice(c) = p
+        && !seen.insert(Arc::as_ptr(c) as usize)
+    {
+        return false;
     }
     if f(p) {
         return true;
     }
     match p {
         Pipe::App(fun, args) => {
-            any_of(args.iter(), bodies, f)
+            any_of(args.iter(), bodies, f, seen)
                 || match fun {
-                    Fun::Def(c) if bodies && c.def.inline => any(&c.body, bodies, f),
+                    Fun::Def(c) if bodies && c.def.inline => any_in(&c.body, bodies, f, seen),
                     _ => false,
                 }
         }
-        Pipe::Seq(ps) => any_of(ps.iter(), bodies, f),
-        Pipe::Tuple(ps, _) => any_of(ps.iter().map(|(q, _)| q), bodies, f),
-        Pipe::Bind(_, q, _) | Pipe::Unpack(_, q) => any(q, bodies, f),
-        Pipe::FnValue(q) => any(q, bodies, f),
+        Pipe::Seq(ps) => any_of(ps.iter(), bodies, f, seen),
+        Pipe::Tuple(ps, _) => any_of(ps.iter().map(|(q, _)| q), bodies, f, seen),
+        Pipe::Bind(_, q, _) | Pipe::Unpack(_, q) => any_in(q, bodies, f, seen),
+        Pipe::FnValue(q) => any_in(q, bodies, f, seen),
         Pipe::Apply(a) => match &a.head {
-            super::ast::Head::Call { call, .. } => any(call, bodies, f),
-            super::ast::Head::Value(h, args) => any_of(std::iter::once(h).chain(args.iter().map(|(q, _)| q)), bodies, f),
+            super::ast::Head::Call { call, .. } => any_in(call, bodies, f, seen),
+            super::ast::Head::Value(h, args) => any_of(std::iter::once(h).chain(args.iter().map(|(q, _)| q)), bodies, f, seen),
         },
-        Pipe::Choice(c) => any_of(c.readings.iter().flatten(), bodies, f),
+        Pipe::Choice(c) => any_of(c.readings.iter().flatten(), bodies, f, seen),
         Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) => false,
     }
 }
 
-fn any_of<'p>(mut ps: impl Iterator<Item = &'p Pipe>, bodies: bool, f: &mut dyn FnMut(&Pipe) -> bool) -> bool {
-    ps.any(|q| any(q, bodies, f))
+fn any_of<'p>(mut ps: impl Iterator<Item = &'p Pipe>, bodies: bool, f: &mut dyn FnMut(&Pipe) -> bool, seen: &mut rustc_hash::FxHashSet<usize>) -> bool {
+    ps.any(|q| any_in(q, bodies, f, seen))
 }
 
 /// Whether the value `e` runs steps: a pipeline other than a variable inside it.

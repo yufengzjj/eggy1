@@ -63,9 +63,15 @@ impl Drop for Pipe {
 }
 
 /// A fact about nodes of programs, each found once for a pass that asks it of a node and of the
-/// nodes around it: a call by its arguments and function, a sequence by its steps. The table holds
+/// nodes around it: a call by its arguments and function, a sequence by its steps, a choice by
+/// itself (readings share it, so it is found once however many readings hold it). The table holds
 /// each node it has, so no other node takes the address it is found by while the table lives.
 pub(crate) struct Facts<V>(crate::hash::FastMap<(usize, usize), (Pipe, V)>);
+
+/// The choices a walk with `Pipe::each` has gone into, by address: readings share them, so it
+/// goes into each once.
+#[derive(Default)]
+pub(crate) struct Walked(std::cell::RefCell<rustc_hash::FxHashSet<usize>>);
 
 impl<V: Copy> Default for Facts<V> {
     fn default() -> Self {
@@ -78,6 +84,7 @@ impl<V: Copy> Facts<V> {
         match p {
             Pipe::App(f, args) => Some((Arc::as_ptr(&args.list) as *const Pipe as usize, f.addr())),
             Pipe::Seq(ps) => Some((Arc::as_ptr(ps.arc()) as *const Pipe as usize, 0)),
+            Pipe::Choice(c) => Some((Arc::as_ptr(c) as usize, 0)),
             _ => None,
         }
     }
@@ -1219,15 +1226,16 @@ impl Pipe {
 
     /// `f` on each pipeline directly inside `self`, also inside its expressions: the
     /// pipeline arguments, the steps of a sequence and the last arguments written of calls, the
-    /// pipeline arguments of a call (not the body it calls).
-    pub fn each<'p>(&'p self, f: &mut dyn FnMut(&'p Pipe)) {
+    /// pipeline arguments of a call (not the body it calls); the readings of a choice only where
+    /// the walk has not gone into it before (`walked`).
+    pub(crate) fn each<'p>(&'p self, walked: &Walked, f: &mut dyn FnMut(&'p Pipe)) {
         match self {
             Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) | Pipe::FnValue(_) => {}
-            _ if crate::interp::eval::stack_low() => crate::interp::eval::on_new_stack(|| self.each(f)),
+            _ if crate::interp::eval::stack_low() => crate::interp::eval::on_new_stack(|| self.each(walked, f)),
             Pipe::App(fun, args) => {
                 for (i, a) in args.iter().enumerate() {
                     match fun.param_ty(args, i) {
-                        Some(t) if !t.is_step() => a.each_in_expr(f),
+                        Some(t) if !t.is_step() => a.each_in_expr(walked, f),
                         _ => f(a),
                     }
                 }
@@ -1237,29 +1245,30 @@ impl Pipe {
             Pipe::Tuple(ps, _) => ps.iter().for_each(|(q, _)| f(q)),
             Pipe::Unpack(_, q) => f(q),
             Pipe::Apply(a) => match &a.head {
-                Head::Call { call, .. } => call.each(f),
+                Head::Call { call, .. } => call.each(walked, f),
                 Head::Value(h, args) => {
                     f(h);
                     args.iter().for_each(|(q, _)| f(q));
                 }
             },
-            Pipe::Choice(c) => c.readings.iter().flatten().for_each(f),
+            Pipe::Choice(c) if walked.0.borrow_mut().insert(Arc::as_ptr(c) as usize) => c.readings.iter().flatten().for_each(f),
+            Pipe::Choice(_) => {}
         }
     }
 
     /// `each` for the value argument `self`: a sequence's steps before the last are pipelines,
     /// the last is read as a value argument again.
-    fn each_in_expr<'p>(&'p self, f: &mut dyn FnMut(&'p Pipe)) {
+    fn each_in_expr<'p>(&'p self, walked: &Walked, f: &mut dyn FnMut(&'p Pipe)) {
         if crate::interp::eval::stack_low() {
-            return crate::interp::eval::on_new_stack(|| self.each_in_expr(f));
+            return crate::interp::eval::on_new_stack(|| self.each_in_expr(walked, f));
         }
         match self {
             Pipe::Seq(ps) => {
                 let (e, steps) = ps.split_last().expect("a sequence has a last step");
                 steps.iter().for_each(&mut *f);
-                e.each_in_expr(f);
+                e.each_in_expr(walked, f);
             }
-            e => e.each(f),
+            e => e.each(walked, f),
         }
     }
 }

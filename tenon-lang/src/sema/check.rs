@@ -29,7 +29,7 @@ impl Compiled {
         let defined_at = |i: usize| run.iter().position(|t| matches!(*t.pipe, Pipe::Bind(Slot::Global(j), _, _) if t.defines && j == i));
         let first = self.program[..from].iter().filter(|t| t.run).count();
         for (k, t) in run.iter().enumerate().skip(first) {
-            let (mut read, mut bound, mut seen) = (Vec::new(), Vec::new(), Vec::new());
+            let (mut read, mut bound, mut seen) = (Vec::new(), Vec::new(), Seen::default());
             match &*t.pipe {
                 Pipe::Bind(Slot::Global(_), e, _) if t.defines => globals_read(e, &self.defs, &mut read, &mut bound, &mut seen),
                 p => globals_read(p, &self.defs, &mut read, &mut bound, &mut seen),
@@ -243,7 +243,8 @@ impl Compiled {
     pub(crate) fn uses(&self) -> Vec<(String, Uses)> {
         let roots: Vec<(Sym, &Pipe, Vec<Sym>)> = self.defs.iter().filter(|d| !d.has_names() && !d.inline).map(|d| (d.name, &*d.body, d.bound())).collect();
         let mut called = Vec::new();
-        roots.iter().for_each(|(_, p, _)| instances(p, &mut called));
+        let walked = Default::default();
+        roots.iter().for_each(|(_, p, _)| instances(p, &mut called, &walked));
         let mut out: Vec<(String, Uses)> = self.top_uses().into_iter().chain(roots.iter().map(|(name, p, bound)| (name.to_string(), body_uses(p, bound.clone())))).collect();
         out.extend(called.iter().map(|(name, _, body, bound)| (name.to_string(), body_uses(body, bound.clone()))));
         out
@@ -312,30 +313,30 @@ pub(crate) fn holds_fn(t: &crate::types::Ty) -> bool {
 
 /// The calls in `p` of functions with name parameters, and those in the bodies they run, each
 /// once per function and name arguments: the function's name, the name arguments, the body.
-fn instances(p: &Pipe, out: &mut Vec<(Sym, Vec<Name>, std::sync::Arc<Pipe>, Vec<Sym>)>) {
-    p.each(&mut |q| instances(q, out));
+fn instances(p: &Pipe, out: &mut Vec<(Sym, Vec<Name>, std::sync::Arc<Pipe>, Vec<Sym>)>, walked: &super::ast::Walked) {
+    p.each(walked, &mut |q| instances(q, out, walked));
     if let Some((c, _)) = p.call()
         && c.def.inline
     {
-        instances(&c.body, out);
+        instances(&c.body, out, walked);
     } else if let Pipe::App(super::ast::Fun::Def(c), args) = p
         && c.def.has_names()
     {
         let names: Vec<Name> = args.iter().filter_map(|a| if let Pipe::Name(n) = a { Some(*n) } else { None }).collect();
         if !out.iter().any(|(n, ns, ..)| *n == c.def.name && *ns == names) {
             out.push((c.def.name, names, c.body.clone(), c.def.bound()));
-            instances(&c.body, out);
+            instances(&c.body, out, walked);
         }
     }
 }
 
 /// The global variables `p` reads into `read` and binds into `bound`, also in the bodies of the
-/// functions it calls (`seen`, by name, each once).
-fn globals_read(p: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], read: &mut Vec<usize>, bound: &mut Vec<usize>, seen: &mut Vec<Sym>) {
+/// functions it calls (`seen`, each once, and each choice once: readings share them).
+fn globals_read(p: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], read: &mut Vec<usize>, bound: &mut Vec<usize>, seen: &mut Seen) {
     if crate::interp::eval::stack_low() {
         return crate::interp::eval::on_new_stack(|| globals_read(p, defs, read, bound, seen));
     }
-    let all = |ps: &[Pipe], read: &mut Vec<usize>, bound: &mut Vec<usize>, seen: &mut Vec<Sym>| ps.iter().for_each(|q| globals_read(q, defs, read, bound, seen));
+    let all = |ps: &[Pipe], read: &mut Vec<usize>, bound: &mut Vec<usize>, seen: &mut Seen| ps.iter().for_each(|q| globals_read(q, defs, read, bound, seen));
     match p {
         Pipe::Var(Slot::Global(i)) => read.push(*i),
         Pipe::Bind(x, q, _) => {
@@ -347,9 +348,8 @@ fn globals_read(p: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], read: &mut 
         Pipe::App(f, ps) => {
             all(ps, read, bound, seen);
             if let Fun::Def(c) = f
-                && !seen.contains(&c.def.name)
+                && seen.names.insert(c.def.name)
             {
-                seen.push(c.def.name);
                 let d = c.latest_def(defs);
                 let body = if std::sync::Arc::ptr_eq(d, &c.def) { c.body.clone() } else { d.body.clone() };
                 globals_read(&body, defs, read, bound, seen);
@@ -366,9 +366,17 @@ fn globals_read(p: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], read: &mut 
                 args.iter().for_each(|(q, _)| globals_read(q, defs, read, bound, seen));
             }
         },
-        Pipe::Choice(c) => c.readings.iter().flatten().for_each(|q| globals_read(q, defs, read, bound, seen)),
+        Pipe::Choice(c) if seen.choices.insert(std::sync::Arc::as_ptr(c) as usize) => c.readings.iter().flatten().for_each(|q| globals_read(q, defs, read, bound, seen)),
+        Pipe::Choice(_) => {}
         Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) => {}
     }
+}
+
+/// The functions and the choices `globals_read` walked.
+#[derive(Default)]
+struct Seen {
+    names: rustc_hash::FxHashSet<Sym>,
+    choices: rustc_hash::FxHashSet<usize>,
 }
 
 /// How to bind `r` before its read: outside the arguments of calls, which may not run.

@@ -4,3 +4,36 @@
 (f 3)
 
 # expect value: 0
+
+# ---
+# The readings shared in the body of an @inline function of the group, copied for each call.
+(def @inline (h n) (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (n + 0))))))))))))))))))))))))))
+(def (f n) (if (n < 1) 0 (h (n - 1)) 0))
+(f 3)
+
+# expect value: 0
+
+# ---
+# The readings shared in a case branch that binds a variable, renamed and walked for the variables it binds.
+(def (f n) (if (n < 1) 0 (g (n - 1)) 0))
+(def (g n) (case (some v) (w = v |> (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f w))))))))))))))))))))))))) none 0 (some n)))
+(f 3)
+
+# expect value: 0
+
+# ---
+# The readings shared in a case branch, renamed.
+(def (f n) (if (n < 1) 0 (g (n - 1)) 0))
+(def (g n) (case (some v) (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f v)))))))))))))))))))))))) none 0 (some n)))
+(f 3)
+
+# expect value: 0
+
+# ---
+# The readings shared in a body with a parameter alone in a tuple, filled once the parameter's type is known.
+(def (f n) (if (n < 1) 0 (g (n - 1)) 0))
+(def (g n) t = (n, 0) |> (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f 0)))))))))))))))))))))))))
+(f 3)
+
+# expect warning: g: variable t is bound and never read
+# expect value: 0

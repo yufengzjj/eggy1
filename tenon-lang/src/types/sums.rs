@@ -650,9 +650,9 @@ impl<'a> crate::sema::elab::Elab<'a> {
             let binds = steps.len() > 1;
             let body = crate::sema::defs::renamed(&crate::sema::elab::seq_of(steps), renamed)?;
             if self.values.len() > bound {
-                fn walk(p: &Pipe, f: &mut dyn FnMut(&Pipe)) {
+                fn walk(p: &Pipe, f: &mut dyn FnMut(&Pipe), walked: &crate::sema::ast::Walked) {
                     f(p);
-                    crate::interp::eval::deep(|| p.each(&mut |q| walk(q, f)));
+                    crate::interp::eval::deep(|| p.each(walked, &mut |q| walk(q, f, walked)));
                 }
                 let left = &self.values.as_slice()[values..];
                 let dropped = &mut self.dropped;
@@ -664,7 +664,7 @@ impl<'a> crate::sema::elab::Elab<'a> {
                     {
                         dropped.push(n.base);
                     }
-                });
+                }, &Default::default());
             }
             self.values.truncate(values);
             self.fns.truncate(fns);
