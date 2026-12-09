@@ -1747,15 +1747,16 @@ pub(crate) fn check_defs(group: &[DefCheck]) -> Result<Vec<DefTypes>, String> {
 /// they stand for), those of no variable of it past `traits::FREE`.
 fn obligations(cx: &Infer, k: usize, orders: &[&[u32]], group: &[DefCheck]) -> Vec<crate::types::traits::Ob> {
     use crate::types::traits::{FREE, Ob, Want};
-    let at = |t: &Ty| cx.zonk(t).map_vars(&mut |v| Ty::Var(orders[k].iter().position(|o| *o == v).map_or(FREE + v, |i| i as u32)));
+    let mut memo = Default::default();
+    let mut at = |t: &Ty| cx.zonk_memo(t, &mut memo).map_vars(&mut |v| Ty::Var(orders[k].iter().position(|o| *o == v).map_or(FREE + v, |i| i as u32)));
     cx.wanted
         .iter()
         .filter(|w| w.body == k)
         .filter_map(|w| {
             let (want, args) = match &w.need {
-                super::infer::Need::Trait(t) => (Want::Trait(t.clone()), w.args.iter().map(at).collect()),
-                super::infer::Need::Compare => (Want::Compare, w.args.iter().map(at).collect()),
-                super::infer::Need::Def(c) => (Want::Def(c.clone()), w.args.iter().map(at).collect()),
+                super::infer::Need::Trait(t) => (Want::Trait(t.clone()), w.args.iter().map(&mut at).collect()),
+                super::infer::Need::Compare => (Want::Compare, w.args.iter().map(&mut at).collect()),
+                super::infer::Need::Def(c) => (Want::Def(c.clone()), w.args.iter().map(&mut at).collect()),
                 super::infer::Need::Own(j) if orders[*j].is_empty() => return None,
                 super::infer::Need::Own(j) => (Want::Def(group[*j].wheres.clone()), orders[*j].iter().map(|v| at(&Ty::Var(*v))).collect()),
             };

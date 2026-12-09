@@ -464,7 +464,13 @@ impl<'a> Infer<'a> {
 
     /// `t` with every variable bound written out.
     pub(crate) fn zonk(&self, t: &Ty) -> Ty {
-        zonk_in(&self.vars, t)
+        zonk_in(&self.vars, t, &mut ())
+    }
+
+    /// `zonk`, each variable bound written out once into `memo` for the later calls; valid
+    /// while no variable is bound or unbound.
+    pub(crate) fn zonk_memo(&self, t: &Ty, memo: &mut crate::hash::FastMap<u32, Ty>) -> Ty {
+        zonk_in(&self.vars, t, memo)
     }
 
     fn occurs(&self, k: u32, t: &Ty) -> bool {
@@ -1207,8 +1213,9 @@ impl<'a> Infer<'a> {
     /// An error for a value variable that holds a function value, which only a variable with
     /// its type written holds.
     fn no_fn_values(&self) -> Result<(), String> {
+        let mut memo = Default::default();
         for (n, t) in self.locals.iter().into_iter().filter(|(n, _)| !super::defs::param_local(*n) && !crate::types::sums::copy_local(*n)) {
-            if let t @ Ty::Fn(..) = self.zonk(&t) {
+            if let t @ Ty::Fn(..) = self.zonk_memo(&t, &mut memo) {
                 let (branch, n) = (crate::types::sums::branch_local(n), n.written());
                 return Err(match branch {
                     true => format!("{n} holds {t}, a function value: a branch of case binds one where its type is written, as in (TAG {n}:{t})"),
@@ -1750,18 +1757,50 @@ fn watch(lists: &mut Vec<Vec<u64>>, k: u32, n: u64) {
     lists[k].push(n);
 }
 
+/// The variables written out so far by a run of `zonk_in`: none kept (`()`), or each bound one
+/// by its number.
+trait Written {
+    fn get(&self, k: u32) -> Option<Ty>;
+    fn put(&mut self, k: u32, t: &Ty);
+}
+
+impl Written for () {
+    fn get(&self, _: u32) -> Option<Ty> {
+        None
+    }
+
+    fn put(&mut self, _: u32, _: &Ty) {}
+}
+
+impl Written for crate::hash::FastMap<u32, Ty> {
+    fn get(&self, k: u32) -> Option<Ty> {
+        self.get(&k).cloned()
+    }
+
+    fn put(&mut self, k: u32, t: &Ty) {
+        self.insert(k, t.clone());
+    }
+}
+
 /// `t` with every variable `vars` binds written out.
-fn zonk_in(vars: &[Option<Ty>], t: &Ty) -> Ty {
+fn zonk_in(vars: &[Option<Ty>], t: &Ty, memo: &mut impl Written) -> Ty {
     if !t.has_vars() {
         return t.clone();
     }
     if crate::interp::eval::stack_low() {
-        return crate::interp::eval::on_new_stack(|| zonk_in(vars, t));
+        return crate::interp::eval::on_new_stack(|| zonk_in(vars, t, memo));
     }
-    let zonk = |t: &Ty| zonk_in(vars, t);
+    let mut zonk = |t: &Ty| zonk_in(vars, t, memo);
     match t {
         Ty::Var(k) => match &vars[*k as usize] {
-            Some(u) => zonk(u),
+            Some(u) => match memo.get(*k) {
+                Some(w) => w,
+                None => {
+                    let w = zonk_in(vars, u, memo);
+                    memo.put(*k, &w);
+                    w
+                }
+            },
             None => t.clone(),
         },
         Ty::Returned(t) => Ty::Returned(std::sync::Arc::new(zonk(t))),
