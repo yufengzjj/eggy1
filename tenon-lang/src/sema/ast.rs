@@ -5,6 +5,7 @@ use crate::sym::{Full, Name, Sym};
 use crate::types::{Param, Ty};
 use crate::interp::vars::var;
 use std::fmt;
+use std::fmt::Write as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 
@@ -1443,72 +1444,198 @@ pub(crate) fn operand(n: Name) -> Option<(usize, Pipe)> {
     Some((i, o.clone()))
 }
 
+/// Steps with a warning of their own, which the warning of a step they are in writes `(...)`.
+/// Each is found by the list its sequence or call holds, or else by its address, which the
+/// caller keeps from being taken by another node while this lives.
+#[derive(Default)]
+pub(crate) struct Elide(rustc_hash::FxHashSet<(usize, usize)>);
+
+impl Elide {
+    pub(crate) fn key(p: &Pipe) -> (usize, usize) {
+        match p {
+            Pipe::App(f, args) => (Arc::as_ptr(&args.list) as *const Pipe as usize, f.addr()),
+            Pipe::Seq(ps) => (Arc::as_ptr(ps.arc()) as *const Pipe as usize, 0),
+            p => (p as *const Pipe as usize, usize::MAX),
+        }
+    }
+
+    pub(crate) fn insert(&mut self, key: (usize, usize)) {
+        self.0.insert(key);
+    }
+
+    /// `p` as `show` writes it, the steps of `self` in it but `p` itself written `(...)`.
+    pub(crate) fn show(&self, p: &Pipe, key: (usize, usize)) -> String {
+        let mut o = Out { s: String::new(), elide: Some((self, key)) };
+        w_show(&mut o, p);
+        o.s
+    }
+}
+
+/// Where `show` and the functions beside it write, and the steps it writes `(...)`.
+struct Out<'e> {
+    s: String,
+    elide: Option<(&'e Elide, (usize, usize))>,
+}
+
+impl Out<'_> {
+    /// Writes `(...)` where `p` is one of the steps it writes so: true where it did.
+    fn elided(&mut self, p: &Pipe) -> bool {
+        let Some((e, root)) = self.elide else { return false };
+        let k = Elide::key(p);
+        if k == root || !e.0.contains(&k) {
+            return false;
+        }
+        self.s.push_str("(...)");
+        true
+    }
+}
+
+fn text(f: impl FnOnce(&mut Out)) -> String {
+    let mut o = Out { s: String::new(), elide: None };
+    f(&mut o);
+    o.s
+}
+
+/// Ends the call written from `at` on with ` `, so that `g` and `)` follow: its last `)`
+/// dropped where it is written in parentheses, else a `(` put before it.
+fn open_call(o: &mut Out, at: usize) {
+    let t = &o.s[at..];
+    if t.len() >= 2 && t.starts_with('(') && t.ends_with(')') {
+        o.s.pop();
+    } else {
+        o.s.insert(at, '(');
+    }
+    o.s.push(' ');
+}
+
 /// `e` where an operand of level `need` stands: in parentheses where it is a call of an operator
 /// of a lower level, as the declarations seen here give them (`Space::fixity`).
 pub(crate) fn show_expr(e: &Pipe, need: u8) -> String {
+    text(|o| w_expr(o, e, need))
+}
+
+fn w_expr(o: &mut Out, e: &Pipe, need: u8) {
     if crate::interp::eval::stack_low() {
-        return crate::interp::eval::on_new_stack(|| show_expr(e, need));
+        return crate::interp::eval::on_new_stack(|| w_expr(o, e, need));
+    }
+    if o.elided(e) {
+        return;
     }
     use crate::parse::names::Assoc;
-    let (s, prec) = match e {
-        Pipe::Lit(l) => (l.written().to_string(), ATOM),
-        _ if let Some((m, n, args)) = op_of(e) => {
+    let op = match e {
+        Pipe::Lit(_) => None,
+        _ => op_of(e).map(|(m, n, args)| {
             let prefix = crate::parse::lexer::is_prefix(&n);
             let fixity = crate::parse::names::with(|s| s.fixity(m, &n, prefix));
-            let o = crate::parse::names::shown(m, n);
             let (assoc, p) = fixity.map_or((Assoc::None, 0), |f| (f.assoc, f.level));
-            match (args, assoc) {
-                ([x], _) => (format!("{o}{}", show_expr(x, ATOM)), p),
-                ([x, y], Assoc::Left) => (format!("{} {o} {}", show_expr(x, p), show_expr(y, p + 1)), p),
-                ([x, y], Assoc::Right) => (format!("{} {o} {}", show_expr(x, p + 1), show_expr(y, p)), p),
-                (xs, _) => (xs.iter().map(|c| show_expr(c, p + 1)).collect::<Vec<_>>().join(&format!(" {o} ")), p),
+            (crate::parse::names::shown(m, n), assoc, p, args)
+        }),
+    };
+    let wrap = op.as_ref().map_or(ATOM, |f| f.2) < need;
+    if wrap {
+        o.s.push('(');
+    }
+    match (e, op) {
+        (Pipe::Lit(l), _) => o.s.push_str(l.written()),
+        (_, Some((name, assoc, p, args))) => match (args, assoc) {
+            ([x], _) => {
+                o.s.push_str(&name);
+                w_expr(o, x, ATOM);
             }
+            ([x, y], Assoc::Left | Assoc::Right) => {
+                let left = matches!(assoc, Assoc::Left);
+                w_expr(o, x, if left { p } else { p + 1 });
+                let _ = write!(o.s, " {name} ");
+                w_expr(o, y, if left { p + 1 } else { p });
+            }
+            (xs, _) => {
+                for (i, c) in xs.iter().enumerate() {
+                    if i > 0 {
+                        let _ = write!(o.s, " {name} ");
+                    }
+                    w_expr(o, c, p + 1);
+                }
+            }
+        },
+        (Pipe::App(Fun::Builtin(b), args), _) if let Some(c) = crate::types::sums::cases(b) => w_cases(o, c, args),
+        (Pipe::App(Fun::Builtin(b), args), _) if args.is_empty() => o.s.push_str(&b.shown()),
+        (Pipe::App(Fun::Builtin(b), args), _) => w_form(o, &b.shown(), args, |o, _, a| match a {
+            Pipe::Name(n) => {
+                let _ = write!(o.s, "{n}");
+            }
+            a => w_expr(o, a, 0),
+        }),
+        (Pipe::Var(Slot::Global(i)), _) => o.s.push_str(&var(*i).shown()),
+        (Pipe::Var(Slot::Param(_, n, _)), _) => {
+            let _ = write!(o.s, "{n}");
         }
-        Pipe::App(Fun::Builtin(b), args) if let Some(c) = crate::types::sums::cases(b) => (crate::types::sums::shown(c, args, &stage), ATOM),
-        Pipe::App(Fun::Builtin(b), args) if args.is_empty() => (b.shown(), ATOM),
-        Pipe::App(Fun::Builtin(b), args) => (form(&b.shown(), &args.iter().map(|a| if let Pipe::Name(n) = a { n.to_string() } else { show_expr(a, 0) }).collect::<Vec<_>>()), ATOM),
-        Pipe::Var(Slot::Global(i)) => (var(*i).shown(), ATOM),
-        Pipe::Var(Slot::Param(_, n, _)) => (n.to_string(), ATOM),
-        p @ Pipe::Seq(_) if let Some(s) = inline_last_written(p) => (s, ATOM),
-        Pipe::Seq(ps) => match &ps[..] {
+        (Pipe::Seq(ps), _) if inline_last(ps).is_some() => w_inline_last(o, ps),
+        (Pipe::Seq(ps), _) => match &ps[..] {
             [g, f] if let Some(r) = value_name(g)
                 && (matches!(f, Pipe::App(Fun::Builtin(b), _) if b.sig.last.as_ref().is_some_and(|i| i.ty.is_value())) || matches!(f, Pipe::Var(Slot::Param(..) | Slot::Local(_, Holds::Fn(..))))) =>
             {
-                let s = show_expr(f, ATOM);
-                let inner = s.strip_prefix('(').and_then(|s| s.strip_suffix(')')).unwrap_or(&s);
-                (format!("({inner} {r})"), ATOM)
+                let at = o.s.len();
+                w_expr(o, f, ATOM);
+                open_call(o, at);
+                o.s.push_str(&r);
+                o.s.push(')');
             }
-            _ => (format!("({})", piped(e).unwrap()), ATOM),
+            ps => {
+                o.s.push('(');
+                w_piped(o, ps);
+                o.s.push(')');
+            }
         },
-        Pipe::App(Fun::Def(_), _) => (show(e), ATOM),
-        p => (show(p), ATOM),
-    };
-    if prec < need { format!("({s})") } else { s }
+        (p, _) => w_show(o, p),
+    }
+    if wrap {
+        o.s.push(')');
+    }
 }
 
-/// The sequence `e` written as steps, `p |> e`, its last step where an operand stands.
-pub(crate) fn piped(e: &Pipe) -> Option<String> {
-    match e {
-        Pipe::Seq(ps) => {
-            let (last, steps) = ps.split_last()?;
-            let steps = match steps {
-                [p] => show(p),
-                ps => show(&Pipe::Seq(ps.into())),
-            };
-            Some(format!("{steps} |> {}", show_expr(last, 0)))
+fn w_piped(o: &mut Out, ps: &[Pipe]) {
+    let Some((last, steps)) = ps.split_last() else { unreachable!("a sequence of steps") };
+    match steps {
+        [p] => w_show(o, p),
+        ps => w_steps(o, ps),
+    }
+    o.s.push_str(" |> ");
+    w_expr(o, last, 0);
+}
+
+/// The steps `ps` as `show` writes a sequence of them.
+fn w_steps(o: &mut Out, ps: &[Pipe]) {
+    if inline_last(ps).is_some() {
+        return w_inline_last(o, ps);
+    }
+    if ps.len() <= 1 {
+        o.s.push('(');
+    }
+    for (i, q) in ps.iter().enumerate() {
+        if i > 0 {
+            o.s.push_str(" |> ");
         }
-        _ => None,
+        w_stage(o, q);
+    }
+    if ps.len() <= 1 {
+        o.s.push(')');
     }
 }
 
 /// `e` as an argument of a form.
-fn show_arg(e: &Pipe) -> String {
+fn w_arg(o: &mut Out, e: &Pipe) {
     if crate::interp::eval::stack_low() {
-        return crate::interp::eval::on_new_stack(|| show_arg(e));
+        return crate::interp::eval::on_new_stack(|| w_arg(o, e));
+    }
+    if o.elided(e) {
+        return;
     }
     match op_of(e) {
-        Some((m, n, [x])) if crate::parse::lexer::is_prefix(&n) => format!("{}{}", crate::parse::names::shown(m, n), show_arg(x)),
-        _ => show_expr(e, ATOM),
+        Some((m, n, [x])) if crate::parse::lexer::is_prefix(&n) => {
+            o.s.push_str(&crate::parse::names::shown(m, n));
+            w_arg(o, x);
+        }
+        _ => w_expr(o, e, ATOM),
     }
 }
 
@@ -1517,149 +1644,327 @@ pub fn show_stage(p: &Pipe) -> String {
     stage(p)
 }
 
-/// A call of an `@inline` function with its last parameter written, `(main r)`, as written.
-fn inline_last_written(p: &Pipe) -> Option<String> {
-    let Pipe::Seq(ps) = p else { return None };
-    let [g, call @ Pipe::App(Fun::Def(c), _)] = &ps[..] else { return None };
+/// The value a call of an `@inline` function with its last parameter written, `(main r)`, is
+/// given, where the steps `ps` are one.
+enum Given<'p> {
+    Name(String),
+    Stage(&'p Pipe),
+}
+
+fn inline_last(ps: &[Pipe]) -> Option<Given<'_>> {
+    let [g, Pipe::App(Fun::Def(c), _)] = ps else { return None };
     let g = match g {
-        g if let Some(n) = value_name(g) => n,
-        g if c.last_written => stage(g),
+        g if let Some(n) = value_name(g) => Given::Name(n),
+        g if c.last_written => Given::Stage(g),
         _ => return None,
     };
-    if !(c.def.inline && c.def.last.is_some()) {
-        return None;
+    (c.def.inline && c.def.last.is_some()).then_some(g)
+}
+
+/// A call of an `@inline` function with its last parameter written, as written (`inline_last`).
+fn w_inline_last(o: &mut Out, ps: &[Pipe]) {
+    let Some(g) = inline_last(ps) else { unreachable!("a call with its last parameter written") };
+    let at = o.s.len();
+    w_show(o, &ps[1]);
+    open_call(o, at);
+    match g {
+        Given::Name(n) => o.s.push_str(&n),
+        Given::Stage(g) => w_stage(o, g),
     }
-    let f = show(call);
-    Some(match f.strip_suffix(')') {
-        Some(head) if f.starts_with('(') => format!("{head} {g})"),
-        _ => format!("({f} {g})"),
-    })
+    o.s.push(')');
 }
 
 pub(crate) fn stage(p: &Pipe) -> String {
-    if let Some(s) = inline_last_written(p) {
-        return s;
+    text(|o| w_stage(o, p))
+}
+
+fn w_stage(o: &mut Out, p: &Pipe) {
+    if o.elided(p) {
+        return;
     }
     match p {
-        Pipe::Seq(ps) if ps.len() > 1 => format!("({})", show(p)),
-        _ => show(p),
+        Pipe::Seq(ps) if inline_last(ps).is_some() => w_inline_last(o, ps),
+        Pipe::Seq(ps) if ps.len() > 1 => {
+            o.s.push('(');
+            w_show(o, p);
+            o.s.push(')');
+        }
+        _ => w_show(o, p),
+    }
+}
+
+/// The steps `ps` as a stage, as `stage` writes a sequence of them or the one step.
+fn w_stage_steps(o: &mut Out, ps: &[Pipe]) {
+    match ps {
+        [p] => w_stage(o, p),
+        ps if inline_last(ps).is_some() => w_inline_last(o, ps),
+        ps if ps.len() > 1 => {
+            o.s.push('(');
+            w_steps(o, ps);
+            o.s.push(')');
+        }
+        ps => w_steps(o, ps),
     }
 }
 
 /// A pipeline argument of a call: a stage, an assignment in parentheses, a value written out as
 /// an argument.
-fn arg_stage(p: &Pipe) -> String {
+fn w_arg_stage(o: &mut Out, p: &Pipe) {
     match p {
-        Pipe::Bind(..) => format!("({})", show(p)),
-        p if written_value(p) => show_arg(p),
-        _ => stage(p),
+        Pipe::Bind(..) => {
+            if o.elided(p) {
+                return;
+            }
+            o.s.push('(');
+            w_show(o, p);
+            o.s.push(')');
+        }
+        p if written_value(p) => w_arg(o, p),
+        _ => w_stage(o, p),
     }
 }
 
-pub(crate) fn form(head: &str, args: &[String]) -> String {
-    format!("({head} {})", args.join(" "))
+/// `(head a b ...)`, each of `args` written by `f` with its position.
+fn w_form<T>(o: &mut Out, head: &str, args: &[T], mut f: impl FnMut(&mut Out, usize, &T)) {
+    o.s.push('(');
+    o.s.push_str(head);
+    o.s.push(' ');
+    for (i, a) in args.iter().enumerate() {
+        if i > 0 {
+            o.s.push(' ');
+        }
+        f(o, i, a);
+    }
+    o.s.push(')');
+}
+
+/// A `case` with its branches `args`.
+fn w_cases(o: &mut Out, c: &crate::types::sums::Cases, args: &[Pipe]) {
+    o.s.push_str("(case");
+    for (b, a) in c.branches.iter().zip(args) {
+        o.s.push(' ');
+        o.s.push_str(&b.pat);
+        o.s.push(' ');
+        match (b.binds, a) {
+            (true, Pipe::Seq(ps)) => w_stage_steps(o, &ps[1..]),
+            _ => w_stage(o, a),
+        }
+    }
+    if let Some(x) = args.get(c.branches.len()) {
+        o.s.push(' ');
+        w_stage(o, x);
+    }
+    o.s.push(')');
 }
 
 /// An argument of a step that is not a pipeline.
-fn show_fixed(a: &Pipe) -> String {
+fn w_fixed(o: &mut Out, a: &Pipe) {
     match a {
-        Pipe::Name(n) => n.to_string(),
-        a => show_arg(a),
+        Pipe::Name(n) => {
+            let _ = write!(o.s, "{n}");
+        }
+        a => w_arg(o, a),
     }
 }
 
 /// The argument `a` of a call for the parameter `p`.
-fn show_call_arg(a: &Pipe, p: &Param) -> String {
+fn w_call_arg(o: &mut Out, a: &Pipe, p: &Param) {
     match (&p.ty, a) {
-        (_, Pipe::Name(n)) => n.to_string(),
-        (t, a) if !t.is_step() && let Some(n) = value_name(a) => n,
-        (t, a) if t.is_step() => arg_stage(a),
-        (_, a) => show_arg(a),
+        (_, Pipe::Name(n)) => {
+            let _ = write!(o.s, "{n}");
+        }
+        (t, a) if !t.is_step() && let Some(n) = value_name(a) => o.s.push_str(&n),
+        (t, a) if t.is_step() => w_arg_stage(o, a),
+        (_, a) => w_arg(o, a),
     }
 }
 
 /// `p` in Tenon, on one line.
 pub fn show(p: &Pipe) -> String {
+    text(|o| w_show(o, p))
+}
+
+fn w_show(o: &mut Out, p: &Pipe) {
     if crate::interp::eval::stack_low() {
-        return crate::interp::eval::on_new_stack(|| show(p));
+        return crate::interp::eval::on_new_stack(|| w_show(o, p));
     }
-    let stages = |ps: &[Pipe]| ps.iter().map(stage).collect::<Vec<_>>();
+    if o.elided(p) {
+        return;
+    }
     match p {
-        p if is_op(p) => show_expr(p, 0),
-        Pipe::App(Fun::Builtin(b), args) if let Some(c) = crate::types::sums::cases(b) => crate::types::sums::shown(c, args, &stage),
-        Pipe::App(Fun::Builtin(b), args) if b.sig.params.is_empty() && !args.is_empty() => form(&b.shown(), &args.iter().map(|a| show_expr(a, ATOM)).collect::<Vec<_>>()),
-        Pipe::App(Fun::Builtin(b), args) => {
-            let shown: Vec<String> = args.iter().enumerate().map(|(i, a)| if b.sig.param(i).is_some_and(|p| p.ty.is_step()) { arg_stage(a) } else { show_fixed(a) }).collect();
-            if shown.is_empty() { b.shown() } else { form(&b.shown(), &shown) }
+        p if is_op(p) => w_expr(o, p, 0),
+        Pipe::App(Fun::Builtin(b), args) if let Some(c) = crate::types::sums::cases(b) => w_cases(o, c, args),
+        Pipe::App(Fun::Builtin(b), args) if b.sig.params.is_empty() && !args.is_empty() => w_form(o, &b.shown(), args, |o, _, a| w_expr(o, a, ATOM)),
+        Pipe::App(Fun::Builtin(b), args) if args.is_empty() => o.s.push_str(&b.shown()),
+        Pipe::App(Fun::Builtin(b), args) => w_form(o, &b.shown(), args, |o, i, a| match b.sig.param(i).is_some_and(|p| p.ty.is_step()) {
+            true => w_arg_stage(o, a),
+            false => w_fixed(o, a),
+        }),
+        Pipe::Seq(ps) => w_steps(o, ps),
+        Pipe::FnValue(q) => w_show(o, q),
+        Pipe::Choice(c) => {
+            if let Some(q) = c.shown() {
+                w_show(o, q);
+            }
         }
-        p if let Some(s) = inline_last_written(p) => s,
-        Pipe::Seq(ps) if ps.len() > 1 => stages(ps).join(" |> "),
-        Pipe::Seq(ps) => format!("({})", stages(ps).join(" |> ")),
-        Pipe::FnValue(q) => show(q),
-        Pipe::Choice(c) => c.shown().map_or_else(String::new, show),
         Pipe::Apply(a) => match &a.head {
-            Head::Call { written, .. } => show(written),
-            Head::Value(h, args) if args.is_empty() => show(h),
-            Head::Value(h, args) => form(&show(h), &args.iter().map(|(q, t)| show_value_arg(q, t)).collect::<Vec<_>>()),
+            Head::Call { written, .. } => w_show(o, written),
+            Head::Value(h, args) if args.is_empty() => w_show(o, h),
+            Head::Value(h, args) => {
+                o.s.push('(');
+                w_show(o, h);
+                o.s.push(' ');
+                for (i, (q, _)) in args.iter().enumerate() {
+                    if i > 0 {
+                        o.s.push(' ');
+                    }
+                    w_value_arg(o, q);
+                }
+                o.s.push(')');
+            }
         },
-        Pipe::Tuple(ps, _) => format!("({})", ps.iter().map(|(q, _)| if written_value(q) { show_expr(q, 0) } else { stage(q) }).collect::<Vec<_>>().join(", ")),
+        Pipe::Tuple(ps, _) => {
+            o.s.push('(');
+            for (i, (q, _)) in ps.iter().enumerate() {
+                if i > 0 {
+                    o.s.push_str(", ");
+                }
+                match written_value(q) {
+                    true => w_expr(o, q, 0),
+                    false => w_stage(o, q),
+                }
+            }
+            o.s.push(')');
+        }
         Pipe::Unpack(slots, q) => {
-            let names: Vec<String> = slots
-                .iter()
-                .map(|x| match x {
-                    Slot::Local(n, Holds::Fn(t, _)) => format!("{}:{t}", n.written()),
-                    Slot::Local(n, _) => n.written().to_string(),
-                    x => format!("{x:?}"),
-                })
-                .collect();
-            format!("({}) = {}", names.join(", "), show_tuple_taken(q))
+            o.s.push('(');
+            for (i, x) in slots.iter().enumerate() {
+                if i > 0 {
+                    o.s.push_str(", ");
+                }
+                let _ = match x {
+                    Slot::Local(n, Holds::Fn(t, _)) => write!(o.s, "{}:{t}", n.written()),
+                    Slot::Local(n, _) => write!(o.s, "{}", n.written()),
+                    x => write!(o.s, "{x:?}"),
+                };
+            }
+            o.s.push_str(") = ");
+            w_tuple_taken(o, q);
         }
         Pipe::App(Fun::Def(c), args) => {
-            let all: Vec<String> = args.iter().zip(c.params().iter()).map(|(a, p)| show_call_arg(a, p)).chain(args.get(c.def.params.len()).map(arg_stage)).collect();
-            if all.is_empty() { c.def.shown() } else { form(&c.def.shown(), &all) }
+            let params = c.params();
+            let n = args.len().min(params.len());
+            let last = args.get(c.def.params.len());
+            if n == 0 && last.is_none() {
+                return o.s.push_str(&c.def.shown());
+            }
+            o.s.push('(');
+            o.s.push_str(&c.def.shown());
+            o.s.push(' ');
+            for (i, (a, p)) in args.iter().zip(params.iter()).enumerate() {
+                if i > 0 {
+                    o.s.push(' ');
+                }
+                w_call_arg(o, a, p);
+            }
+            if let Some(a) = last {
+                if n > 0 {
+                    o.s.push(' ');
+                }
+                w_arg_stage(o, a);
+            }
+            o.s.push(')');
         }
-        Pipe::Var(Slot::Param(_, n, _)) | Pipe::Name(n) => n.written().to_string(),
-        Pipe::Var(Slot::Local(n, _)) => n.written().to_string(),
-        Pipe::Var(Slot::Given(k)) => format!("#{k}"),
-        Pipe::Bind(Slot::Local(n, Holds::Value), q, _) => format!("{} = {}", n.written(), bound(q, show(q))),
-        Pipe::Bind(Slot::Local(n, Holds::Fn(t, _)), q, _) if t.is_step() => format!("{}:{t} = {}", n.written(), stage(q)),
-        Pipe::Bind(Slot::Local(n, Holds::Fn(t, _)), q, _) => format!("{}:{t} = {}", n.written(), show_assigned(q)),
-        Pipe::Bind(Slot::Global(i), v, _) => format!("{} = {}", var(*i).shown(), show_assigned(v)),
+        Pipe::Var(Slot::Param(_, n, _)) | Pipe::Name(n) => o.s.push_str(&n.written()),
+        Pipe::Var(Slot::Local(n, _)) => o.s.push_str(&n.written()),
+        Pipe::Var(Slot::Given(k)) => {
+            let _ = write!(o.s, "#{k}");
+        }
+        Pipe::Bind(Slot::Local(n, Holds::Value), q, _) => {
+            o.s.push_str(&n.written());
+            o.s.push_str(" = ");
+            w_bound(o, q);
+        }
+        Pipe::Bind(Slot::Local(n, Holds::Fn(t, _)), q, _) => {
+            let _ = write!(o.s, "{}:{t} = ", n.written());
+            match t.is_step() {
+                true => w_stage(o, q),
+                false => w_expr(o, q, 0),
+            }
+        }
+        Pipe::Bind(Slot::Global(i), v, _) => {
+            o.s.push_str(&var(*i).shown());
+            o.s.push_str(" = ");
+            w_expr(o, v, 0);
+        }
         Pipe::Bind(Slot::Param(..), _, _) => unreachable!("a parameter is not assigned"),
-        e => show_expr(e, 0),
+        e => w_expr(o, e, 0),
     }
 }
 
-/// The argument `q` of type `t` of a function value.
-fn show_value_arg(q: &Pipe, t: &Ty) -> String {
-    match (t, q) {
-        (_, q) if written_value(q) => show_arg(q),
-        (_, Pipe::Var(Slot::Local(n, _))) => n.written().to_string(),
-        (_, q) => stage(q),
+/// The argument `q` of a function value.
+fn w_value_arg(o: &mut Out, q: &Pipe) {
+    match q {
+        q if written_value(q) => w_arg(o, q),
+        Pipe::Var(Slot::Local(n, _)) => o.s.push_str(&n.written()),
+        q => w_stage(o, q),
     }
 }
 
 /// `q` written where a value is taken: a call with its last parameter written as written
 /// (`(f x g)`), else as a stage.
-fn show_taken(q: &Pipe) -> String {
+fn w_taken(o: &mut Out, q: &Pipe) {
     match q {
         Pipe::Seq(ps) if matches!(&ps[..], [g, Pipe::App(..)] if value_name(g).is_some()) => {
-            let (Some(g), call) = (value_name(&ps[0]), show(&ps[1])) else { unreachable!() };
-            match call.strip_suffix(')') {
-                Some(c) if call.starts_with('(') => format!("{c} {g})"),
-                _ => format!("({call} {g})"),
-            }
+            let g = value_name(&ps[0]).expect("a value's name");
+            let at = o.s.len();
+            w_show(o, &ps[1]);
+            open_call(o, at);
+            o.s.push_str(&g);
+            o.s.push(')');
         }
-        q => show(q),
+        q => w_show(o, q),
     }
 }
 
 /// `q` written where a tuple is taken: as `show_taken`, a sequence in parentheses.
 pub(crate) fn show_tuple_taken(q: &Pipe) -> String {
+    text(|o| w_tuple_taken(o, q))
+}
+
+fn w_tuple_taken(o: &mut Out, q: &Pipe) {
     match q {
-        Pipe::Seq(ps) if ps.len() == 2 && value_name(&ps[0]).is_some() => show_taken(q),
-        q => stage(q),
+        Pipe::Seq(ps) if ps.len() == 2 && value_name(&ps[0]).is_some() => w_taken(o, q),
+        q => w_stage(o, q),
     }
+}
+
+/// The right side `q` of a `Bind` as a stage: an assignment in parentheses.
+fn w_bound(o: &mut Out, q: &Pipe) {
+    if o.elided(q) {
+        return;
+    }
+    match q {
+        Pipe::Seq(ps) if ps.len() > 1 => {
+            o.s.push('(');
+            w_show(o, q);
+            o.s.push(')');
+        }
+        Pipe::Bind(..) => {
+            o.s.push('(');
+            w_show(o, q);
+            o.s.push(')');
+        }
+        _ => w_show(o, q),
+    }
+}
+
+fn show_fixed(a: &Pipe) -> String {
+    text(|o| w_fixed(o, a))
+}
+
+fn show_call_arg(a: &Pipe, p: &Param) -> String {
+    text(|o| w_call_arg(o, a, p))
 }
 
 /// The right side `q` of a `Bind`, written `s`, as a stage: an assignment in parentheses.

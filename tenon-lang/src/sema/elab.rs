@@ -185,6 +185,55 @@ fn name_expr(n: Sym) -> Result<Pipe, String> {
 pub(crate) fn seq_of(mut stages: Vec<Pipe>) -> Pipe {
     if stages.len() == 1 { stages.pop().unwrap() } else { Pipe::Seq(stages.into()) }
 }
+/// The function variables bound so far and their types, in order; a name bound again is in it
+/// again.
+#[derive(Clone, Default)]
+pub(crate) struct FnVars {
+    list: Vec<(Sym, Ty)>,
+    at: crate::hash::FastMap<Sym, Vec<usize>>,
+}
+
+impl FnVars {
+    pub(crate) fn push(&mut self, f: (Sym, Ty)) {
+        self.at.entry(f.0).or_default().push(self.list.len());
+        self.list.push(f);
+    }
+
+    pub(crate) fn truncate(&mut self, n: usize) {
+        while self.list.len() > n {
+            let (f, _) = self.list.pop().expect("a function variable");
+            let at = self.at.get_mut(&f).expect("a function variable's places");
+            at.pop();
+            if at.is_empty() {
+                self.at.remove(&f);
+            }
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.list.len()
+    }
+
+    pub(crate) fn iter(&self) -> std::slice::Iter<'_, (Sym, Ty)> {
+        self.list.iter()
+    }
+
+    /// The type of the last binding of `f` among the first `before`.
+    pub(crate) fn latest(&self, f: Sym, before: usize) -> Option<&Ty> {
+        let at = self.at.get(&f)?;
+        let k = at.partition_point(|&i| i < before);
+        k.checked_sub(1).map(|k| &self.list[at[k]].1)
+    }
+}
+
+impl IntoIterator for FnVars {
+    type Item = (Sym, Ty);
+    type IntoIter = std::vec::IntoIter<(Sym, Ty)>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.list.into_iter()
+    }
+}
+
 pub(crate) struct Elab<'a> {
     pub(crate) toks: &'a [Token<'a>],
     /// The text `toks` are lexed from.
@@ -197,7 +246,7 @@ pub(crate) struct Elab<'a> {
     /// check gives each its type.
     pub(crate) values: crate::hash::ListSet<Sym>,
     /// The function variables bound so far in the text (`f:num->num = inc`) and their types.
-    pub(crate) fns: Vec<(Sym, Ty)>,
+    pub(crate) fns: FnVars,
     /// How many of `fns` the top-level items before bound, which a later item replaces only
     /// with a function value of the same type.
     pub(crate) earlier_fns: usize,
@@ -237,7 +286,7 @@ pub(crate) struct TopNames {
     pub(crate) types: Vec<(Name, Ty)>,
     /// The type of the value the statements before give; `None` before one gives one.
     pub(crate) previous: Option<Ty>,
-    fns: Vec<(Sym, Ty)>,
+    fns: FnVars,
     /// A statement gave a value, which the later ones are given.
     pub(crate) value: bool,
     /// The sequence the statements are steps of (`Top::seq`).
@@ -263,7 +312,7 @@ impl TopNames {
 
     /// The type of the function variable `n` of the statements so far.
     pub(crate) fn fn_type(&self, n: Sym) -> Option<&Ty> {
-        self.fns.iter().rev().find(|(f, _)| *f == n).map(|(_, t)| t)
+        self.fns.latest(n, usize::MAX)
     }
 }
 
@@ -276,7 +325,7 @@ impl<'a> Elab<'a> {
             used: Vec::new(),
             params: Vec::new(),
             values: Default::default(),
-            fns: Vec::new(),
+            fns: FnVars::default(),
             earlier_fns: 0,
             holes: Vec::new(),
             has_previous: true,
@@ -454,7 +503,7 @@ impl<'a> Elab<'a> {
 
     /// The type of the function variable `n` bound before in the text.
     pub(crate) fn fn_var(&self, n: Sym) -> Option<Ty> {
-        self.fns.iter().rev().find(|(f, _)| *f == n).map(|(_, t)| t.clone())
+        self.fns.latest(n, usize::MAX).cloned()
     }
 
     /// The function the next item, a name alone, stands for where a function of type `want` is wanted:
@@ -603,7 +652,6 @@ impl<'a> Elab<'a> {
     /// for a parameter without a type by how each is written; the previous step's output fills the
     /// last parameter left.
     fn value_call(&mut self, f: Pipe, ty: Option<Ty>, c: &mut Items) -> Result<Pipe, String> {
-        let shown = super::ast::show(&f);
         let Some(ty) = ty else {
             let mut args = Vec::new();
             while let Some(x) = c.next() {
@@ -616,7 +664,7 @@ impl<'a> Elab<'a> {
         let mut i = 0;
         while i < ps.len() && !c.at_close() {
             let t = ps[i].clone();
-            let whose = || format!("{shown} takes {t}; it is {ty}");
+            let whose = || format!("{} takes {t}; it is {ty}", super::ast::show(&f));
             let x = c.next().expect("an argument before the )");
             let outer = self.has_previous;
             let q = self.arg_read(x, outer, &t, reading_of(&t), &whose);
@@ -626,7 +674,7 @@ impl<'a> Elab<'a> {
             i += 1;
         }
         if !c.at_close() {
-            return Err(format!("{shown} takes {} argument{}: it is {ty}", ps.len(), if ps.len() == 1 { "" } else { "s" }));
+            return Err(format!("{} takes {} argument{}: it is {ty}", super::ast::show(&f), ps.len(), if ps.len() == 1 { "" } else { "s" }));
         }
         let holes: Vec<Param> = ps[i..].iter().map(|t| Param { name: Sym::EMPTY, ty: (*t).clone(), rep: Rep::One, tail: false, literal: false }).collect();
         let takes_previous = self.has_previous && !holes.is_empty();
@@ -785,7 +833,7 @@ impl<'a> Elab<'a> {
             return Err(format!("{n} is a {k} variable, so it cannot hold a function value"));
         }
         self.local_name(n)?;
-        if let Some((_, was)) = self.fns[..self.earlier_fns].iter().rev().find(|(f, _)| *f == n)
+        if let Some(was) = self.fns.latest(n, self.earlier_fns)
             && *was != ty
         {
             return Err(replaced_kind(&n, &Holds::Fn(was.clone(), Cell::new()).what(), &Holds::Fn(ty, Cell::new()).what()));
@@ -1520,7 +1568,7 @@ impl<'a> Elab<'a> {
                 }
             }
             for f in fs {
-                if !self.fns.iter().any(|(g, _)| *g == f.0) {
+                if self.fns.latest(f.0, usize::MAX).is_none() {
                     self.fns.push(f);
                 }
             }

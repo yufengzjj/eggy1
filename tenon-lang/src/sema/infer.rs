@@ -372,7 +372,12 @@ pub(crate) struct Infer<'a> {
     /// The local variables bound again while the type they hold is unknown: the name, the
     /// type held, the new one and the step that gives it. The new type must be the one held
     /// once that is known, by the binding before and the uses, as where it is known already.
-    rebinds: Vec<(Name, Ty, Ty, String)>,
+    /// They are numbered as `waiting` is.
+    rebinds: std::collections::BTreeMap<u64, (Name, Ty, Ty, String)>,
+    /// The rebinds that wait on each variable, by number; some no longer do.
+    rebind_watch: Vec<Vec<u64>>,
+    /// The rebinds a variable they wait on was bound for.
+    rebind_woken: std::collections::BTreeSet<u64>,
     /// What the definition of a global variable without a type gives (`flow::defined_type`).
     pub(crate) defined: Option<Ty>,
     /// The variables that stand for the function values of calls the previous step's output
@@ -411,7 +416,7 @@ impl<'a> Infer<'a> {
             watch: Vec::new(), woken: Default::default(), scanned: 0, settled: 0,
             params: Vec::new(), names: Vec::new(), base: 0, span: 0, values: Default::default(),
             locals: Locals::default(), own: Vec::new(), module: None, out: Vec::new(), checked: Vec::new(), record: false, nodes: Vec::new(),
-            rebinds: Vec::new(), defined: None, unfilled: Vec::new(), expanding: Vec::new(),
+            rebinds: Default::default(), rebind_watch: Vec::new(), rebind_woken: Default::default(), defined: None, unfilled: Vec::new(), expanding: Vec::new(),
             expansions: 0, expanding_at: Vec::new(), pending: Vec::new(), body: 0,
             wanted: Vec::new(), infix: None, next: None, exprs: Vec::new(),
             bare: false, readers: Vec::new(),
@@ -849,7 +854,7 @@ impl<'a> Infer<'a> {
             return Some(Outcome::Wait);
         }
         let at = self.snapshot();
-        if let Err(e) = self.takes_one(&j.p, &j.readers.borrow(), &(j.what)(), &j.g, &j.r) {
+        if let Err(e) = self.takes_one(&j.p, &j.readers.borrow(), &*j.what, &j.g, &j.r) {
             return Some(Outcome::Error(e));
         }
         let o = self.decide(s, forced);
@@ -882,7 +887,7 @@ impl<'a> Infer<'a> {
     /// each: of those a `@junction` hands, one all of them take as it is, else the one each takes
     /// as it is or by a `@convert` (16-X); where no junction hands any or the value is not known
     /// yet, the one they all take as it is or the only one they take.
-    fn takes_one(&mut self, p: &Ty, reads: &[Junction<'a>], shown: &str, previous: &Ty, t: &Ty) -> Result<(), String> {
+    fn takes_one(&mut self, p: &Ty, reads: &[Junction<'a>], shown: &dyn Fn() -> String, previous: &Ty, t: &Ty) -> Result<(), String> {
         let at = self.snapshot();
         let direct = reads.iter().all(|j| self.unify(p, &j.p)).then(|| self.zonk(p));
         self.rollback(at);
@@ -918,7 +923,7 @@ impl<'a> Infer<'a> {
         let wants = wants.collect::<Vec<_>>().join(", ");
         let all_go = |ts: &[Ty]| {
             let ts = ts.iter().map(Ty::to_string).collect::<Vec<_>>().join(", ");
-            Err(format!("in {shown}: {wants}; {ts} all go to them: write the type"))
+            Err(format!("in {}: {wants}; {ts} all go to them: write the type", shown()))
         };
         let g = self.zonk(previous);
         if !matches!(g, Ty::Var(_)) {
@@ -949,7 +954,7 @@ impl<'a> Infer<'a> {
             }
             [] => {
                 let e = "no one type goes to all of them as it is or by one @convert";
-                Err(format!("in {shown}: {wants}; {e}"))
+                Err(format!("in {}: {wants}; {e}", shown()))
             }
             ts => all_go(ts),
         }
@@ -1102,8 +1107,11 @@ impl<'a> Infer<'a> {
     /// `t`, which `from` gives: an error where the two cannot be one type.
     pub(crate) fn rebind(&mut self, n: Name, had: &Ty, t: &Ty, from: &dyn Fn() -> String) -> Result<(), String> {
         match self.top(had) {
-            Ty::Var(_) => {
-                self.rebinds.push((n, had.clone(), t.clone(), from()));
+            Ty::Var(v) => {
+                let (v, k) = (*v, self.next_waiting);
+                self.next_waiting += 1;
+                watch(&mut self.rebind_watch, v, k);
+                self.rebinds.insert(k, (n, had.clone(), t.clone(), from()));
                 Ok(())
             }
             _ => self.rebound(&n, had, t, from),
@@ -1122,19 +1130,26 @@ impl<'a> Infer<'a> {
 
     /// Makes the types of the variables bound again one where the type held is known, or,
     /// with `all`, every one.
+    /// The first in order each time.
     fn rebind_known(&mut self, all: bool) -> Result<(), String> {
-        let mut i = 0;
-        while i < self.rebinds.len() {
-            let (_, had, _, _) = &self.rebinds[i];
-            if !all && matches!(self.top(had), Ty::Var(_)) {
-                i += 1;
+        if all {
+            for (n, had, t, from) in std::mem::take(&mut self.rebinds).into_values() {
+                self.rebound(&n, &had, &t, &|| from.clone())?;
+            }
+            return Ok(());
+        }
+        loop {
+            self.wake();
+            let Some(k) = self.rebind_woken.pop_first() else { return Ok(()) };
+            let Some((_, had, _, _)) = self.rebinds.get(&k) else { continue };
+            if let Ty::Var(v) = self.top(had) {
+                let v = *v;
+                watch(&mut self.rebind_watch, v, k);
                 continue;
             }
-            let (n, had, t, from) = self.rebinds.remove(i);
+            let (n, had, t, from) = self.rebinds.remove(&k).expect("a rebind");
             self.rebound(&n, &had, &t, &|| from.clone())?;
-            i = 0;
         }
-        Ok(())
     }
 
     /// `(a, b) = t`: the value made a tuple of as many positions as names where its type is
@@ -1257,11 +1272,7 @@ impl<'a> Infer<'a> {
     /// Records that the junction numbered `n` waits on the variables `on`.
     fn watch_vars(&mut self, n: u64, on: &[u32]) {
         for &k in on {
-            let k = k as usize;
-            if self.watch.len() <= k {
-                self.watch.resize_with(k + 1, Vec::new);
-            }
-            self.watch[k].push(n);
+            watch(&mut self.watch, k, n);
         }
     }
 
@@ -1274,6 +1285,13 @@ impl<'a> Infer<'a> {
                 let waiting = &self.waiting;
                 ns.retain(|n| waiting.get(n).is_some_and(|j| j.on.contains(&k)));
                 self.woken.extend(ns.iter().copied());
+            }
+            if let Undo::Bound(k) = self.trail[self.scanned]
+                && let Some(ns) = self.rebind_watch.get_mut(k as usize)
+            {
+                let rebinds = &self.rebinds;
+                ns.retain(|n| rebinds.contains_key(n));
+                self.rebind_woken.extend(ns.iter().copied());
             }
             self.scanned += 1;
         }
@@ -1593,6 +1611,15 @@ impl Locals {
     pub(crate) fn iter(&self) -> std::slice::Iter<'_, (Name, Ty)> {
         self.list.iter()
     }
+}
+
+/// Records in `lists` that what is numbered `n` waits on the variable `k`.
+fn watch(lists: &mut Vec<Vec<u64>>, k: u32, n: u64) {
+    let k = k as usize;
+    if lists.len() <= k {
+        lists.resize_with(k + 1, Vec::new);
+    }
+    lists[k].push(n);
 }
 
 /// `t` with every variable `vars` binds written out.

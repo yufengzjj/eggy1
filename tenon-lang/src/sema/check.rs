@@ -1,7 +1,7 @@
 //! The checks of the pipelines a run may use (`Compiled::check_uses`): local variables read before
 //! they are bound; and what a pipeline uses, which the warnings read too.
 
-use super::ast::{Fun, Holds, Pipe, Slot, show};
+use super::ast::{Elide, Fun, Holds, Pipe, Slot, show};
 use super::defs::{Call, expand};
 use super::program::Compiled;
 use crate::interp::run::Gives;
@@ -67,7 +67,7 @@ impl Compiled {
             uses.saved.push(n.into());
             uses.bound.push(n.into());
             if is_fn {
-                uses.kinds.push((n.into(), FUNCTION));
+                uses.kinds.entry(n.into()).or_insert(FUNCTION);
             }
         }
         let mut last: Vec<Option<&Pipe>> = vec![None; all.len()];
@@ -85,10 +85,10 @@ impl Compiled {
                 match t.gives {
                     Gives::Fn => *unread = true,
                     _ if t.pipe.call().is_some_and(|(c, _)| c.def.inline) => {
-                        dropped_whole(&t.pipe, unread, &mut uses.dropping, &mut prev);
-                        flat_stages(&t.pipe).iter().for_each(|(p, read)| dropped(p, *read, unread, &mut uses.dropping, &mut prev));
+                        dropped_whole(&t.pipe, None, unread, &mut uses.dropping, &mut prev);
+                        flat_stages(&t.pipe).iter().for_each(|(p, read)| dropped(p, None, *read, unread, &mut uses.dropping, &mut prev));
                     }
-                    _ => dropped(&t.pipe, false, unread, &mut uses.dropping, &mut prev),
+                    _ => dropped(&t.pipe, None, false, unread, &mut uses.dropping, &mut prev),
                 }
             }
             uses.walk(&t.pipe);
@@ -402,6 +402,8 @@ pub(crate) struct Uses {
     pub(crate) unsaved: Option<Name>,
     /// Every local variable read.
     pub(crate) reads: Vec<Name>,
+    /// Where in `reads` each variable that `seen` records was read last.
+    last_read: crate::hash::FastMap<Name, usize>,
     /// The global variables assigned as the last step of their sequence, a binding nothing reads.
     pub(crate) idle_assign: Vec<String>,
     /// The variables assigned twice in a sequence with no read or other step between.
@@ -414,9 +416,12 @@ pub(crate) struct Uses {
     pub(crate) dead: Vec<Name>,
     /// The steps that do not read the previous step's output after a step that gives a value, which
     /// is dropped.
-    pub(crate) dropping: Vec<String>,
+    pub(crate) dropping: Vec<Dropped>,
+    /// The sequences whose steps `dropping` finds by address (`Elide::key`), kept so that no
+    /// other node takes one.
+    kept: Vec<Pipe>,
     /// The local variables bound or read as function values; the others are value variables.
-    pub(crate) kinds: Vec<(Name, &'static str)>,
+    pub(crate) kinds: crate::hash::FastMap<Name, &'static str>,
     /// Each function variable bound to a closure, with the positions in `bound` of the bindings
     /// in its body; inner ones first.
     pub(crate) closures: Vec<(Name, std::ops::Range<usize>)>,
@@ -427,10 +432,30 @@ pub(crate) struct Uses {
     previous: Previous,
 }
 
+/// A step that drops the value of the step before, and the key a warning of a step it is in
+/// finds it by (`Elide`).
+pub(crate) struct Dropped {
+    step: Pipe,
+    key: Option<(usize, usize)>,
+}
+
+/// What `Uses::lost_assignment` sees of each place in order: the closure that opens there (and
+/// `usize::MAX`) or closes (and `None`), or the binding there and its innermost closure; and the
+/// closures open.
+type Visit<'v> = dyn FnMut(Option<usize>, &[usize], Option<usize>) + 'v;
+
 const VALUE: &str = "variable";
 const FUNCTION: &str = "function variable";
 
 impl Uses {
+    /// The steps of `dropping` as warnings write them: one that has a warning of its own written
+    /// `(...)` in a step it is in.
+    pub(crate) fn dropped_steps(&self) -> Vec<String> {
+        let mut e = Elide::default();
+        self.dropping.iter().filter_map(|d| d.key).for_each(|k| e.insert(k));
+        self.dropping.iter().map(|d| e.show(&d.step, Elide::key(&d.step))).collect()
+    }
+
     fn walk(&mut self, p: &Pipe) {
         if crate::interp::eval::stack_low() {
             return crate::interp::eval::on_new_stack(|| self.walk(p));
@@ -466,7 +491,7 @@ impl Uses {
                     }
                 }
             }
-            Pipe::Seq(ps) => self.seq(ps),
+            Pipe::Seq(ps) => self.seq(ps, p),
             // An `@inline` body is checked as written out where it is called.
             Pipe::App(Fun::Def(c), args) if c.def.inline => {
                 let once = c.def.last.is_none() && !c.def.step();
@@ -514,20 +539,29 @@ impl Uses {
     }
 
     /// The steps `ps` of a sequence.
-    fn seq(&mut self, ps: &[Pipe]) {
+    fn seq(&mut self, ps: &[Pipe], whole: &Pipe) {
         let written = ps;
         let mut flat: Vec<(Pipe, bool)> = Vec::new();
         let mut ends = Vec::with_capacity(ps.len());
+        let mut keys: Vec<Option<(usize, usize)>> = Vec::with_capacity(ps.len());
         let ps: Vec<(&Pipe, bool)> = match ps.iter().any(|p| p.call().is_some_and(|(c, _)| c.def.inline)) {
             true => {
                 for p in ps {
-                    flat.extend(flat_stages(p));
+                    let stages = flat_stages(p);
+                    match p {
+                        // The stages of a body written out are nowhere in the text but their own
+                        // sequences and calls.
+                        Pipe::App(Fun::Def(c), _) if c.def.inline => keys.extend(stages.iter().map(|(q, _)| matches!(q, Pipe::App(..) | Pipe::Seq(_)).then(|| Elide::key(q)))),
+                        p => keys.push(Some(Elide::key(p))),
+                    }
+                    flat.extend(stages);
                     ends.push(flat.len());
                 }
                 flat.iter().map(|(p, read)| (p, *read)).collect()
             }
             false => {
                 ends.extend(1..=ps.len());
+                keys.extend(ps.iter().map(|p| Some(Elide::key(p))));
                 ps.iter().map(|p| (p, false)).collect()
             }
         };
@@ -545,10 +579,14 @@ impl Uses {
         }
         let mut unread = false;
         let mut at = 0;
+        let before = self.dropping.len();
         for (w, &end) in written.iter().zip(&ends) {
-            dropped_whole(w, &mut unread, &mut self.dropping, &mut self.previous);
-            ps[at..end].iter().for_each(|(p, read)| dropped(p, *read, &mut unread, &mut self.dropping, &mut self.previous));
+            dropped_whole(w, Some(Elide::key(w)), &mut unread, &mut self.dropping, &mut self.previous);
+            ps[at..end].iter().zip(&keys[at..end]).for_each(|((p, read), k)| dropped(p, *k, *read, &mut unread, &mut self.dropping, &mut self.previous));
             at = end;
+        }
+        if self.dropping.len() > before {
+            self.kept.push(whole.clone());
         }
         for (p, read) in &ps {
             match read {
@@ -636,11 +674,11 @@ impl Uses {
 
     /// `pending` without the variables read since `reads` held `n`.
     fn unread_since(&self, mut pending: rustc_hash::FxHashSet<Name>, n: usize) -> rustc_hash::FxHashSet<Name> {
-        if pending.is_empty() {
-            return pending;
-        }
-        for r in &self.reads[n..] {
-            pending.remove(r);
+        match pending.len() < self.reads.len() - n {
+            true => pending.retain(|r| self.last_read.get(r).is_none_or(|&at| at < n)),
+            false => self.reads[n..].iter().for_each(|r| {
+                pending.remove(r);
+            }),
         }
         pending
     }
@@ -654,39 +692,108 @@ impl Uses {
     }
 
     fn seen(&mut self, r: Name) {
+        self.last_read.insert(r, self.reads.len());
         self.reads.push(r);
         self.pending.remove(&r);
     }
 
     fn bound_as(&mut self, r: Name, kind: &'static str) {
-        self.kinds.push((r, kind));
+        self.kinds.entry(r).or_insert(kind);
         self.bound(r);
     }
 
     fn read_as(&mut self, r: Name, kind: &'static str) {
-        self.kinds.push((r, kind));
+        self.kinds.entry(r).or_insert(kind);
         self.read(r);
     }
 
     /// A function variable whose closure assigns a variable that the run it is bound in binds
     /// too, and that variable: the closure holds a copy, so the assignment is lost.
+    /// A binding at `j` inside a closure counts for the closures around it below the outermost
+    /// run, of those around it, whose own bindings (not those of its closures) bind that name too.
     fn lost_assignment(&self) -> Option<(Name, Name)> {
-        let innermost = |i: usize| self.closures.iter().find(|(_, c)| c.contains(&i)).map(|(_, c)| c);
-        self.closures.iter().find_map(|(f, inside)| {
-            let encloses = |c: Option<&std::ops::Range<usize>>| c.is_none_or(|c| c.start <= inside.start && inside.end <= c.end && c != inside);
-            let outside = |r: &Name| (0..self.bound.len()).any(|i| !inside.contains(&i) && self.bound[i] == *r && encloses(innermost(i)));
-            self.bound[inside.clone()].iter().find(|r| outside(r)).map(|r| (*f, *r))
-        })
+        let n = self.bound.len();
+        // The closures that bind something, outer ones first where they start at one place.
+        let mut order: Vec<usize> = (0..self.closures.len()).filter(|&k| !self.closures[k].1.is_empty()).collect();
+        order.sort_by_key(|&k| (self.closures[k].1.start, std::cmp::Reverse(self.closures[k].1.end)));
+        // Each binding's innermost closure (`None` for the run itself), found by a sweep.
+        let sweep = |each: &mut Visit| {
+            let (mut open, mut next) = (Vec::new(), 0);
+            for i in 0..=n {
+                while open.last().is_some_and(|&k: &usize| self.closures[k].1.end <= i) {
+                    let k = open.pop().expect("an open closure");
+                    each(Some(k), &open, None);
+                }
+                if i == n {
+                    break;
+                }
+                while next < order.len() && self.closures[order[next]].1.start == i {
+                    open.push(order[next]);
+                    each(Some(order[next]), &open, Some(usize::MAX));
+                    next += 1;
+                }
+                each(open.last().copied(), &open, Some(i));
+            }
+        };
+        // The names each run binds itself: the closures' and, last, the outermost run's.
+        let top = self.closures.len();
+        let mut own: Vec<rustc_hash::FxHashSet<Name>> = (0..=top).map(|_| Default::default()).collect();
+        sweep(&mut |k, _, at| {
+            if let Some(i) = at.filter(|&i| i != usize::MAX) {
+                own[k.unwrap_or(top)].insert(self.bound[i]);
+            }
+        });
+        // For each name, the depths of the runs around the binding swept that bind it themselves.
+        let mut depths: crate::hash::FastMap<Name, Vec<usize>> = Default::default();
+        for r in &own[top] {
+            depths.entry(*r).or_default().push(0);
+        }
+        let mut first: Vec<Option<usize>> = vec![None; self.closures.len()];
+        let mut skip: Vec<usize> = vec![0];
+        sweep(&mut |k, open, at| match (k, at) {
+            (Some(k), Some(usize::MAX)) => {
+                skip.push(open.len());
+                for r in &own[k] {
+                    depths.entry(*r).or_default().push(open.len());
+                }
+            }
+            (Some(k), None) => {
+                skip.pop();
+                for r in &own[k] {
+                    depths.get_mut(r).expect("a name bound").pop();
+                }
+            }
+            (_, Some(j)) => {
+                let outermost = depths[&self.bound[j]][0];
+                let find = |skip: &mut Vec<usize>, mut e: usize| {
+                    let mut path = Vec::new();
+                    while skip[e] != e {
+                        path.push(e);
+                        e = skip[e];
+                    }
+                    path.into_iter().for_each(|p| skip[p] = e);
+                    e
+                };
+                let mut e = find(&mut skip, open.len());
+                while e > outermost {
+                    first[open[e - 1]] = Some(j);
+                    skip[e] = e - 1;
+                    e = find(&mut skip, e - 1);
+                }
+            }
+            _ => {}
+        });
+        self.closures.iter().zip(&first).find_map(|((f, _), j)| j.map(|j| (*f, self.bound[j])))
     }
 
     /// What `r` is, for messages: a value variable unless bound or read as another kind.
     pub(crate) fn kind(&self, r: Name) -> &'static str {
-        self.kinds.iter().find(|(n, _)| *n == r).map_or(VALUE, |(_, k)| k)
+        self.kinds.get(&r).copied().unwrap_or(VALUE)
     }
 
     /// `kind` of the variable written `r`.
     pub(crate) fn kind_text(&self, r: &str) -> &'static str {
-        self.kinds.iter().find(|(n, _)| *n == *r).map_or(VALUE, |(_, k)| k)
+        Sym::find(r).and_then(|s| self.kinds.get(&Name::from(s))).copied().unwrap_or(VALUE)
     }
 
     fn read(&mut self, r: Name) {
@@ -701,13 +808,13 @@ impl Uses {
 /// `unread`: a step that does not read the previous step's output drops that value, which
 /// `dropping` records. `read`: `p` is a value argument read where the call is, which reads the
 /// previous step's output.
-fn dropped(p: &Pipe, read: bool, unread: &mut bool, dropping: &mut Vec<String>, prev: &mut Previous) {
+fn dropped(p: &Pipe, key: Option<(usize, usize)>, read: bool, unread: &mut bool, dropping: &mut Vec<Dropped>, prev: &mut Previous) {
     match prev.kind(p) {
         _ if read => *unread = true,
         crate::interp::eval::StepKind::Nothing => *unread = *unread && !prev.uses(p),
         _ => {
-            if *unread && !prev.uses(p) && !super::defs::any(p, false, &mut |q| matches!(q, Pipe::Var(Slot::Local(n, _)) if n.is_fresh())) {
-                dropping.push(show(p));
+            if *unread && !prev.uses(p) && !prev.reads_fresh(p) {
+                dropping.push(Dropped { step: p.clone(), key });
             }
             *unread = true;
         }
@@ -716,13 +823,13 @@ fn dropped(p: &Pipe, read: bool, unread: &mut bool, dropping: &mut Vec<String>, 
 
 /// The call `p` of an `@inline` function that binds its value arguments first, checked as a
 /// whole, since the stages it stands for read only those bindings.
-fn dropped_whole(p: &Pipe, unread: &mut bool, dropping: &mut Vec<String>, prev: &mut Previous) {
+fn dropped_whole(p: &Pipe, key: Option<(usize, usize)>, unread: &mut bool, dropping: &mut Vec<Dropped>, prev: &mut Previous) {
     if *unread
         && p.call().is_some_and(|(c, args)| c.def.inline && c.def.last.is_none() && !c.def.step() && args.iter().zip(c.params().iter()).any(|(_, q)| !matches!(q.ty, crate::types::Ty::Fn(..))))
         && prev.kind(p) != crate::interp::eval::StepKind::Nothing
         && !prev.uses(p)
     {
-        dropping.push(show(p));
+        dropping.push(Dropped { step: p.clone(), key });
         *unread = false;
     }
 }
@@ -795,9 +902,37 @@ pub(crate) fn reads_beside(args: &[Pipe], params: &[crate::types::Param]) -> boo
 pub(crate) struct Previous {
     uses: super::ast::Facts<bool>,
     kinds: super::ast::Facts<crate::interp::eval::StepKind>,
+    fresh: super::ast::Facts<bool>,
 }
 
 impl Previous {
+    /// Whether `p` reads a local variable a rename made (`Name::is_fresh`), not inside the bodies
+    /// of the `@inline` calls: `defs::any` of it, found once for each node.
+    fn reads_fresh(&mut self, p: &Pipe) -> bool {
+        if crate::interp::eval::stack_low() {
+            return crate::interp::eval::on_new_stack(|| self.reads_fresh(p));
+        }
+        if let Some(b) = self.fresh.get(p) {
+            return b;
+        }
+        let b = match p {
+            Pipe::Var(Slot::Local(n, _)) => n.is_fresh(),
+            Pipe::App(_, args) => args.iter().any(|q| self.reads_fresh(q)),
+            Pipe::Seq(ps) => ps.iter().any(|q| self.reads_fresh(q)),
+            Pipe::Tuple(ps, _) => ps.iter().any(|(q, _)| self.reads_fresh(q)),
+            Pipe::Bind(_, q, _) | Pipe::Unpack(_, q) => self.reads_fresh(q),
+            Pipe::FnValue(q) => self.reads_fresh(q),
+            Pipe::Apply(a) => match &a.head {
+                super::ast::Head::Call { call, .. } => self.reads_fresh(call),
+                super::ast::Head::Value(h, args) => self.reads_fresh(h) || args.iter().any(|(q, _)| self.reads_fresh(q)),
+            },
+            Pipe::Choice(c) => c.readings.iter().flatten().any(|q| self.reads_fresh(q)),
+            Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) => false,
+        };
+        self.fresh.put(p, b);
+        b
+    }
+
     pub(crate) fn kind(&mut self, p: &Pipe) -> crate::interp::eval::StepKind {
         crate::interp::eval::step_kind_in(p, &mut self.kinds)
     }

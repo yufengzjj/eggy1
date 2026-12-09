@@ -437,23 +437,6 @@ pub(crate) fn cases(b: &Builtin) -> Option<&Cases> {
         _ => None,
     }
 }
-
-/// `(case PAT BODY ... X)` as written, for the call `args` of the `case` `c`.
-pub(crate) fn shown(c: &Cases, args: &[Pipe], arg: &dyn Fn(&Pipe) -> String) -> String {
-    let mut s = String::from("(case");
-    for (b, a) in c.branches.iter().zip(args) {
-        let body = match (b.binds, a) {
-            (true, Pipe::Seq(ps)) => crate::sema::elab::seq_of(ps[1..].to_vec()),
-            _ => a.clone(),
-        };
-        s += &format!(" {} {}", b.pat, arg(&body));
-    }
-    if let Some(x) = args.get(c.branches.len()) {
-        s += &format!(" {}", arg(x));
-    }
-    s + ")"
-}
-
 /// A pattern of a `case` as read.
 struct Pat<'s> {
     tag: Option<(Full, Arc<Alias>, usize)>,

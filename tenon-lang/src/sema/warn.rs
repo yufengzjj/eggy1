@@ -30,7 +30,7 @@ impl Compiled {
     fn seq_warnings(&self, tops: &[(String, super::check::Uses)], out: &mut Vec<String>) {
         for (name, top) in tops {
             let at = |w: String| if name.is_empty() { w } else { format!("{name}: {w}") };
-            out.extend(top.dropping.iter().map(|v| at(format!("{v} does not read the previous step's output, which is dropped"))));
+            out.extend(top.dropped_steps().iter().map(|v| at(format!("{v} does not read the previous step's output, which is dropped"))));
             out.extend(top.idle_cases.iter().map(|c| at(format!("the branch _ of case covers no tag: {c}"))));
             out.extend(top.idle_value.iter().map(|v| at(format!("{v} gives a value nobody reads"))));
         }
@@ -52,8 +52,9 @@ impl Compiled {
             out.extend(uses.idle_cases.iter().map(|c| format!("{name}: the branch _ of case covers no tag: {c}")));
             let own = |r: &&Name| !r.is_fresh() || crate::types::sums::branch_local(**r);
             let mut dead: Vec<&Name> = Vec::new();
+            let mut seen: rustc_hash::FxHashSet<std::borrow::Cow<'static, str>> = Default::default();
             for r in uses.dead.iter().filter(own) {
-                if !dead.iter().any(|d| d.written() == r.written()) {
+                if seen.insert(r.written()) {
                     dead.push(r);
                 }
             }
@@ -63,7 +64,7 @@ impl Compiled {
             }));
             out.extend(uses.idle_assign.iter().map(|t| format!("{name}: {} {t} is bound and never read", uses.kind_text(t))));
             out.extend(uses.reassigned.iter().map(|v| format!("{name}: {v} is assigned again before anything reads it")));
-            out.extend(uses.dropping.iter().map(|v| format!("{name}: {v} does not read the previous step's output, which is dropped")));
+            out.extend(uses.dropped_steps().iter().map(|v| format!("{name}: {v} does not read the previous step's output, which is dropped")));
             let params = Sym::find(name).and_then(|n| last[&n]).map_or_else(Vec::new, |d| d.bound());
             let locals = uses.bound.iter().filter(|r| !params.iter().any(|p| **r == *p) && own(r));
             let mut locals: Vec<(std::borrow::Cow<str>, &Name)> = locals.map(|r| (r.written(), r)).collect();

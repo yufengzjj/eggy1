@@ -726,16 +726,22 @@ pub(crate) fn values_done(params: &[crate::types::Param], args: &[Pipe]) -> bool
 /// the parameters it reads, by position; inside the body of an `@inline` call too, which shares
 /// the run.
 pub(crate) fn reads(p: &Pipe, names: &mut Vec<Name>, params: &mut Vec<usize>) {
+    let mut seen = names.iter().copied().collect();
+    reads_in(p, names, &mut seen, params);
+}
+
+/// `reads`, `seen` the names in `names`.
+fn reads_in(p: &Pipe, names: &mut Vec<Name>, seen: &mut rustc_hash::FxHashSet<Name>, params: &mut Vec<usize>) {
     if stack_low() {
-        return on_new_stack(|| reads(p, names, params));
+        return on_new_stack(|| reads_in(p, names, seen, params));
     }
     match p {
         Pipe::Name(n) if *n == crate::sema::ast::given() => {}
-        Pipe::Name(n) | Pipe::Var(Slot::Local(n, _)) if !names.contains(n) => names.push(*n),
+        Pipe::Name(n) | Pipe::Var(Slot::Local(n, _)) if seen.insert(*n) => names.push(*n),
         Pipe::Var(Slot::Param(i, _, _)) if !params.contains(i) => params.push(*i),
         Pipe::Name(_) | Pipe::Var(Slot::Local(..) | Slot::Param(..)) => {}
         Pipe::App(f, ps) => {
-            ps.iter().for_each(|q| reads(q, names, params));
+            ps.iter().for_each(|q| reads_in(q, names, seen, params));
             if let Fun::Def(c) = f
                 && c.def.inline
             {
@@ -744,33 +750,34 @@ pub(crate) fn reads(p: &Pipe, names: &mut Vec<Name>, params: &mut Vec<usize>) {
                 // under names of its own.
                 let mut own = Vec::new();
                 reads(&c.body, &mut own, &mut Vec::new());
-                own.retain(|n| !binds(&c.body, *n) && !c.def.params.iter().any(|q| *n == q.name) && !names.contains(n));
+                own.retain(|n| !binds(&c.body, *n) && !c.def.params.iter().any(|q| *n == q.name) && !seen.contains(n));
+                seen.extend(own.iter().copied());
                 names.append(&mut own);
             }
         }
         Pipe::Seq(ps) => {
-            let mut bound: Vec<Name> = Vec::new();
+            let mut bound: rustc_hash::FxHashSet<Name> = Default::default();
             for q in ps.iter() {
                 let mut read = Vec::new();
                 reads(q, &mut read, params);
                 for n in read {
-                    if !bound.contains(&n) && !names.contains(&n) {
+                    if !bound.contains(&n) && seen.insert(n) {
                         names.push(n);
                     }
                 }
                 bound.extend(bound_locals(q));
             }
         }
-        Pipe::Bind(_, q, _) | Pipe::Unpack(_, q) => reads(q, names, params),
-        Pipe::Tuple(ps, _) => ps.iter().for_each(|(q, _)| reads(q, names, params)),
+        Pipe::Bind(_, q, _) | Pipe::Unpack(_, q) => reads_in(q, names, seen, params),
+        Pipe::Tuple(ps, _) => ps.iter().for_each(|(q, _)| reads_in(q, names, seen, params)),
         Pipe::Apply(a) => match &a.head {
-            Head::Call { call, .. } => reads(call, names, params),
+            Head::Call { call, .. } => reads_in(call, names, seen, params),
             Head::Value(f, args) => {
-                reads(f, names, params);
-                args.iter().for_each(|(q, _)| reads(q, names, params));
+                reads_in(f, names, seen, params);
+                args.iter().for_each(|(q, _)| reads_in(q, names, seen, params));
             }
         },
-        Pipe::Choice(c) => c.readings.iter().flatten().for_each(|q| reads(q, names, params)),
+        Pipe::Choice(c) => c.readings.iter().flatten().for_each(|q| reads_in(q, names, seen, params)),
         Pipe::Lit(_) | Pipe::Var(Slot::Global(_) | Slot::Given(_)) | Pipe::FnValue(_) => {}
     }
 }
