@@ -9,6 +9,12 @@ pub(crate) struct ListSet<T> {
     count: FastMap<T, u32>,
 }
 
+impl<T: PartialEq> PartialEq for ListSet<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.list == other.list
+    }
+}
+
 impl<T> Default for ListSet<T> {
     fn default() -> Self {
         ListSet { list: Vec::new(), count: FastMap::default() }

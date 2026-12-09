@@ -14,7 +14,7 @@ use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
 
 /// A parameter of the function whose body is read, and the type the uses read so far give it.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct ParamUse {
     pub(crate) name: crate::sym::Sym,
     pub(crate) ty: Option<Ty>,

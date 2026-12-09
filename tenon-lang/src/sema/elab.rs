@@ -193,6 +193,36 @@ pub(crate) struct FnVars {
     at: crate::hash::FastMap<Sym, Vec<usize>>,
 }
 
+impl PartialEq for FnVars {
+    fn eq(&self, other: &Self) -> bool {
+        self.list == other.list
+    }
+}
+
+/// The names in scope while an item is read: what reading an argument starts from and leaves.
+#[derive(Clone)]
+struct Scope {
+    params: Vec<ParamUse>,
+    values: crate::hash::ListSet<Sym>,
+    fns: FnVars,
+    holes: Vec<Sym>,
+}
+
+/// An argument read (`Elab::open_arg`): the scope it started from and the one it left, the names
+/// it added to `used` (once each) and to `dropped`, and its readings.
+struct ArgRead {
+    from: Scope,
+    to: Scope,
+    used: Vec<Sym>,
+    dropped: Vec<Sym>,
+    read: Result<Pipe, String>,
+}
+
+/// What reading an argument depends on besides the scope: the item, whether the call has the
+/// previous step's output, and `has_previous`, `separate`, `top`, `body`, `open_args`,
+/// `earlier_fns`.
+type ArgKey = (usize, [bool; 6], usize);
+
 impl FnVars {
     pub(crate) fn push(&mut self, f: (Sym, Ty)) {
         self.at.entry(f.0).or_default().push(self.list.len());
@@ -275,6 +305,9 @@ pub(crate) struct Elab<'a> {
     pub(crate) dropped: Vec<Sym>,
     /// What the steps read so far give.
     pub(crate) kinds: super::check::Previous,
+    /// The arguments of calls of the group read together read so far, by `ArgKey`: an argument
+    /// read again from the same scope (a reading of the argument around it) takes them.
+    args_read: crate::hash::FastMap<ArgKey, Vec<ArgRead>>,
 }
 
 /// The local variables the top-level statements of a program bound so far, which the later
@@ -336,6 +369,7 @@ impl<'a> Elab<'a> {
             assigned: Vec::new(),
             dropped: Vec::new(),
             kinds: Default::default(),
+            args_read: Default::default(),
         }
     }
 
@@ -1469,6 +1503,38 @@ impl<'a> Elab<'a> {
     /// a function is given and a function value (`ast::Choice`), on the previous step's output
     /// where `has_previous`.
     fn open_arg(&mut self, x: &Syn, has_previous: bool, ty: &Ty) -> Result<Pipe, String> {
+        let key = (x as *const Syn as usize, [has_previous, self.has_previous, self.separate, self.top, self.body, self.open_args], self.earlier_fns);
+        if let Some(r) = self.args_read.get(&key).and_then(|rs| rs.iter().find(|r| self.in_scope(&r.from))) {
+            let (to, read) = (r.to.clone(), r.read.clone());
+            self.used.extend_from_slice(&r.used);
+            self.dropped.extend_from_slice(&r.dropped);
+            self.set_scope(to);
+            return read;
+        }
+        let from = self.scope();
+        let (used, dropped) = (self.used.len(), self.dropped.len());
+        let read = self.open_arg_read(x, has_previous, ty);
+        let mut seen = rustc_hash::FxHashSet::default();
+        let added: Vec<Sym> = self.used.drain(used..).filter(|n| seen.insert(*n)).collect();
+        self.used.extend_from_slice(&added);
+        let r = ArgRead { from, to: self.scope(), used: added, dropped: self.dropped[dropped..].to_vec(), read: read.clone() };
+        self.args_read.entry(key).or_default().push(r);
+        read
+    }
+
+    fn scope(&self) -> Scope {
+        Scope { params: self.params.clone(), values: self.values.clone(), fns: self.fns.clone(), holes: self.holes.clone() }
+    }
+
+    fn in_scope(&self, s: &Scope) -> bool {
+        s.params == self.params && s.values == self.values && s.fns == self.fns && s.holes == self.holes
+    }
+
+    fn set_scope(&mut self, s: Scope) {
+        (self.params, self.values, self.fns, self.holes) = (s.params, s.values, s.fns, s.holes);
+    }
+
+    fn open_arg_read(&mut self, x: &Syn, has_previous: bool, ty: &Ty) -> Result<Pipe, String> {
         self.readings(On::Arg, 3, &mut |e: &mut Self, k| {
             e.has_previous = match k {
                 Choice::VALUE => has_previous,

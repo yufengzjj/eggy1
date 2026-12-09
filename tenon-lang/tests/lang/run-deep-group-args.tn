@@ -1,0 +1,6 @@
+# A call of a def of the group read together nested 24 deep as its own argument, each argument read three ways.
+(def (f n) (if (n < 1) 0 (g (n - 1)) 0))
+(def (g n) (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f (f n)))))))))))))))))))))))))
+(f 3)
+
+# expect value: 0
