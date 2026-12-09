@@ -66,6 +66,26 @@ pub fn declared(name: &'static str, sources: &[(&'static str, &str)], opens: &[&
     Ok(lib)
 }
 
+/// The libraries of the sources of libraries the program in the file `path` imports
+/// (`tenon_lang::library_files`), each declared by its source alone, named by its module, in the
+/// order they are installed after std.
+pub fn file_libraries(path: &std::path::Path) -> Result<Vec<Library>, Error> {
+    let files = tenon_lang::library_files(path)?;
+    Ok(files
+        .into_iter()
+        .map(|f| {
+            let module: &'static str = f.module.leak();
+            let text = match f.text.contains('\r') {
+                true => f.text.replace("\r\n", "\n"),
+                false => f.text,
+            };
+            let mut lib = Library::declared(module);
+            lib.source_file(module, &f.path, text.leak());
+            lib
+        })
+        .collect())
+}
+
 /// The text of the file `path`, which the build script is run again for when it changes.
 fn read_file(path: &str) -> Result<String, Error> {
     println!("cargo:rerun-if-changed={path}");

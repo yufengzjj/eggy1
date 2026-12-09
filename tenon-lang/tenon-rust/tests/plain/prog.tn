@@ -1,0 +1,10 @@
+(import "plain.tn")
+
+(print (add 2 3) (twice 21))
+(print (is_even 4) (is_even 7))
+(print (vowels "programming") (words "one two  three"))
+(print (greet "tenon") (shout "quiet"))
+(print (upto 4) (sum (upto 10)))
+(print (first_over 3 (upto 5)) (first_over 9 (upto 5)))
+(print (diff 3i64 10i64) (half 5.0))
+(list.map twice (upto 3))

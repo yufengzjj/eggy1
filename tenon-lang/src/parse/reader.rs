@@ -487,6 +487,60 @@ fn rust_of(mut r: Reader<'_>) -> Result<Sym, String> {
     Ok(path)
 }
 
+/// The item `(crate "NAME" "VERSION")`, `(crate "NAME" @path "DIR" ["VERSION"])` `toks` hold.
+pub(crate) fn crate_item(toks: &[Token<'_>], src: &str) -> Result<CrateItem, String> {
+    let mut r = Reader::new(toks, src);
+    let shape = "(crate \"NAME\" \"VERSION\") or (crate \"NAME\" @path \"DIR\" [\"VERSION\"])";
+    if r.next().as_deref() != Some(&Tok::Open) || !matches!(r.next().as_deref(), Some(Tok::Name(n)) if *n == "crate") {
+        return Err(format!("expected {shape}, found {}", r.found()));
+    }
+    let text = |r: &mut Reader<'_>| match r.next().as_deref() {
+        Some(Tok::Str(s)) => Some(super::lexer::string_text(s).into_owned()),
+        _ => None,
+    };
+    let Some(name) = text(&mut r) else {
+        return Err(format!("expected {shape}: the package's name is a string"));
+    };
+    let path = match r.peek() {
+        Some(Tok::At) => {
+            r.bump();
+            match r.next().as_deref() {
+                Some(Tok::Name(a)) if *a == "path" => {}
+                Some(Tok::Name(a)) => return Err(format!("unknown attribute @{a} of crate; known: @path")),
+                _ => return Err(format!("expected {shape}")),
+            }
+            match text(&mut r) {
+                Some(dir) => Some(dir),
+                None => return Err(format!("expected {shape}: the directory after @path is a string")),
+            }
+        }
+        _ => None,
+    };
+    let version = match r.peek() {
+        Some(Tok::Str(_)) => text(&mut r),
+        _ => None,
+    };
+    if version.is_none() && path.is_none() {
+        return Err(format!("expected {shape}: (crate \"{name}\") needs a version or @path"));
+    }
+    if r.next().as_deref() != Some(&Tok::Close) {
+        return Err(format!("expected {shape}, found {}", r.found()));
+    }
+    r.end()?;
+    if name.is_empty() || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_') {
+        return Err(format!("(crate \"{name}\" ...): a package's name has letters, digits, - and _"));
+    }
+    Ok(CrateItem { name, version, path })
+}
+
+/// A `(crate ...)` item: a Rust package the code of a library's source calls.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct CrateItem {
+    pub(crate) name: String,
+    pub(crate) version: Option<String>,
+    pub(crate) path: Option<String>,
+}
+
 /// The head of the definition item `item` lexed as `toks`, and the position of the token after it.
 pub(crate) fn head_at(toks: &[Token<'_>], item: &str) -> Option<(Head, usize)> {
     let mut r = Reader::new(toks, item);

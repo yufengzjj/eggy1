@@ -447,6 +447,9 @@ pub(crate) const NO_FOREIGN: &str = "foreign types are only declared by the sour
 
 pub(crate) const NO_RUST: &str = "Rust paths are only declared by the sources the language and the host register";
 
+/// The error of a `(crate ...)` item outside a library's source.
+pub(crate) const NO_CRATE: &str = "Rust packages are only declared by the sources the language and the host register";
+
 pub(crate) fn show_tok(t: Option<&Tok>) -> String {
     match t {
         None => "the end".into(),

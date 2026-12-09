@@ -452,6 +452,28 @@ fn install_checks_the_function_parameters_and_context_of_typed_code() {
 #[test]
 fn a_program_declares_no_rust_paths() {
     assert_eq!(read_raw("(rust host)").unwrap_err(), "Rust paths are only declared by the sources the language and the host register");
+    assert_eq!(read_raw("(crate \"regex\" \"1\")").unwrap_err(), "Rust packages are only declared by the sources the language and the host register");
+}
+
+#[test]
+fn install_reads_the_crates_a_source_declares() {
+    let ok = "(crate \"plain-lib\" @path \"../plain-lib\")
+(crate \"regex\" \"1.10\")
+(crate \"local\" @path \"lib\" \"0.2\")";
+    assert_eq!(checked(ok, |_| {}), "fits");
+    let bad = |item: &'static str| checked(item, |_| {});
+    assert_eq!(bad("(crate \"regex\" \"1\")\n(crate \"regex\" \"2\")"), "library t: the source of t1: line 2: crate \"regex\" is written twice");
+    assert_eq!(
+        bad("(crate regex \"1\")"),
+        "library t: the source of t1: line 1: expected (crate \"NAME\" \"VERSION\") or (crate \"NAME\" @path \"DIR\" [\"VERSION\"]): the package's name is a string"
+    );
+    assert_eq!(
+        bad("(crate \"regex\")"),
+        "library t: the source of t1: line 1: expected (crate \"NAME\" \"VERSION\") or (crate \"NAME\" @path \"DIR\" [\"VERSION\"]): (crate \"regex\") needs a version or @path"
+    );
+    assert_eq!(bad("(crate \"regex\" @git \"x\")"), "library t: the source of t1: line 1: unknown attribute @git of crate; known: @path");
+    assert_eq!(bad("(crate \"re gex\" \"1\")"), "library t: the source of t1: line 1: (crate \"re gex\" ...): a package's name has letters, digits, - and _");
+    assert!(bad("(crate \"regex\" \"1\" \"2\")").contains("expected (crate"), "a third string");
 }
 
 fn tail_first(p: tenon_lang::TailParam<Value>, x: Value) -> tenon_lang::Tail<Value> {

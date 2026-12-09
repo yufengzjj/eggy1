@@ -1,0 +1,31 @@
+# The library plain-lib (tests/plain-lib), which knows nothing of Tenon, declared for programs
+# compiled by tenonc build.
+
+(crate "plain-lib" @path "../plain-lib")
+(rust plain_lib)
+
+# a + b.
+(extern (add a:num b:num) num)
+# 1 where n is even, else 0.
+(extern (is_even n:num) num)
+# The vowels of s.
+(extern (vowels s:text) num)
+# A greeting of name.
+(extern (greet name:text) text)
+# s in capitals.
+(extern (shout s:text) text)
+# The numbers 1 to n.
+(extern (upto n:num) [num])
+# The sum of xs.
+(extern (sum xs:[num]) num)
+# The first element of xs past k, none where none is.
+(extern (first_over k:num xs:[num]) num?)
+# a - b.
+(extern (diff a:i64 b:i64) i64)
+# x / 2.
+(extern (half x:f64) f64)
+# The words of s.
+(extern @rust plain_lib::words::count (words s:text) num)
+
+# A def of the library's own beside its externs.
+(def (twice n) (add n n))

@@ -44,6 +44,7 @@
 ## 3. import、源和模块，打开
 
 - `(import "PATH")`：只能写在顶层，解析时处理（不是运行时的函数）。先按导入它的文件所在的目录找（调用方给的文本按当前目录），再找宿主登记的源（按登记名），都没有时报错。被导入文件的各项在导入的位置读入：定义照常登记，顶层语句在那里执行一次，自成一条序列（第 3.1 节）。同一个程序里一个文件只导入一次（再写只是在这里也打开它），成环报错并列出环上的文件（`import cycle: a.tn -> b.tn -> a.tn`）。一个文件是一个模块，`import` 读入并打开它，`(import @qualified "PATH")` 只读入（见下）。语言的模块和宿主登记成每个程序都打开的模块不经 `import`，每个程序都打开。
+- **库的源**：带 `(crate ...)` 或 `(rust ...)` 项的文件是一个库的源（《[语言的模块](std.md#crates)》 第 1 节），能写 `extern`、`foreign`、`(rust ...)`、`(crate ...)`。它要先登记（`Library::source_file`）才能导入：`import` 读到的文件是某个登记的源读自的文件时，按那个登记的源读（这些项由登记表读，程序跳过）。`tenonc build` 和 `tenonc` 先找出程序（经它导入的文件）导入的所有库的源，每个登记成一个只有声明的库再读程序（`tenon_lang::library_files`，《[宿主怎样登记](host.md#tenonc-build)》 第 10.1 节）。没有登记就导入一个库的源报 `import "regexp.tn": it declares a Rust library ((crate ...) or (rust ...)); only a program compiled by tenonc build imports it`：进程里（`tenon`、Python）还不能运行调用 Rust 库的程序。
 - **一个源就是一个模块**：`import` 的文件的模块名是文件名去掉 `.tn`（`(import "lib/foo.tn")` 是模块 `foo`），必须是一个名字（`my-lib.tn` 报 `the module name of "my-lib.tn" is my-lib, not a name: rename the file`）；登记的源的模块名是登记名。两个不同的文件给出同一个模块名时报 `module foo is read from a/foo.tn and from b/foo.tn`。文件里不写模块声明。
 - **运行的程序**也是一个模块：从文件读的程序是文件名去掉 `.tn` 的模块（`prog.tn` 是 `prog`，不是名字时同样报错）；调用方直接给的源文本是模块 `program`。
 - **打开**：每个程序打开 `opt`、`list`、`pipe`、`num`、`io`、`time` 和宿主声明每个程序都打开的模块；std 的 `f64` 不打开，要 `import`（《[语言的模块](std.md#f64)》 第 8 节）。所以 `none`、`some` 在每个程序里看得见：程序自己定义的 `none`（`(def (none) 3)`）是第二个，不带模块写 `none` 报 `none is ambiguous: program.none and opt.none are both visible; write one of them`。`(import "X")` 读入并打开 `X`，`(import @qualified "X")` 只读入不打开。打开只对写 `import` 的那个源有效：导入的文件打开的模块，导入它的程序看不到（要用就自己导入，同一个文件只读一次）。
@@ -79,6 +80,6 @@
 <a id="registered-only"></a>
 ## 7. 只有登记的源能写的项：extern；运算符名和声明
 
-- `extern` 只能写在语言和宿主登记的源里，写在别处报 `extern declarations are only read from the sources the language and the host register`。名字是运算符名的 `extern` 必须写 `@rust PATH`（符号不是 Rust 名字，`(rust MODULE)` 给不出默认的路径），`install` 查（`extern !: an operator's extern writes @rust PATH, since its symbol is no Rust name`）。接点和转换是普通的 `def`（`@junction`、`@convert`），任何源都能写（《[函数定义](functions.md#junction-defs)》 第 10 节）。
+- `extern` 只能写在语言和宿主登记的源里（库的源登记之后也是，第 3 节），写在别处报 `extern declarations are only read from the sources the language and the host register`。名字是运算符名的 `extern` 必须写 `@rust PATH`（符号不是 Rust 名字，`(rust MODULE)` 给不出默认的路径），`install` 查（`extern !: an operator's extern writes @rust PATH, since its symbol is no Rust name`）。接点和转换是普通的 `def`（`@junction`、`@convert`），任何源都能写（《[函数定义](functions.md#junction-defs)》 第 10 节）。
 - **运算符名**（《[词法和语法](syntax.md#lexical)》 第 1 节）是普通的名字，登记的源和程序都能用它作 `extern` 的名字、trait 的方法名、`def` 名（`(def @inline (> x y) y < x)`、`(def (+. a b) ...)`），照一般的规则查找、定义和重新定义（第 4、5 节）：带模块写 `num.+`，重新定义别的模块的运算符写 `(def (m.+. a b) ...)`；程序在自己的模块里定义 `>` 之后，不带模块写 `>` 有歧义（`> is ambiguous: ...`）。同一个模块可以有同名的一个中缀函数和一个前缀函数（`@prefix`，《[函数定义](functions.md#def)》 第 1 节），它们是两个函数，宿主登记前缀的那个的代码时写 `@prefix M.SYM`。这些函数只写成中缀或前缀（《[词法和语法](syntax.md#precedence)》 第 5 节），没有最后一个参数，调用写出全部操作数。
 - **声明项** `(infix ...)`、`(prefix ...)` 登记的源和程序都能写，作用于写它的模块和打开那个模块的源，写到之后才生效（《[词法和语法](syntax.md#fixity)》 第 7 节）；`--show-builtins` 按源的次序列出每个模块的声明项。

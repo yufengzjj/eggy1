@@ -6,7 +6,7 @@ use crate::sema::ast::{Pipe, Slot};
 use crate::sema::defs::{Def, DefKind, Definition, Defs, Named, sig_of};
 use crate::hash::FastMap;
 use crate::sema::program::Compiled;
-use super::lexer::{NO_EXTERN, NO_FOREIGN, NO_RUST, Tok, Token, code_depth, lex};
+use super::lexer::{NO_CRATE, NO_EXTERN, NO_FOREIGN, NO_RUST, Tok, Token, code_depth, lex};
 use crate::sema::elab::{TopNames, parse_assign_on, parse_statement};
 use crate::error::Error;
 use crate::types::Ty;
@@ -371,6 +371,7 @@ impl Compiled {
             _ if lets.registered() && declared_only(item) => return Ok(()),
             Some("foreign") => return Err(NO_FOREIGN.into()),
             Some("rust") => return Err(NO_RUST.into()),
+            Some("crate") => return Err(NO_CRATE.into()),
             Some("def" | "extern") => return self.form(item, toks, defs, lets),
             Some("type") => {
                 let derived = crate::types::sums::item(item, defs, lets.registered())?;
@@ -475,9 +476,19 @@ impl Compiled {
         let dir = lets.importing.last().and_then(|i| i.dir.clone());
         let file = dir.map_or_else(|| std::path::PathBuf::from(path), |d| d.join(path));
         let (key, text, dir, module, registered) = if file.is_file() {
-            let text = std::fs::read_to_string(&file).map_err(|e| format!("import \"{path}\": {e}"))?;
-            let key = std::fs::canonicalize(&file).map_or_else(|_| file.display().to_string(), |f| f.display().to_string());
-            (key, Text::from(text), file.parent().map(std::path::Path::to_path_buf), module_of(&file)?, false)
+            let canonical = std::fs::canonicalize(&file).ok();
+            let key = canonical.as_ref().map_or_else(|| file.display().to_string(), |f| f.display().to_string());
+            let dir = file.parent().map(std::path::Path::to_path_buf);
+            match canonical.as_deref().and_then(|f| crate::host::registry::installed().source_of_file(f)) {
+                Some(s) => (key, Text::from(s.text), dir, Sym::of_static(s.module), true),
+                None => {
+                    let text = std::fs::read_to_string(&file).map_err(|e| format!("import \"{path}\": {e}"))?;
+                    if library_source(&text) {
+                        return Err(format!("import \"{path}\": it declares a Rust library ((crate ...) or (rust ...)); only a program compiled by tenonc build imports it"));
+                    }
+                    (key, Text::from(text), dir, module_of(&file)?, false)
+                }
+            }
         } else if let Some(text) = importable(path) {
             (path.to_string(), Text::from(text), None, Sym::of(path), true)
         } else {
@@ -888,7 +899,64 @@ fn head(item: &str) -> Option<&str> {
 /// program skips.
 fn declared_only(item: &str) -> bool {
     let after = |h: &str| item.strip_prefix(h).is_some_and(|r| r.starts_with(|c: char| c.is_whitespace() || c == '(' || c == ')'));
-    after("(extern") || after("(foreign") || after("(rust")
+    after("(extern") || after("(foreign") || after("(rust") || after("(crate")
+}
+
+/// Whether the source `text` is a library's: it has a `(crate ...)` or `(rust ...)` item.
+fn library_source(text: &str) -> bool {
+    items_of(text).is_ok_and(|items| items.iter().any(|(_, i)| matches!(head(i), Some("crate" | "rust"))))
+}
+
+/// A library's source a program imports (`library_files`).
+#[derive(Clone, Debug)]
+pub struct LibraryFile {
+    /// Its module: the file's name without `.tn`.
+    pub module: String,
+    /// The file, canonical.
+    pub path: std::path::PathBuf,
+    /// Its text.
+    pub text: String,
+}
+
+/// The sources of libraries (files with a `(crate ...)` or `(rust ...)` item) the program in the
+/// file `path` imports, directly or through the files it imports, each once, a file after those
+/// it imports; files are found as `import` finds them, an import no file answers left to the
+/// registered sources.
+pub fn library_files(path: &std::path::Path) -> Result<Vec<LibraryFile>, Error> {
+    fn walk(file: &std::path::Path, text: &str, seen: &mut Vec<std::path::PathBuf>, out: &mut Vec<LibraryFile>) -> Result<(), String> {
+        let dir = file.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+        for (_, item) in items_of(text)? {
+            if head(item) != Some("import") {
+                continue;
+            }
+            let toks: Vec<Tok> = lex(item)?.into_iter().map(|t| t.tok).collect();
+            let written = match toks.as_slice() {
+                [.., Tok::Str(p), Tok::Close] => super::lexer::string_text(p).into_owned(),
+                _ => continue,
+            };
+            let next = dir.join(&written);
+            if !next.is_file() {
+                continue;
+            }
+            let key = std::fs::canonicalize(&next).unwrap_or(next);
+            if seen.contains(&key) {
+                continue;
+            }
+            seen.push(key.clone());
+            let text = std::fs::read_to_string(&key).map_err(|e| format!("import \"{written}\": {e}"))?;
+            walk(&key, &text, seen, out).map_err(|e| format!("{written}: {e}"))?;
+            if library_source(&text) {
+                let module = module_of(&key).map_err(|e| format!("import \"{written}\": {e}"))?.to_string();
+                out.push(LibraryFile { module, path: key, text });
+            }
+        }
+        Ok(())
+    }
+    let file = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let text = std::fs::read_to_string(&file).map_err(|e| Error::new(format!("cannot read {}: {}", path.display(), e.kind())))?;
+    let (mut seen, mut out) = (vec![file.clone()], Vec::new());
+    walk(&file, &text, &mut seen, &mut out).map_err(Error::new)?;
+    Ok(out)
 }
 
 /// An item lexed.

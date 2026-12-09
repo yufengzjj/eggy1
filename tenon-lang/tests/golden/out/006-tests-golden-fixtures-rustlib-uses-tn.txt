@@ -1,0 +1,7 @@
+==== command
+tenon tests/golden/fixtures/rustlib/uses.tn
+==== exit
+1
+==== stdout
+==== stderr
+error: import "regexp.tn": it declares a Rust library ((crate ...) or (rust ...)); only a program compiled by tenonc build imports it

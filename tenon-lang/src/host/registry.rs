@@ -56,7 +56,7 @@ pub struct Library {
     name: &'static str,
     /// Its sources alone, without code (`declared`).
     declared: bool,
-    sources: Vec<(&'static str, &'static str, &'static str)>,
+    sources: Vec<(&'static str, &'static str, &'static str, Option<std::path::PathBuf>)>,
     opens: Vec<&'static str>,
     types: Vec<RustType>,
     defs: Vec<(Full, Impl)>,
@@ -92,7 +92,16 @@ impl Library {
         text: &'static str,
         about: &'static str,
     ) -> &mut Library {
-        self.sources.push((module, text, about));
+        self.sources.push((module, text, about, None));
+        self
+    }
+
+    /// The source `text` of the module `module`, read from the file `path`: `(import "...")` of
+    /// that file reads this source, and the directories of its `(crate ...)` items are relative
+    /// to the file's.
+    pub fn source_file(&mut self, module: &'static str, path: &std::path::Path, text: &'static str) -> &mut Library {
+        let file = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        self.sources.push((module, text, "", Some(file)));
         self
     }
 
@@ -190,10 +199,14 @@ pub(crate) struct Items {
     pub(crate) impls: Vec<Item>,
     /// The source's `(rust MODULE)`, one at most.
     pub(crate) rust: Vec<Item>,
+    /// The source's `(crate ...)` items, and each read (`read_names`).
+    pub(crate) crates: Vec<Item>,
+    pub(crate) crate_read: Vec<crate::parse::reader::CrateItem>,
     /// The text of each of `externs`, `foreign` and `rust` in the source.
     pub(crate) extern_spans: Vec<std::ops::Range<usize>>,
     pub(crate) foreign_spans: Vec<std::ops::Range<usize>>,
     pub(crate) rust_spans: Vec<std::ops::Range<usize>>,
+    pub(crate) crate_spans: Vec<std::ops::Range<usize>>,
     /// The `extern` items read (`read_externs`), in order.
     pub(crate) read: Vec<crate::parse::reader::Extern>,
     /// For each of `impls`, its tokens and its `extern` methods read, in order, where it lexes.
@@ -284,6 +297,7 @@ impl Items {
             "extern" => (|i| &mut i.externs, |i| Some(&mut i.extern_spans)),
             "impl" => (|i| &mut i.impls, |_| None),
             "rust" => (|i| &mut i.rust, |i| Some(&mut i.rust_spans)),
+            "crate" => (|i| &mut i.crates, |i| Some(&mut i.crate_spans)),
             _ => return None,
         })
     }
@@ -310,6 +324,8 @@ pub(crate) struct Source {
     pub(crate) module: &'static str,
     pub(crate) text: &'static str,
     pub(crate) about: &'static str,
+    /// The file it was read from (`Library::source_file`), canonical.
+    pub(crate) file: Option<std::path::PathBuf>,
     pub(crate) items: Items,
 }
 
@@ -375,6 +391,41 @@ impl Registry {
     pub fn rust_type(&self, name: Sym) -> Option<&RustType> {
         self.types.iter().find(|t| t.name == name)
     }
+
+    /// The Rust packages the installed sources' `(crate ...)` items name, in the order of the
+    /// sources and of their items.
+    pub fn crates(&self) -> Vec<Crate> {
+        let mut out = Vec::new();
+        for s in &self.sources {
+            for c in &s.items.crate_read {
+                let path = c.path.as_ref().map(|p| match s.file.as_ref().and_then(|f| f.parent()) {
+                    Some(dir) => dir.join(p),
+                    None => std::path::PathBuf::from(p),
+                });
+                out.push(Crate { module: s.module, name: c.name.clone(), version: c.version.clone(), path });
+            }
+        }
+        out
+    }
+
+    /// The registered source read from the file `file` (canonical).
+    pub(crate) fn source_of_file(&self, file: &std::path::Path) -> Option<&Source> {
+        self.sources.iter().find(|s| s.file.as_deref() == Some(file))
+    }
+}
+
+/// A Rust package a registered source's code is in, by its `(crate ...)` item.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Crate {
+    /// The module of the source that names it.
+    pub module: &'static str,
+    /// The package's name, as Cargo writes it.
+    pub name: String,
+    /// Cargo's version requirement, where written.
+    pub version: Option<String>,
+    /// The package's directory (`@path`): relative to the directory of the source's file where it
+    /// was read from one (`Library::source_file`), else as written.
+    pub path: Option<std::path::PathBuf>,
 }
 
 static INSTALLED: OnceLock<&'static Registry> = OnceLock::new();
@@ -446,12 +497,12 @@ fn registry(libs: Vec<Library>, sources: Vec<Items>, paths: Paths) -> Registry {
     };
     let mut sources = sources.into_iter();
     for lib in libs {
-        for (module, text, about) in lib.sources {
+        for (module, text, about, file) in lib.sources {
             if lib.declared {
                 r.declared.push(module);
             }
             let items = sources.next().expect("the items of each source");
-            r.sources.push(Source { module, text, about, items });
+            r.sources.push(Source { module, text, about, file, items });
         }
         r.opened.extend(lib.opens.iter().map(|m| Sym::of_static(m)));
         r.defs.extend(lib.defs);
@@ -509,7 +560,7 @@ fn check_names(libs: &[Library]) -> Result<(Vec<Items>, Paths), String> {
         let name = lib.name;
         let mut declared: Vec<Full> = Vec::new();
         let mut foreign: Vec<(Sym, Carrier, Option<Sym>)> = Vec::new();
-        for (module, text, _) in &lib.sources {
+        for (module, text, ..) in &lib.sources {
             if modules.contains(module) {
                 return Err(format!("library {name}: module {module} has two sources"));
             }
@@ -723,6 +774,14 @@ fn read_names(
         (Some((n, _, item)), Some(span)) => Some(read_item(text, span.clone(), item, rust_item_static, rust_item).map_err(at(*n))?),
         _ => None,
     };
+    for ((n, _, item), span) in items.crates.iter().zip(&items.crate_spans) {
+        let src = &text[span.clone()];
+        let c = lex(src).and_then(|t| crate::parse::reader::crate_item(&t, src)).or_else(|_| lex(item).and_then(|t| crate::parse::reader::crate_item(&t, item))).map_err(at(*n))?;
+        if items.crate_read.iter().any(|d| d.name == c.name) {
+            return Err(at(*n)(format!("crate \"{}\" is written twice", c.name)));
+        }
+        items.crate_read.push(c);
+    }
     let mut own = ModulePaths { module: module_path, written: FastMap::default(), foreign: FastMap::default() };
     items.read_externs(text)?;
     let symbol = |name: &str| format!("extern {}: an operator's extern writes @rust PATH, since its symbol is no Rust name", crate::parse::lexer::written_name(name));
