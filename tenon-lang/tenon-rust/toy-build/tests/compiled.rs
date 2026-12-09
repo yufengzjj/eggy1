@@ -1,6 +1,8 @@
 //! Each program `build.rs` compiled gives what the closure compilation of its source gives: its
 //! prints, its value, its error and the toy's memo hits.
 
+#![forbid(unsafe_code)]
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use tenon_lang::{Cx, Error, Options, Program, execute};

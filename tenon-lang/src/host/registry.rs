@@ -470,7 +470,7 @@ fn build() -> Result<(), String> {
     crate::types::sums::read_postfix().as_ref().map_err(String::clone)?;
     super::builtins::read_table()?;
     for (b, full) in super::builtins::BUILTINS.iter().zip(super::builtins::fulls()) {
-        check_code(b.sig, *full, &b.imp, &installed().paths)?;
+        check_code(&b.sig, *full, &b.imp, &installed().paths)?;
     }
     crate::parse::source::read_prelude()
 }

@@ -1,6 +1,8 @@
 //! Compiles the programs of `programs/` on the toy host to Rust, the host declared by its sources
 //! alone: no code of the toy runs here.
 
+#![forbid(unsafe_code)]
+
 fn main() {
     let toy = tenon_rust::declared("toy", &[("sym", "../../tests/toy/sym.tn"), ("toy", "../../tests/toy/toy.tn")], &["sym"]);
     toy.and_then(|toy| {

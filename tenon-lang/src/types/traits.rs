@@ -1394,10 +1394,10 @@ pub(crate) fn impl_item(item: &str, toks: Option<&[Token<'_>]>, defs: &crate::se
                 std::borrow::Cow::Borrowed(_) => item,
                 std::borrow::Cow::Owned(_) => text(j),
             };
-            methods.push(extern_method(|| text(j), &stoks, src, read, b.sig, &head, &letters, &tr, head_text, &own)?);
+            methods.push(extern_method(|| text(j), &stoks, src, read, &b.sig, &head, &letters, &tr, head_text, &own)?);
             continue;
         }
-        let sig = instance(b.sig, &head);
+        let sig = instance(&b.sig, &head);
         if marked {
             return Err(format!("{}: @structural marks an implementation whose method is an extern", shown()));
         }

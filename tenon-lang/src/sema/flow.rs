@@ -355,11 +355,11 @@ pub(crate) fn step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, previous: &Ty) -> Result
         Pipe::Name(_) => Ok(previous.clone()),
         Pipe::FnValue(f) => match &**f {
             Pipe::App(Fun::Builtin(b), args) => {
-                let inst = cx.instance(b.sig);
+                let inst = cx.instance(&b.sig);
                 if b.constrained {
                     cx.wants(&inst, args.cell.clone(), || Who::Named(crate::sym::Full::new(b.module, b.name)));
                 }
-                Ok(inst.ty(&fn_type(b.sig)).into_owned())
+                Ok(inst.ty(&fn_type(&b.sig)).into_owned())
             }
             Pipe::App(Fun::Def(c), args) => match def_sig(cx, c) {
                 (s, true) => {
@@ -624,7 +624,7 @@ fn infix_call<'a>(cx: &mut Infer<'a>, b: &'a BuiltinRef, args: &'a Args, previou
     if let Some(err) = element_has(cx, b, name, args, &g0) {
         return Err(err);
     }
-    let inst = cx.instance(b.sig);
+    let inst = cx.instance(&b.sig);
     cx.wants(&inst, args.cell.clone(), || who);
     let a = inst.ty(&p.ty).into_owned();
     cx.unify(&a, &g0);
@@ -775,7 +775,7 @@ fn builtin_call<'a>(cx: &mut Infer<'a>, b: &'a BuiltinRef, args: &'a Args, previ
         None => previous.clone(),
     };
     let own = &args[..written.unwrap_or(args.len())];
-    let inst = cx.instance(b.sig);
+    let inst = cx.instance(&b.sig);
     if b.constrained {
         cx.wants(&inst, args.cell.clone(), || who.unwrap_or_else(|| Who::Named(crate::sym::Full::new(b.module, b.name))));
     }
@@ -783,7 +783,7 @@ fn builtin_call<'a>(cx: &mut Infer<'a>, b: &'a BuiltinRef, args: &'a Args, previ
     let Some(want) = inst.last().map(|t| t.into_owned()) else {
         call_args(cx, &inst, Callee::Builtin(b), own, previous, &args.cell, b.sig.gives_nothing())?;
         if own.is_empty() && b.sig.each().is_some() {
-            cx.wants_each(b.sig, previous, args.cell.clone(), || format!("{} writes the previous step's output", b.shown()));
+            cx.wants_each(&b.sig, previous, args.cell.clone(), || format!("{} writes the previous step's output", b.shown()));
         }
         if let Some(p) = b.sig.params.last().filter(|p| b.sig.gives_nothing() && p.rep == Rep::One && own.len() + 1 == b.sig.params.len()) {
             let want = inst.ty(&p.ty).into_owned();
@@ -808,7 +808,7 @@ fn builtin_call<'a>(cx: &mut Infer<'a>, b: &'a BuiltinRef, args: &'a Args, previ
             Fault::NoPrevious => no_output(cx, g, &format!("{} takes {}", b.shown(), b.sig.last.as_ref().unwrap())),
             Fault::Default if let Some(a) = written.map(|k| &args[k]) => opt_needed(cx, &super::ast::stage(a), g),
             _ if let Some(a) = written.map(|k| &args[k]).filter(|a| matches!(a, Pipe::Apply(_))) => mismatch(&super::elab::says_fn(a), &format!("{} takes {}", b.shown(), b.sig.last.as_ref().unwrap())),
-            Fault::NoRule | Fault::Default => takes_error(cx, &b.shown(), b.sig, g),
+            Fault::NoRule | Fault::Default => takes_error(cx, &b.shown(), &b.sig, g),
         })
     })?;
     match &reads {
@@ -826,7 +826,7 @@ fn builtin_call<'a>(cx: &mut Infer<'a>, b: &'a BuiltinRef, args: &'a Args, previ
 fn case_call<'a>(cx: &mut Infer<'a>, b: &'a BuiltinRef, c: &'a crate::types::sums::Cases, args: &'a Args, previous: &Ty) -> Result<Ty, String> {
     let n = c.branches.len();
     let x = b.sig.last.as_ref().unwrap_or_else(|| &b.sig.params[n]);
-    let inst = cx.instance(b.sig);
+    let inst = cx.instance(&b.sig);
     let sum = inst.ty(&x.ty).into_owned();
     let written = if c.nothing { args.get(n) } else { written_last_at(b, args).map(|k| &args[k]) };
     let given = match written {
@@ -837,7 +837,7 @@ fn case_call<'a>(cx: &mut Infer<'a>, b: &'a BuiltinRef, c: &'a crate::types::sum
     let why = move |cx: &Infer<'a>, f: Fault, g: &Ty, _: &Ty| {
         Some(match f {
             Fault::NoPrevious => no_output(cx, g, &format!("case takes {x}")),
-            _ => takes_error(cx, "case", b.sig, g),
+            _ => takes_error(cx, "case", &b.sig, g),
         })
     };
     let gives = match () {
@@ -984,7 +984,7 @@ fn each_arg<'a>(cx: &mut Infer<'a>, a: &'a Pipe, previous: &Ty, callee: Callee<'
         a => value_step(cx, a, previous, |cx| format!("{} takes {}", callee.name(), callee.param(cx, i)))?,
     };
     if let Callee::Builtin(b) = callee {
-        cx.wants_each(b.sig, &g, cell, || format!("{} writes {}", b.shown(), super::ast::stage(a)));
+        cx.wants_each(&b.sig, &g, cell, || format!("{} writes {}", b.shown(), super::ast::stage(a)));
     }
     Ok(())
 }
@@ -1304,7 +1304,7 @@ fn def_call_on<'a>(cx: &mut Infer<'a>, c: &'a Call, inst: &Inst, result: &Ty, ar
 /// last parameter left; what it gives, which is written into `a` for the run.
 fn apply<'a>(cx: &mut Infer<'a>, a: &'a Apply, previous: &Ty) -> Result<Ty, String> {
     let sig = match &a.head {
-        Head::Call { call: Pipe::App(Fun::Builtin(b), _), .. } => Some((std::borrow::Cow::Borrowed(b.sig), false)),
+        Head::Call { call: Pipe::App(Fun::Builtin(b), _), .. } => Some((std::borrow::Cow::Borrowed(&b.sig), false)),
         Head::Call { call: Pipe::App(Fun::Def(c), _), .. } if c.def.inline => Some((std::borrow::Cow::Owned(expanded_sig(&c.def)), false)),
         Head::Call { call: Pipe::App(Fun::Def(c), _), .. } => Some(def_sig(cx, c)),
         _ => None,

@@ -7,6 +7,8 @@
 //! definitions bind in place of their right sides; and `global(full)`, a global variable hosts read. A host's
 //! `build.rs` makes the modules of its programs with `build`.
 
+#![forbid(unsafe_code)]
+
 mod generate;
 
 pub use generate::generate;

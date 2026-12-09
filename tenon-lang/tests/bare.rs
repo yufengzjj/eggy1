@@ -2,6 +2,8 @@
 //! run, and what std would give is an error only where a program or a declaration uses it. A
 //! process installs one set of libraries, so these tests are a binary of their own.
 
+#![forbid(unsafe_code)]
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use tenon_lang::{Library, Options, Program, execute, typed};

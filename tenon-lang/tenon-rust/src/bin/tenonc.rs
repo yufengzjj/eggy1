@@ -2,6 +2,8 @@
 //! language's modules alone (`tenon_rust::compile`), to stdout or `OUT.rs`; `--ir` writes its IR
 //! instead, `--main` a crate's `main.rs` that runs it.
 
+#![forbid(unsafe_code)]
+
 use std::process::ExitCode;
 
 fn main() -> ExitCode {

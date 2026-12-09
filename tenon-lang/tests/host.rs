@@ -2,6 +2,8 @@
 //! through the views, their signatures, global variables seen from Rust, and the checks of
 //! `install`.
 
+#![forbid(unsafe_code)]
+
 mod toy;
 
 use tenon_lang::{Compiled, Library, Options, Program, Value, execute, execute_then, typed};

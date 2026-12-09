@@ -4,6 +4,8 @@
 //! the benchmark programs and of `tests/ir/methods.tn`, kept as snapshots in `tests/ir/`
 //! (`UPDATE_GOLDEN=1` writes them).
 
+#![forbid(unsafe_code)]
+
 mod toy;
 
 use std::path::{Path, PathBuf};

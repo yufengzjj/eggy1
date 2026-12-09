@@ -1565,7 +1565,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         if let Impl::Case(c) = &b.imp {
             return self.case(b, c, args, y, tail, span);
         }
-        let sig = b.sig;
+        let sig = &b.sig;
         let each = sig.each();
         let mut s = vec![None; sig.vars() as usize];
         let mut vals: Vec<Option<Atom>> = Vec::new();
@@ -2704,10 +2704,10 @@ pub fn callee(b: &crate::host::builtins::Builtin) -> Callee {
     };
     let host = match b.typed() {
         Some(t) => Some(HostFn {
-            path: crate::host::registry::installed().paths().of(b.sig).unwrap_or_else(|| Sym::of(&crate::host::registry::plain_path(t.path))),
+            path: crate::host::registry::installed().paths().of(&b.sig).unwrap_or_else(|| Sym::of(&crate::host::registry::plain_path(t.path))),
             sig: Some(host_sig(t)),
         }),
-        None => crate::host::registry::installed().paths().of(b.sig).map(|path| HostFn { path, sig: None }),
+        None => crate::host::registry::installed().paths().of(&b.sig).map(|path| HostFn { path, sig: None }),
     };
     Callee(Arc::new(CalleeInfo { name: full_name(b), id: (b.id != usize::MAX).then_some(b.id), kind, host }))
 }

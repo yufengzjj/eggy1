@@ -214,7 +214,7 @@ impl std::ops::Deref for SigOf {
     type Target = Sig;
 
     fn deref(&self) -> &Sig {
-        self.0.sig
+        &self.0.sig
     }
 }
 
@@ -365,7 +365,7 @@ impl Impl {
 pub struct Builtin {
     pub name: Sym,
     pub module: Sym,
-    pub sig: &'static Sig,
+    pub sig: Sig,
     /// Its position in `BUILTINS`, for tables a library keeps beside it.
     pub id: usize,
     pub(crate) imp: Impl,
@@ -440,7 +440,7 @@ pub static BUILTINS: LazyLock<Vec<Builtin>> = LazyLock::new(|| {
         Builtin {
             name: sig.name,
             module: sig.module,
-            sig,
+            sig: sig.clone(),
             id,
             imp: imp(id),
             constrained: !sig.wheres.is_empty(),
@@ -461,19 +461,17 @@ pub fn builtin(name: Full) -> Option<BuiltinRef> {
 
 /// A built-in function as a node holds it: one of `BUILTINS`, or one made while a program is
 /// read (`made`), which lives while something holds it.
-pub struct BuiltinRef(std::ptr::NonNull<Builtin>);
+#[derive(Clone)]
+pub struct BuiltinRef(Held);
 
-// SAFETY: it is a `&'static Builtin` or an `Arc<Made>`, both `Send` and `Sync`.
-unsafe impl Send for BuiltinRef {}
-unsafe impl Sync for BuiltinRef {}
-
-/// A built-in made while a program is read, with the declaration its `sig`, `name` and `module`
-/// borrow, which never moves or changes while it lives.
-#[repr(C)]
-struct Made {
-    b: Builtin,
-    _sig: Box<Sig>,
+#[derive(Clone)]
+enum Held {
+    Static(&'static Builtin),
+    Made(Arc<Made>),
 }
+
+/// A built-in made while a program is read.
+struct Made(Builtin);
 
 impl Drop for Made {
     fn drop(&mut self) {
@@ -482,29 +480,16 @@ impl Drop for Made {
 }
 
 impl BuiltinRef {
-    const MADE: usize = 1;
-
     pub(crate) fn of(b: &'static Builtin) -> BuiltinRef {
-        BuiltinRef(std::ptr::NonNull::from(b))
-    }
-
-    fn made(m: Arc<Made>) -> BuiltinRef {
-        let p = Arc::into_raw(m).cast_mut().cast::<Builtin>();
-        BuiltinRef(std::ptr::NonNull::new(p.map_addr(|a| a | BuiltinRef::MADE)).expect("a pointer"))
-    }
-
-    fn is_made(&self) -> bool {
-        self.0.addr().get() & BuiltinRef::MADE != 0
-    }
-
-    fn ptr(&self) -> *const Builtin {
-        self.0.as_ptr().map_addr(|a| a & !BuiltinRef::MADE)
+        BuiltinRef(Held::Static(b))
     }
 
     /// The built-in where it is one of `BUILTINS`.
     pub(crate) fn as_static(&self) -> Option<&'static Builtin> {
-        // SAFETY: one not made is a `&'static Builtin`.
-        (!self.is_made()).then(|| unsafe { &*self.ptr() })
+        match self.0 {
+            Held::Static(b) => Some(b),
+            Held::Made(_) => None,
+        }
     }
 }
 
@@ -513,35 +498,16 @@ impl std::ops::Deref for BuiltinRef {
 
     #[inline]
     fn deref(&self) -> &Builtin {
-        // SAFETY: a `&'static Builtin`, or the first field of an `Arc<Made>` this holds a count of.
-        unsafe { &*self.ptr() }
-    }
-}
-
-impl Clone for BuiltinRef {
-    #[inline]
-    fn clone(&self) -> BuiltinRef {
-        if self.is_made() {
-            // SAFETY: as in `deref`.
-            unsafe { Arc::increment_strong_count(self.ptr().cast::<Made>()) };
-        }
-        BuiltinRef(self.0)
-    }
-}
-
-impl Drop for BuiltinRef {
-    #[inline]
-    fn drop(&mut self) {
-        if self.is_made() {
-            // SAFETY: as in `deref`; this count is given back.
-            unsafe { Arc::decrement_strong_count(self.ptr().cast::<Made>()) };
+        match &self.0 {
+            Held::Static(b) => b,
+            Held::Made(m) => &m.0,
         }
     }
 }
 
 impl PartialEq for BuiltinRef {
     fn eq(&self, o: &BuiltinRef) -> bool {
-        std::ptr::eq(self.ptr(), o.ptr())
+        std::ptr::eq::<Builtin>(&**self, &**o)
     }
 }
 
@@ -560,31 +526,27 @@ pub(crate) fn made(key: String, sig: Sig, imp: impl FnOnce() -> Impl, values: bo
     let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
     let (made, sweep) = made.get_or_insert_with(|| (Default::default(), 64));
     if let Some(m) = made.get(&key).and_then(std::sync::Weak::upgrade) {
-        return BuiltinRef::made(m);
+        return BuiltinRef(Held::Made(m));
     }
     if made.len() >= *sweep {
         made.retain(|_, m| m.strong_count() > 0);
         *sweep = (made.len() * 2).max(64);
     }
-    let sig = Box::new(sig);
-    // SAFETY: the box is `Made::_sig`, which lives as long as the `Builtin` that borrows it and
-    // is never changed.
-    let s: &'static Sig = unsafe { &*std::ptr::from_ref::<Sig>(&*sig) };
-    let value = |i: usize| values && s.param(i).is_some_and(|p| !matches!(p.ty, Ty::Fn(..)));
+    let value = |i: usize| values && sig.param(i).is_some_and(|p| !matches!(p.ty, Ty::Fn(..)));
     let b = Builtin {
-        name: s.name,
-        module: s.module,
-        sig: s,
+        name: sig.name,
+        module: sig.module,
         id: usize::MAX,
         imp: imp(),
-        constrained: !s.wheres.is_empty(),
-        last_at: s.last.as_ref().map(|_| s.params.len()),
+        constrained: !sig.wheres.is_empty(),
+        last_at: sig.last.as_ref().map(|_| sig.params.len()),
         values: (0..32).filter(|i| value(*i)).fold(0, |m, i| m | 1 << i),
+        sig,
     };
     crate::interp::live::made(crate::interp::live::Kind::Builtin);
-    let m = Arc::new(Made { b, _sig: sig });
+    let m = Arc::new(Made(b));
     made.insert(key, Arc::downgrade(&m));
-    BuiltinRef::made(m)
+    BuiltinRef(Held::Made(m))
 }
 
 /// The Rust code of the built-in function of full name `full`.

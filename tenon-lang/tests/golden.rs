@@ -1,5 +1,7 @@
 //! Snapshots of the `tenon` command (`tests/golden/cases.txt`, `tenon_lang::testing::golden`).
 
+#![forbid(unsafe_code)]
+
 #[test]
 fn golden() {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));

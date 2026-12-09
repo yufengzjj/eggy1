@@ -5,6 +5,8 @@
 //! closure compilation gives. A program that reads `fast_calls` runs on the closure compilation
 //! alone: it counts the calls `Step::native` makes direct, which compiled code has none of.
 
+#![forbid(unsafe_code)]
+
 #[path = "../../tests/toy/mod.rs"]
 mod toy;
 

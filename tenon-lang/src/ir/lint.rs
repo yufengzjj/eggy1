@@ -467,7 +467,7 @@ impl Lint<'_> {
     /// its result.
     fn builtin(&self, b: &BuiltinCall) -> Result<Option<Ty>, String> {
         let Some(id) = b.callee.id else { return Ok(None) };
-        let sig = crate::host::registry::installed().builtins()[id].sig;
+        let sig = &crate::host::registry::installed().builtins()[id].sig;
         if b.types.len() != sig.vars() as usize {
             return Err(format!("{} takes {} types, given {}", b.callee.name, sig.vars(), b.types.len()));
         }

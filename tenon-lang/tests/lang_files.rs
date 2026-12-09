@@ -1,6 +1,8 @@
 //! The language files of `tests/lang/` and the benchmark programs of `tests/bench/` at their
 //! small sizes (`tenon_lang::testing::lang_files`) with the toy host installed.
 
+#![forbid(unsafe_code)]
+
 mod toy;
 
 use std::process::ExitCode;

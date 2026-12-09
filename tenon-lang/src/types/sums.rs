@@ -125,7 +125,7 @@ pub(crate) fn check_defaults(defs: &[Arc<crate::sema::defs::Def>]) -> Result<(),
                 Some((names.len() == 2, format!("(def @inline ({shown} {}))", names.join(" "))))
             }
             Some(d) => Some((fits(&d.sig), d.sig.to_string())),
-            None => crate::parse::names::builtin_of(f).map(|b| (fits(b.sig), b.sig.to_string())),
+            None => crate::parse::names::builtin_of(f).map(|b| (fits(&b.sig), b.sig.to_string())),
         };
         let wanted = format!("@default names a function ({shown} D X) of a default and a value of {}, giving what X holds, else D", a.name);
         match found {

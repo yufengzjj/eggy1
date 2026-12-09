@@ -347,7 +347,7 @@ pub(super) fn host_path(full: Full) -> R<Sym> {
 
 /// The declaration of the built-in `c` calls.
 pub(super) fn declared(c: &Callee) -> Option<&'static tenon_lang::Sig> {
-    c.id.map(|i| tenon_lang::installed().builtins()[i].sig)
+    c.id.map(|i| &tenon_lang::installed().builtins()[i].sig)
 }
 
 /// The name of a function as the depth error writes it: its definition's own name.
