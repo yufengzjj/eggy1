@@ -347,6 +347,9 @@ pub(crate) struct Infer<'a> {
     scanned: usize,
     /// The length of `trail` at the last `settle`: nothing new is bound while it is the same.
     settled: usize,
+    /// The length of `trail` when `settle` last started: the junctions it puts back hold their
+    /// types written out with the bindings then, so no rollback goes below it.
+    settling: usize,
     /// The parameters of the functions checked together, and where those of the body under
     /// check start: its `Slot::Param(i)` is `params[base + i]`.
     pub(crate) params: Vec<Ty>,
@@ -413,7 +416,7 @@ impl<'a> Infer<'a> {
     pub(crate) fn none() -> Infer<'a> {
         Infer {
             vars: Vec::new(), trail: Vec::new(), waiting: Default::default(), next_waiting: 0,
-            watch: Vec::new(), woken: Default::default(), scanned: 0, settled: 0,
+            watch: Vec::new(), woken: Default::default(), scanned: 0, settled: 0, settling: 0,
             params: Vec::new(), names: Vec::new(), base: 0, span: 0, values: Default::default(),
             locals: Locals::default(), own: Vec::new(), module: None, out: Vec::new(), checked: Vec::new(), record: false, nodes: Vec::new(),
             rebinds: Default::default(), rebind_watch: Vec::new(), rebind_woken: Default::default(), defined: None, unfilled: Vec::new(), expanding: Vec::new(),
@@ -511,6 +514,7 @@ impl<'a> Infer<'a> {
     }
 
     pub(crate) fn rollback(&mut self, at: usize) {
+        debug_assert!(at >= self.settling, "a rollback past the bindings a settle wrote out");
         while self.trail.len() > at {
             match self.trail.pop().unwrap() {
                 Undo::Bound(k) => self.vars[k as usize] = None,
@@ -1245,6 +1249,7 @@ impl<'a> Infer<'a> {
     /// Each one is tried in order from the one after the last tried, or from the first after
     /// one was decided.
     pub(crate) fn settle(&mut self) -> Result<(), String> {
+        self.settling = self.trail.len();
         self.rebind_known(false)?;
         let mut from = 0;
         loop {
@@ -1258,6 +1263,7 @@ impl<'a> Infer<'a> {
             match self.take(&j, false)? {
                 true => from = 0,
                 false => {
+                    (j.g, j.p, j.r) = (self.zonk(&j.g), self.zonk(&j.p), self.zonk(&j.r));
                     j.on = self.unknowns(&j.g, &j.p);
                     self.watch_vars(n, &j.on);
                     self.waiting.insert(n, j);

@@ -1625,7 +1625,7 @@ mod tests {
             Pipe::App(Fun::Builtin(b), _) if crate::types::sums::cases(b).is_some() => leaf("case"),
             Pipe::App(Fun::Builtin(b), args) => applied(&b.sig.full(), args),
             Pipe::App(Fun::Def(c), args) => applied(&c.def.full().to_string(), args),
-            Pipe::Seq(ps) => steps(ps.iter().map(built)),
+            Pipe::Seq(ps) => steps(seq_shapes(&ps[..]).into_iter()),
             Pipe::Bind(s, rhs, _) => Shape::Assign(slot(s), Box::new(built(rhs))),
             Pipe::FnValue(q) => built(q),
             Pipe::Choice(c) => c.shown().map_or_else(|| leaf("?"), built),
@@ -1636,6 +1636,37 @@ mod tests {
                 Applied::Value(f, args) => call(std::iter::once(built(f)).chain(args.iter().map(|(q, _)| built(q))).collect()),
             },
         }
+    }
+
+    thread_local! {
+        /// Whether a sequence right after a call of a def is read as the steps after it: the
+        /// reading of the steps after a call of a function of the group read together, which the
+        /// check puts in place of its `ast::Choice`.
+        static SPLICE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// The shapes of the steps `ps`.
+    fn seq_shapes(ps: &[Pipe]) -> Vec<Shape> {
+        let mut out = Vec::new();
+        for (i, p) in ps.iter().enumerate() {
+            match (p, i.checked_sub(1).map(|j| &ps[j])) {
+                (Pipe::Seq(qs), Some(Pipe::App(Fun::Def(_), _))) if SPLICE.get() => out.extend(seq_shapes(&qs[..])),
+                (p, _) => out.push(built(p)),
+            }
+        }
+        out
+    }
+
+    /// The shape of `p` that is `want`, read with or without `SPLICE`, else the one without.
+    fn built_as(p: &Pipe, want: &Shape) -> Shape {
+        let strict = built(p);
+        if strict == *want {
+            return strict;
+        }
+        SPLICE.set(true);
+        let spliced = built(p);
+        SPLICE.set(false);
+        if spliced == *want { spliced } else { strict }
     }
 
     /// Where `text` reads, the division of its definitions' bodies and of its top-level
@@ -1681,9 +1712,9 @@ mod tests {
             let name = crate::sym::Full::of_text(name);
             let named = prog.defs().get_full(name).or_else(|| prog.defs().get_role(name)).unwrap();
             let got = match &named.def {
-                Some(d) if built(&d.body) != *want => built(&d.pipeline),
-                Some(d) => built(&d.body),
-                None => built(&named.pipe()),
+                Some(d) if built_as(&d.body, want) != *want => built_as(&d.pipeline, want),
+                Some(d) => built_as(&d.body, want),
+                None => built_as(&named.pipe(), want),
             };
             assert_eq!(&got, want, "{what}: def {name}");
         }

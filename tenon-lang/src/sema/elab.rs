@@ -933,7 +933,7 @@ impl<'a> Elab<'a> {
                 let rest = ss.from(i + 1);
                 let q = self.readings(On::Previous, 2, &mut |e: &mut Self, k| {
                     e.has_previous = k == Choice::PREVIOUS;
-                    Ok(seq_of(e.stages(rest, Vec::new())?))
+                    Ok(seq_of(crate::interp::eval::deep(|| e.stages(rest, Vec::new()))?))
                 })?;
                 stages.push(q);
                 return Ok(stages);
