@@ -310,7 +310,7 @@ struct Pending<'a> {
     default: Fallback<'a>,
     base: usize,
     span: usize,
-    locals: Vec<(Name, Ty)>,
+    locals: Locals,
     inside: Vec<Expanding<'a>>,
     /// The body it is in, by its place in the group (`Infer::body`).
     body: usize,
@@ -336,7 +336,15 @@ enum Outcome {
 pub(crate) struct Infer<'a> {
     vars: Vec<Option<Ty>>,
     trail: Vec<Undo>,
-    waiting: Vec<Junction<'a>>,
+    /// The junctions that wait, by a number in the order they are tried in.
+    waiting: std::collections::BTreeMap<u64, Junction<'a>>,
+    next_waiting: u64,
+    /// The junctions of `waiting` that wait on each variable, by number; some no longer do.
+    watch: Vec<Vec<u64>>,
+    /// The junctions a variable they wait on was bound for: those `settle` may decide.
+    woken: std::collections::BTreeSet<u64>,
+    /// The length of `trail` whose bindings have woken their junctions.
+    scanned: usize,
     /// The length of `trail` at the last `settle`: nothing new is bound while it is the same.
     settled: usize,
     /// The parameters of the functions checked together, and where those of the body under
@@ -346,9 +354,9 @@ pub(crate) struct Infer<'a> {
     pub(crate) base: usize,
     pub(crate) span: usize,
     /// The parameters read as values, by position in `params`.
-    pub(crate) values: Vec<usize>,
+    pub(crate) values: rustc_hash::FxHashSet<usize>,
     /// The local variables that hold a value a step gives, and its type, the latest last.
-    pub(crate) locals: Vec<(Name, Ty)>,
+    pub(crate) locals: Locals,
     pub(crate) own: Vec<Own>,
     /// The module whose top-level statements are checked, where they are not the program's.
     pub(crate) module: Option<Sym>,
@@ -399,9 +407,10 @@ pub(crate) struct Infer<'a> {
 impl<'a> Infer<'a> {
     pub(crate) fn none() -> Infer<'a> {
         Infer {
-            vars: Vec::new(), trail: Vec::new(), waiting: Vec::new(), settled: 0,
-            params: Vec::new(), names: Vec::new(), base: 0, span: 0, values: Vec::new(),
-            locals: Vec::new(), own: Vec::new(), module: None, out: Vec::new(), checked: Vec::new(), record: false, nodes: Vec::new(),
+            vars: Vec::new(), trail: Vec::new(), waiting: Default::default(), next_waiting: 0,
+            watch: Vec::new(), woken: Default::default(), scanned: 0, settled: 0,
+            params: Vec::new(), names: Vec::new(), base: 0, span: 0, values: Default::default(),
+            locals: Locals::default(), own: Vec::new(), module: None, out: Vec::new(), checked: Vec::new(), record: false, nodes: Vec::new(),
             rebinds: Vec::new(), defined: None, unfilled: Vec::new(), expanding: Vec::new(),
             expansions: 0, expanding_at: Vec::new(), pending: Vec::new(), body: 0,
             wanted: Vec::new(), infix: None, next: None, exprs: Vec::new(),
@@ -505,6 +514,7 @@ impl<'a> Infer<'a> {
                 }
             }
         }
+        self.scanned = self.scanned.min(at);
     }
 
     /// `f`, its bindings taken back where it gives false.
@@ -741,7 +751,10 @@ impl<'a> Infer<'a> {
             Outcome::Wait => {
                 let gives = self.fresh();
                 let on = self.unknowns(&j.g, &j.p);
-                self.waiting.push(Junction { gives: gives.clone(), on, ..j });
+                let n = self.next_waiting;
+                self.next_waiting += 1;
+                self.watch_vars(n, &on);
+                self.waiting.insert(n, Junction { gives: gives.clone(), on, ..j });
                 Ok(gives)
             }
             o => self.taken(&j, o).map(|t| t.unwrap_or_else(|| j.r.clone())),
@@ -1053,9 +1066,9 @@ impl<'a> Infer<'a> {
     /// Decides the junctions the body put in place numbered `k` waits on, as `finish` does: for
     /// its function value at the start of a program, which goes nowhere a step can tell them.
     pub(crate) fn decide_expansion(&mut self, k: usize) -> Result<(), String> {
-        let (js, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.waiting).into_iter().partition(|j| j.from == k);
-        self.waiting = rest;
-        for j in &js {
+        let (js, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.waiting).into_iter().partition(|(_, j)| j.from == k);
+        self.waiting = rest.into_iter().collect();
+        for (_, j) in &js {
             self.take(j, true)?;
         }
         self.settle()
@@ -1214,28 +1227,56 @@ impl<'a> Infer<'a> {
     }
 
     /// Decides the waiting junctions whose variables are now bound, until none is.
+    /// Each one is tried in order from the one after the last tried, or from the first after
+    /// one was decided.
     pub(crate) fn settle(&mut self) -> Result<(), String> {
         self.rebind_known(false)?;
-        let mut i = 0;
-        while i < self.waiting.len() {
-            if self.waiting[i].on.iter().all(|&k| self.vars[k as usize].is_none()) {
-                i += 1;
+        let mut from = 0;
+        loop {
+            self.wake();
+            let Some(&n) = self.woken.range(from..).next() else { break };
+            self.woken.remove(&n);
+            if !self.waiting.get(&n).is_some_and(|j| j.on.iter().any(|&k| self.vars[k as usize].is_some())) {
                 continue;
             }
-            let mut j = self.waiting.remove(i);
+            let mut j = self.waiting.remove(&n).expect("a waiting junction");
             match self.take(&j, false)? {
-                true => {
-                    i = 0;
-                }
+                true => from = 0,
                 false => {
                     j.on = self.unknowns(&j.g, &j.p);
-                    self.waiting.insert(i, j);
-                    i += 1;
+                    self.watch_vars(n, &j.on);
+                    self.waiting.insert(n, j);
+                    from = n + 1;
                 }
             }
         }
         self.settled = self.trail.len();
         Ok(())
+    }
+
+    /// Records that the junction numbered `n` waits on the variables `on`.
+    fn watch_vars(&mut self, n: u64, on: &[u32]) {
+        for &k in on {
+            let k = k as usize;
+            if self.watch.len() <= k {
+                self.watch.resize_with(k + 1, Vec::new);
+            }
+            self.watch[k].push(n);
+        }
+    }
+
+    /// Wakes the junctions that wait on the variables bound since it last ran.
+    fn wake(&mut self) {
+        while self.scanned < self.trail.len() {
+            if let Undo::Bound(k) = self.trail[self.scanned]
+                && let Some(ns) = self.watch.get_mut(k as usize)
+            {
+                let waiting = &self.waiting;
+                ns.retain(|n| waiting.get(n).is_some_and(|j| j.on.contains(&k)));
+                self.woken.extend(ns.iter().copied());
+            }
+            self.scanned += 1;
+        }
     }
 
     /// The unknown variables a junction of the value `g` to a step taking `p` waits on; it is
@@ -1267,30 +1308,36 @@ impl<'a> Infer<'a> {
             // whose value is of that type, its own steps, decide it first.
             // An expression takes, until a junction hands it another, the type all the calls
             // that read its value take as they are.
-            let readers: Vec<(Vec<Ty>, Ty)> = self.waiting.iter().map(|w| (w.readers.borrow().iter().map(|r| r.p.clone()).collect(), w.p.clone())).collect();
+            let readers: Vec<(Vec<Ty>, Ty)> = self.waiting.values().map(|w| (w.readers.borrow().iter().map(|r| r.p.clone()).collect(), w.p.clone())).collect();
             let takes: Vec<Ty> = readers.into_iter().map(|(rs, p)| self.direct(&rs).unwrap_or(p)).collect();
             let open: Vec<bool> = takes.iter().map(|p| matches!(self.resolve(p), Ty::Var(_))).collect();
-            let mut given: Vec<(usize, u32)> = Vec::new();
-            for (i, w) in self.waiting.iter().enumerate() {
+            // For each variable a waiting step gives: the first that gives it, and whether another does.
+            let mut given: crate::hash::FastMap<u32, (usize, bool)> = Default::default();
+            for (i, w) in self.waiting.values().enumerate() {
                 let p = (!open[i]).then_some(&takes[i]);
                 for t in [Some(&w.gives), w.reads.as_ref(), p].into_iter().flatten() {
-                    self.each_var(t, &mut |k| given.push((i, k)));
+                    self.each_var(t, &mut |k| {
+                        let g = given.entry(k).or_insert((i, false));
+                        g.1 |= g.0 != i;
+                    });
                 }
             }
-            let needs = self.waiting.iter().zip(takes).map(|(j, p)| (self.resolve(&j.g), p));
+            let needs = self.waiting.values().zip(takes).map(|(j, p)| (self.resolve(&j.g), p));
             let needs: Vec<(Ty, Ty)> = needs.collect();
-            let root = |i: usize, a: &Ty| !matches!(a, Ty::Var(k) if given.iter().any(|&(j, m)| j != i && m == *k));
+            let root = |i: usize, a: &Ty| !matches!(a, Ty::Var(k) if given.get(k).is_some_and(|&(j, other)| j != i || other));
             let all = !needs.iter().enumerate().any(|(i, (a, _))| root(i, a));
             let only_open = needs.iter().enumerate().all(|(i, (a, _))| open[i] || !(all || root(i, a)));
             let mut js = Vec::new();
             let mut assumed = Vec::new();
-            for (i, (j, n)) in std::mem::take(&mut self.waiting).into_iter().zip(needs).enumerate() {
+            for (i, ((key, j), n)) in std::mem::take(&mut self.waiting).into_iter().zip(needs).enumerate() {
                 match (all || root(i, &n.0)) && (only_open || !open[i]) {
                     true => {
                         js.push(j);
                         assumed.push(n);
                     }
-                    false => self.waiting.push(j),
+                    false => {
+                        self.waiting.insert(key, j);
+                    }
                 }
             }
             assumed.retain(|(a, _)| matches!(a, Ty::Var(_)));
@@ -1521,14 +1568,30 @@ impl<'a> Infer<'a> {
 
     /// The type a local variable holds.
     pub(crate) fn local(&self, n: Name) -> Option<Ty> {
-        self.locals.iter().rev().find(|(m, _)| *m == n).map(|(_, t)| t.clone())
+        self.locals.at.get(&n).map(|&i| self.locals.list[i].1.clone())
     }
 
     pub(crate) fn bind_local(&mut self, n: Name, t: Ty) {
-        match self.locals.iter_mut().rev().find(|(m, _)| *m == n) {
-            Some(slot) => slot.1 = t,
-            None => self.locals.push((n, t)),
+        match self.locals.at.get(&n) {
+            Some(&i) => self.locals.list[i].1 = t,
+            None => {
+                self.locals.at.insert(n, self.locals.list.len());
+                self.locals.list.push((n, t));
+            }
         }
+    }
+}
+
+/// The local variables bound and their types, in the order first bound.
+#[derive(Clone, Default)]
+pub(crate) struct Locals {
+    list: Vec<(Name, Ty)>,
+    at: crate::hash::FastMap<Name, usize>,
+}
+
+impl Locals {
+    pub(crate) fn iter(&self) -> std::slice::Iter<'_, (Name, Ty)> {
+        self.list.iter()
     }
 }
 

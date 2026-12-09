@@ -563,7 +563,7 @@ impl<'a> crate::sema::elab::Elab<'a> {
     fn branch_slot(&mut self, n: Sym, t: Option<&TypeToks>, pat: &str) -> Result<Slot, String> {
         self.local_name(n)?;
         let Some(t) = t else {
-            if !self.values.contains(&n) {
+            if !self.values.has(&n) {
                 self.values.push(n);
             }
             return Ok(Slot::Local(n.into(), Holds::Value));
@@ -671,7 +671,7 @@ impl<'a> crate::sema::elab::Elab<'a> {
                     f(p);
                     crate::interp::eval::deep(|| p.each(&mut |q| walk(q, f)));
                 }
-                let left = &self.values[values..];
+                let left = &self.values.as_slice()[values..];
                 let dropped = &mut self.dropped;
                 walk(&body, &mut |q| {
                     if let Pipe::Bind(Slot::Local(n, Holds::Value), _, _) = q

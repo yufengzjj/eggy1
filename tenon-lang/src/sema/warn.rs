@@ -45,7 +45,8 @@ impl Compiled {
         }
         let spelled = std::cell::OnceCell::new();
         for (name, uses) in defs {
-            let mut unread: Vec<&Name> = uses.bound.iter().filter(|r| !uses.reads.contains(r) && (!r.is_fresh() || crate::types::sums::branch_local(**r))).collect();
+            let reads: rustc_hash::FxHashSet<&Name> = uses.reads.iter().collect();
+            let mut unread: Vec<&Name> = uses.bound.iter().filter(|r| !reads.contains(r) && (!r.is_fresh() || crate::types::sums::branch_local(**r))).collect();
             unread.dedup();
             out.extend(unread.into_iter().map(|r| format!("{name}: {} {} is bound and never read", uses.kind(*r), r.written())));
             out.extend(uses.idle_cases.iter().map(|c| format!("{name}: the branch _ of case covers no tag: {c}")));

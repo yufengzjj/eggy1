@@ -395,7 +395,7 @@ fn bound_name(p: &Pipe) -> String {
 pub(crate) struct Uses {
     /// The local variables bound by now on every way here: by a step before in the sequence
     /// or in one enclosing it, not in an argument of a call; each pipeline has its own.
-    pub(crate) saved: Vec<Name>,
+    pub(crate) saved: crate::hash::ListSet<Name>,
     /// Every local variable bound, in order, also in arguments.
     pub(crate) bound: Vec<Name>,
     /// The first local variable read where it may be unbound.
@@ -408,7 +408,7 @@ pub(crate) struct Uses {
     pub(crate) reassigned: Vec<String>,
     /// The local variables bound and not read since on every path that reaches this point,
     /// from bindings at the same level of `if`s and other parts that may not run.
-    pub(crate) pending: Vec<Name>,
+    pub(crate) pending: rustc_hash::FxHashSet<Name>,
     /// The local variables bound again where they are `pending`: the earlier value is never
     /// read.
     pub(crate) dead: Vec<Name>,
@@ -589,7 +589,7 @@ impl Uses {
             }
             let (before, n) = (std::mem::take(&mut self.pending), self.reads.len());
             args.iter().take(c.branches.len()).for_each(|a| self.arg(|u| u.walk(a)));
-            self.pending = before.into_iter().filter(|r| !self.reads[n..].contains(r)).collect();
+            self.pending = self.unread_since(before, n);
             return;
         }
         if let Some(k) = super::flow::written_last_at(b, args) {
@@ -631,22 +631,31 @@ impl Uses {
     fn maybe(&mut self, p: &Pipe) {
         let (before, n) = (std::mem::take(&mut self.pending), self.reads.len());
         self.arg(|u| u.walk(p));
-        self.pending = before.into_iter().filter(|r| !self.reads[n..].contains(r)).collect();
+        self.pending = self.unread_since(before, n);
+    }
+
+    /// `pending` without the variables read since `reads` held `n`.
+    fn unread_since(&self, mut pending: rustc_hash::FxHashSet<Name>, n: usize) -> rustc_hash::FxHashSet<Name> {
+        if pending.is_empty() {
+            return pending;
+        }
+        for r in &self.reads[n..] {
+            pending.remove(r);
+        }
+        pending
     }
 
     fn bound(&mut self, r: Name) {
         self.saved.push(r);
         self.bound.push(r);
-        if self.pending.contains(&r) {
+        if !self.pending.insert(r) {
             self.dead.push(r);
-        } else {
-            self.pending.push(r);
         }
     }
 
     fn seen(&mut self, r: Name) {
         self.reads.push(r);
-        self.pending.retain(|s| *s != r);
+        self.pending.remove(&r);
     }
 
     fn bound_as(&mut self, r: Name, kind: &'static str) {
@@ -682,7 +691,7 @@ impl Uses {
 
     fn read(&mut self, r: Name) {
         self.seen(r);
-        if self.unsaved.is_none() && !self.saved.contains(&r) {
+        if self.unsaved.is_none() && !self.saved.has(&r) {
             self.unsaved = Some(r);
         }
     }

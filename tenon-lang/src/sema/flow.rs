@@ -715,9 +715,7 @@ fn param_value(cx: &mut Infer, n: &Name) -> Result<Option<Ty>, String> {
         Ty::Fn(..) if !cx.expanding.is_empty() => Ok(Some(cx.params[i].clone())),
         t @ (Ty::Fn(..) | Ty::Returned(_)) => Err(format!("parameter {n} is used as a function, {}, and as a value", cx.zonk(&t))),
         t => {
-            if !cx.values.contains(&i) {
-                cx.values.push(i);
-            }
+            cx.values.insert(i);
             Ok(Some(t))
         }
     }
@@ -1215,7 +1213,7 @@ fn expansion<'a>(cx: &mut Infer<'a>, c: &'a Call, at: &'a Pipe, mut types: Vec<T
     let value = |t: &Ty| matches!(t, Ty::Foreign(..) | Ty::Sum(_) | Ty::Rec(_));
     cx.values.extend(d.params.iter().enumerate().filter(|(_, p)| value(&p.ty)).map(|(i, _)| base + i));
     if d.last.is_some() {
-        cx.values.push(base + d.params.len());
+        cx.values.insert(base + d.params.len());
     }
     let span = names.len();
     cx.params.extend(types.iter().cloned());

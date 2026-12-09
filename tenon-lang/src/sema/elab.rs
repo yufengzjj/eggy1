@@ -195,7 +195,7 @@ pub(crate) struct Elab<'a> {
     pub(crate) params: Vec<ParamUse>,
     /// The value variables bound so far in the text, which a name reads as its value; the
     /// check gives each its type.
-    pub(crate) values: Vec<Sym>,
+    pub(crate) values: crate::hash::ListSet<Sym>,
     /// The function variables bound so far in the text (`f:num->num = inc`) and their types.
     pub(crate) fns: Vec<(Sym, Ty)>,
     /// How many of `fns` the top-level items before bound, which a later item replaces only
@@ -232,7 +232,7 @@ pub(crate) struct Elab<'a> {
 /// ones read.
 #[derive(Clone, Default)]
 pub(crate) struct TopNames {
-    values: Vec<Sym>,
+    values: crate::hash::ListSet<Sym>,
     /// The types of the value variables by the check of the statements before.
     pub(crate) types: Vec<(Name, Ty)>,
     /// The type of the value the statements before give; `None` before one gives one.
@@ -252,7 +252,7 @@ impl TopNames {
 
     /// Whether `n` is a value variable of the statements so far.
     pub(crate) fn has_value(&self, n: Sym) -> bool {
-        self.values.contains(&n)
+        self.values.has(&n)
     }
 
     /// The local variables of the statements so far, each with whether it is a function variable.
@@ -275,7 +275,7 @@ impl<'a> Elab<'a> {
             defs,
             used: Vec::new(),
             params: Vec::new(),
-            values: Vec::new(),
+            values: Default::default(),
             fns: Vec::new(),
             earlier_fns: 0,
             holes: Vec::new(),
@@ -364,14 +364,14 @@ impl<'a> Elab<'a> {
     pub(crate) fn names_value(&self, n: Sym) -> bool {
         match self.param(n) {
             Some(i) => self.params[i].ty.as_ref().is_some_and(Ty::is_argument),
-            None => self.values.contains(&n) && !self.defs.contains_key(n) && !known_name(n) && resolve(n).is_none() || var_index(n).is_some(),
+            None => self.values.has(&n) && !self.defs.contains_key(n) && !known_name(n) && resolve(n).is_none() || var_index(n).is_some(),
         }
     }
 
     /// Whether `n` is a value variable bound before in the text, or a global variable that
     /// holds no number.
     pub(crate) fn value_var(&self, n: Sym) -> bool {
-        self.values.contains(&n) || var_index(n).is_some()
+        self.values.has(&n) || var_index(n).is_some()
     }
 
     fn explicit_name(&self, n: Sym, loose: bool) -> bool {
@@ -773,7 +773,7 @@ impl<'a> Elab<'a> {
     /// What kind of local variable other than `kind` `n` is bound as so far in the text.
     fn other_kind(&self, n: Sym, kind: &str) -> Option<&'static str> {
         let kinds = [
-            ("value", self.values.contains(&n)),
+            ("value", self.values.has(&n)),
             ("function", self.fn_var(n).is_some()),
         ];
         kinds.into_iter().find(|(k, has)| *has && *k != kind).map(|(k, _)| k)
@@ -1515,7 +1515,7 @@ impl<'a> Elab<'a> {
         }
         for (_, vs, fs, hs) in read_by {
             for v in vs {
-                if !self.values.contains(&v) {
+                if !self.values.has(&v) {
                     self.values.push(v);
                 }
             }
