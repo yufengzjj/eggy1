@@ -1,6 +1,6 @@
 """Builds the Python modules tenon and eggy1 into a virtualenv under target/ and runs their tests.
 
-python -I scripts/py-tests.py [PYTEST ARGS...]
+python -I scripts/py-tests.py [--tenon] [PYTEST ARGS...]   --tenon: only the module tenon (tenon-lang/tenon-py)
 """
 import os
 import subprocess
@@ -22,10 +22,13 @@ def main():
     for package in ["pytest", "maturin"]:
         if subprocess.run([str(python), "-m", package, "--version"], env=env, capture_output=True).returncode != 0:
             subprocess.run([str(python), "-m", "pip", "install", "-q", package], env=env, check=True)
-    for crate in CRATES:
+    args = sys.argv[1:]
+    crates = CRATES[:1] if "--tenon" in args else CRATES
+    args = [a for a in args if a != "--tenon"]
+    for crate in crates:
         subprocess.run([str(python), "-m", "maturin", "develop", "-q", "--release", "-m", str(crate / "Cargo.toml")], env=env, check=True)
-    tests = [str(c / "tests") for c in CRATES]
-    sys.exit(subprocess.run([str(python), "-m", "pytest", "-q", *tests, *sys.argv[1:]], env=env, cwd=ROOT).returncode)
+    tests = [str(c / "tests") for c in crates]
+    sys.exit(subprocess.run([str(python), "-m", "pytest", "-q", *tests, *args], env=env, cwd=ROOT).returncode)
 
 
 if __name__ == "__main__":
