@@ -111,7 +111,7 @@ fn snapshots_of_the_benchmark_programs() {
     install();
     let update = std::env::var("UPDATE_GOLDEN").is_ok_and(|v| !v.is_empty() && v != "0");
     let mut differ = Vec::new();
-    for (name, d) in [("fib", "tests/bench"), ("junc", "tests/bench"), ("tree", "tests/bench"), ("tuples", "tests/bench"), ("methods", "tests/ir")] {
+    for (name, d) in [("fib", "tests/bench"), ("junc", "tests/bench"), ("tree", "tests/bench"), ("tuples", "tests/bench"), ("traits", "tests/bench"), ("methods", "tests/ir")] {
         let src = std::fs::read_to_string(dir(d).join(format!("{name}.tn"))).unwrap().replace("\r\n", "\n");
         let mut prog = Program::new();
         prog.read(src).unwrap_or_else(|e| panic!("{name}: {e}"));
