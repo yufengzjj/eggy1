@@ -65,3 +65,49 @@ pub fn check_even(n: u64) -> Result<(), Odd> {
         _ => Err(Odd(n)),
     }
 }
+
+pub mod nums {
+    pub fn mid(a: u8, b: u8) -> u8 {
+        ((a as u16 + b as u16) / 2) as u8
+    }
+
+    pub fn swap(x: u16) -> u16 {
+        x.swap_bytes()
+    }
+
+    pub fn ones(x: u32) -> u32 {
+        x.count_ones()
+    }
+
+    pub fn neg(x: i8) -> i8 {
+        x.wrapping_neg()
+    }
+
+    pub fn widen(x: i16) -> i32 {
+        x as i32 * 1000
+    }
+
+    pub fn total(xs: &[i32]) -> i64 {
+        xs.iter().map(|x| *x as i64).sum()
+    }
+
+    pub fn smallest(xs: &[i64]) -> Option<i64> {
+        xs.iter().copied().min()
+    }
+
+    pub fn evens(n: i64) -> Vec<i64> {
+        (0..n).map(|k| 2 * k - n).collect()
+    }
+
+    pub fn area(r: f32) -> f32 {
+        3.0 * r * r
+    }
+
+    pub fn offset(i: isize) -> isize {
+        i - 10
+    }
+
+    pub fn index(i: usize, xs: &[u8]) -> Option<u8> {
+        xs.get(i).copied()
+    }
+}

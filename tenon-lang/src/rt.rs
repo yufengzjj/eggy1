@@ -78,7 +78,7 @@ macro_rules! int_words {
     )*};
 }
 
-int_words!(u64, usize, u8, u16, u32, i8, i16, i32, i64);
+int_words!(u64, usize, isize, u8, u16, u32, i8, i16, i32, i64);
 
 /// A Rust type a float is passed as.
 pub trait Float: Sized {
@@ -532,7 +532,7 @@ macro_rules! pass_words {
     )*};
 }
 
-pass_words!(usize, u32, bool);
+pass_words!(usize, isize, u32, bool);
 
 impl<'a> Pass<'a, Arc<str>> for &'a str {
     #[inline(always)]
@@ -597,7 +597,7 @@ macro_rules! back_words {
     )*};
 }
 
-back_words!(usize, u32, bool);
+back_words!(usize, isize, u32, bool);
 
 impl Back<Arc<str>> for String {
     #[inline(always)]

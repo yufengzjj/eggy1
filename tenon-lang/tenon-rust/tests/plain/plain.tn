@@ -24,6 +24,28 @@
 (extern (diff a:i64 b:i64) i64)
 # x / 2.
 (extern (half x:f64) f64)
+# The mean of a and b, rounded down.
+(extern @rust plain_lib::nums::mid (mid a:u8 b:u8) u8)
+# x with its bytes swapped.
+(extern @rust plain_lib::nums::swap (swap x:u16) u16)
+# The ones of x.
+(extern @rust plain_lib::nums::ones (ones x:u32) u32)
+# -x.
+(extern @rust plain_lib::nums::neg (neg x:i8) i8)
+# 1000 x.
+(extern @rust plain_lib::nums::widen (widen x:i16) i32)
+# The sum of xs.
+(extern @rust plain_lib::nums::total (total xs:[i32]) i64)
+# The smallest of xs, none where xs is empty.
+(extern @rust plain_lib::nums::smallest (smallest xs:[i64]) i64?)
+# 2k - n for k below n.
+(extern @rust plain_lib::nums::evens (evens n:i64) [i64])
+# 3 r r.
+(extern @rust plain_lib::nums::area (area r:f32) f32)
+# i - 10.
+(extern @rust plain_lib::nums::offset (offset i:num) num)
+# Element i of xs, none past its end.
+(extern @rust plain_lib::nums::index (at i:num xs:[u8]) u8?)
 # The number s writes; an error where it writes none.
 (extern (parse s:text) num)
 # Nothing where n is even; an error where it is odd.

@@ -32,7 +32,8 @@ fn a_program_calls_a_plain_rust_library_it_declares() {
     let ran = Command::new(&exe).output().unwrap();
     assert!(!ran.status.success(), "the program ends with an error");
     let printed = String::from_utf8_lossy(&ran.stderr).replace("\r\n", "\n");
-    let expect = "5 42\n1 0\n3 3\nhello, tenon QUIET\n[1, 2, 3, 4] 55\n4 none\n-7 2.5\n[2, 4, 6]\n123\n\
+    let expect = "5 42\n1 0\n3 3\nhello, tenon QUIET\n[1, 2, 3, 4] 55\n4 none\n-7 2.5\n[2, 4, 6]\n\
+        128 13330 8 -128 -7000\n-3 -3 none [-3, -1, 1]\n6.75 18446744073709551609 2 none\n123\n\
         error: plain.parse: invalid digit found in string\n";
     assert_eq!(printed, expect);
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "");

@@ -203,7 +203,7 @@ macro_rules! int_reps {
     )*};
 }
 
-int_reps!(usize, u8, u16, u32, i8, i16, i32, i64);
+int_reps!(usize, isize, u8, u16, u32, i8, i16, i32, i64);
 
 /// A value carried by `float` holds an `f32` exactly, widened.
 impl Rep for f32 {
@@ -422,7 +422,7 @@ macro_rules! owned_args {
     };
 }
 
-owned_args!(u64, usize, u32, u8, u16, i8, i16, i32, i64, bool, f64, f32, Arc<str>, String);
+owned_args!(u64, usize, isize, u32, u8, u16, i8, i16, i32, i64, bool, f64, f32, Arc<str>, String);
 
 impl<T: Rep> Arg for Vec<T> {
     type Of<'a> = Vec<T>;
