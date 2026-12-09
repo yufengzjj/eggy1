@@ -418,13 +418,14 @@ toy.and_then(|toy| {
 - **层数**：IR 标出的每一层是一次 `rt::deeper(cx, NAME, ..)`：`def` 的调用按它自己的名字，函数值的应用一层（写成 `(f x)` 的再加一层，名字照写），经函数的转换一层。`NAME` 和 `rt::FnVal::new`、`rt::Frozen` 的名字是闭包写在源文本里的那一段：每个用到的源文本（程序、导入的文件、登记的源）在模块里写一次，`static S{k}: &str`，名字是它的切片 `&S{k}[a..b]`，所以输出的长度随嵌套的深度线性增长；两条路给出同样的名字。上限、超过时的错误和剩余栈不够时换栈段都和进程里的相同（《[函数定义](functions.md#redefinition-recursion)》 第 6 节）。
 - **自尾调用**：函数体是 `'top: loop`，自尾调用把新的实参放好后 `continue 'top`，不算层；这一轮的作用域把保存的全局变量的旧值交给外面的作用域，每个变量只留最老的（同进程里，《[函数定义](functions.md#redefinition-recursion)》 第 6 节）。
 - **全局变量**：每个变量一个线程局部的格子（类型的载体是 `word` 的是 `rt::WordCell`：程序读写的数（变量的 Rust 类型不是 `u64` 时经 `rt::Word` 存取，存的是 `x as u64`，同进程里的 `Value::Word`），和只有 `Global::word` 读的“有没有值”标记，没有值时 `Global::word` 给出 `None`；别的是 `RefCell<Option<T>>`，`None` 是还没有值，读到它是内部错误），赋值把被盖住的值记在最里层的作用域（`rt::scope`）里，作用域结束时放回，动态作用域照《[变量与作用域](variables.md)》。
-- **错误**：`assert`、层数和宿主函数自己的失败是 `Error`，`?` 一路传出，由 `run_with` 给出；`print` 经 `Cx::output` 写到 `rt::run` 给的输出口。
+- **错误**：`assert`、层数和宿主函数自己的失败（`Error`，或库自己的错误类型，第 10.6 节）是 `Error`，`?` 一路传出，由 `run_with` 给出；`print` 经 `Cx::output` 写到 `rt::run` 给的输出口。
 
+<a id="host-calls"></a>
 ### 10.6 宿主函数的调用和 Rust 路径
 
-每个内置函数（std 的和每个宿主的）都这样调用：`rt::Wrap(rt::host(cx, PATH, (args,))).ok()?`。`PATH` 是项声明的 Rust 路径，生成的代码只读声明，所以只有声明的库（`build.rs`）也生成得出；进程里有它的 `Typed`、知道它不取 `&Cx` 时直接调用 `rt::Wrap(PATH(args)).ok()?`，调用它的函数就不为它要 `cx`（运算符的实现都是这样）：
+每个内置函数（std 的和每个宿主的）都这样调用：`rt::wrap(rt::host(cx, PATH, (args,))).ok("M.NAME")?`。`PATH` 是项声明的 Rust 路径，生成的代码只读声明，所以只有声明的库（`build.rs`）也生成得出；进程里有它的 `Typed`、知道它不取 `&Cx` 时直接调用 `rt::wrap(PATH(args)).ok("M.NAME")?`，调用它的函数就不为它要 `cx`（运算符的实现都是这样）：
 
-- `rt::host` 按函数的 Rust 签名决定传不传 `&Cx`，`rt::Wrap(..).ok()` 收 `Result` 或别的结果；
+- `rt::host` 按函数的 Rust 签名决定传不传 `&Cx`；`rt::wrap(..).ok("M.NAME")` 收结果：`Result<T, tenon_lang::Error>` 原样，别的 `Result<T, E>`（`E: Display`，库自己的错误，如 `ParseIntError`）的错误是运行时错误 `M.NAME: E`（`M.NAME` 是内置函数的全名，`E` 按 `Display` 写），别的结果是值；
 - 值参数经 `rt::Pass::pass` 换成函数要的 Rust 类型（`T` 的引用、复制的 `T`；`usize`、`u32`、`bool` 及其 `Option`、`Vec` 从 `u64`（宿主图方便的写法：`num` 的参数，经 `rt::Word::from_word`，整数按 `as` 截取，`bool` 不是 0 就是真；std 的类型 `u32` 的值本来就是 `u32`，按复制的 `T` 交）；`&str`、`String` 从 `Arc<str>`；`&[T]` 从 `Vec<T>`；`Option<&T>`；元组按位置）；类型变量的值原样交（拿走）；
 - 函数参数按声明的类型交：`@tail` 的是 `TailParam<A>`，别的是 `&rt::StepFn(..)`：它是 `Step<A, B>`，给出的 Rust 类型是 `rt::Word` 时也是 `Cond<A>`（不是 0 为真），宿主函数的参数类型定用哪个（`S: Step<A, B>` 或 `C: Cond<A>`），所以生成的代码不必知道，只有声明的库也一样；每个实参一个自己的闭包类型，rustc 由它推出类型参数；`p...` 的实参各是一个闭包，没有共同的类型，所以交 `&[e1 as &dyn Step<A, B>, ...] as &[&dyn Step<A, B>]`（`HostSig` 说那个参数是 `Shape::Many(Shape::Cond(..))` 时是 `&dyn Cond<A>`）（`S` 是 `&dyn Step<A, B>`；没写实参时是这个类型的空切片），每个实参一次动态调用（`union`、`first`、`best` 每张列表调一次，不逐个元素）；只写一个实参时交 `std::slice::from_ref(e1)`，`S` 是它的闭包类型；给出 `Tail` 的，生成的代码再按 `rt::tail_parts` 调用选中的那个参数的实参（在尾位置时仍是尾调用）；
 - **字典**：签名的每个约束（每个实参各有类型的 `x:a...` 的除外）在 `cx` 之后交一个 `&D3`：`D3` 是生成的零大小的类型，每个用到的（trait，Rust 类型）一个，实现那个 trait 的 Rust trait（`trait` 项的 `@rust`，第 3 节），每个方法调用这个类型的字典函数（没有角色的 trait，如 `number`，直接调用这个类型的实现的 `extern` 方法；那样的方法要不收字典），结果经 `rt::Back::back` 换成方法的结果类型；rustc 由 `&D3` 推出 `E`，单态化、内联：
@@ -437,7 +438,7 @@ toy.and_then(|toy| {
           Ok(rt::Back::back(eq_2(cx, x0, x1)?))
       }
   }
-  let l7: Vec<u64> = rt::Wrap(rt::host(cx, tenon_lang::std::list::distinct, (&D3, l6))).ok()?;
+  let l7: Vec<u64> = rt::wrap(rt::host(cx, tenon_lang::std::list::distinct, (&D3, l6))).ok("list.distinct")?;
   ```
 
   嵌套的约束（`eq [a]` 要 `a: eq`）在字典函数里交内层的类型：`tenon_lang::std::num::eq_list(cx, &D4, a, b)`。生成器只要 `trait` 项的 `@rust` 路径、方法的 Rust 名字和签名的约定（`ir::rust_trait`），不按名字认 std 的函数。

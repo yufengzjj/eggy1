@@ -30,9 +30,11 @@ fn a_program_calls_a_plain_rust_library_it_declares() {
     let lib = lib.strip_prefix(r"\\?\").unwrap_or(&lib).replace('\\', "\\\\");
     assert!(manifest.contains(&format!("\"plain-lib\" = {{ path = \"{lib}\" }}")), "{manifest}");
     let ran = Command::new(&exe).output().unwrap();
-    assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+    assert!(!ran.status.success(), "the program ends with an error");
     let printed = String::from_utf8_lossy(&ran.stderr).replace("\r\n", "\n");
-    assert_eq!(printed, "5 42\n1 0\n3 3\nhello, tenon QUIET\n[1, 2, 3, 4] 55\n4 none\n-7 2.5\n");
-    assert_eq!(String::from_utf8_lossy(&ran.stdout).trim_end(), "[2, 4, 6]");
+    let expect = "5 42\n1 0\n3 3\nhello, tenon QUIET\n[1, 2, 3, 4] 55\n4 none\n-7 2.5\n[2, 4, 6]\n123\n\
+        error: plain.parse: invalid digit found in string\n";
+    assert_eq!(printed, expect);
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "");
 }
 

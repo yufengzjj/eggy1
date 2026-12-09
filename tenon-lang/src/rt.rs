@@ -436,27 +436,55 @@ same_tuples!(
     (A0 0, A1 1, A2 2, A3 3, A4 4, A5 5, A6 6, A7 7, A8 8, A9 9, A10 10, A11 11)
 );
 
-/// A host function's result: `ok` gives a `Result`'s as it is and makes any other value one.
-pub struct Wrap<T>(pub T);
+/// A host function's result, `wrap(r).ok(NAME)`: a `Result` with the language's `Error` as it
+/// is, with another error `E: Display` the error `NAME: E` (`NAME` the function's full name),
+/// any other value `Ok`. The three are told apart by method lookup (`Fallible` by value,
+/// `Plain` by `&mut`), so the value sits in an `Option` the last takes it out of.
+pub struct Wrap<T>(Option<T>);
+
+#[inline(always)]
+pub fn wrap<T>(r: T) -> Wrap<T> {
+    Wrap(Some(r))
+}
 
 impl<T> Wrap<Result<T, Error>> {
     #[inline(always)]
-    pub fn ok(self) -> Result<T, Error> {
-        self.0
+    pub fn ok(self, _: &str) -> Result<T, Error> {
+        self.0.unwrap()
     }
+}
+
+/// `Wrap::ok` for a `Result` with an error of the library's own.
+pub trait Fallible {
+    type T;
+    fn ok(self, name: &str) -> Result<Self::T, Error>;
+}
+
+impl<T, E: std::fmt::Display> Fallible for Wrap<Result<T, E>> {
+    type T = T;
+    #[inline(always)]
+    fn ok(self, name: &str) -> Result<T, Error> {
+        self.0.unwrap().map_err(|e| failed(name, &e))
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn failed(name: &str, e: &dyn std::fmt::Display) -> Error {
+    Error::new(format!("{name}: {e}"))
 }
 
 /// `Wrap::ok` for a result that is no `Result`.
 pub trait Plain {
     type T;
-    fn ok(self) -> Result<Self::T, Error>;
+    fn ok(self, name: &str) -> Result<Self::T, Error>;
 }
 
-impl<T> Plain for Wrap<T> {
+impl<T> Plain for &mut Wrap<T> {
     type T = T;
     #[inline(always)]
-    fn ok(self) -> Result<T, Error> {
-        Ok(self.0)
+    fn ok(self, _: &str) -> Result<T, Error> {
+        Ok(self.0.take().unwrap())
     }
 }
 

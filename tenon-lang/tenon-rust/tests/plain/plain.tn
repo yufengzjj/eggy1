@@ -24,6 +24,10 @@
 (extern (diff a:i64 b:i64) i64)
 # x / 2.
 (extern (half x:f64) f64)
+# The number s writes; an error where it writes none.
+(extern (parse s:text) num)
+# Nothing where n is even; an error where it is odd.
+(extern (check_even n:num))
 # The words of s.
 (extern @rust plain_lib::words::count (words s:text) num)
 

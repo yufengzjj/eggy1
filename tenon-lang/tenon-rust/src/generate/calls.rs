@@ -154,7 +154,7 @@ impl<'f> Fc<'f> {
             };
             given.push(e);
         }
-        let call = self.host_expr(&path, host.sig.as_ref(), &given);
+        let call = self.host_expr(&path, b.callee.name, host.sig.as_ref(), &given);
         if sig.params.iter().any(|p| p.tail) {
             let mut arms = String::new();
             for (k, a) in tails {
@@ -176,18 +176,19 @@ impl<'f> Fc<'f> {
         Ok(back_expr(ty, &call))
     }
 
-    /// The call of the host function at `path` on the Rust expressions `args`: given the context
-    /// where it takes one or its signature is not known (`rt::host`), else called directly.
-    fn host_expr(&mut self, path: &str, sig: Option<&HostSig>, args: &[String]) -> String {
+    /// The call of the host function `name` at `path` on the Rust expressions `args`: given the
+    /// context where it takes one or its signature is not known (`rt::host`), else called directly.
+    fn host_expr(&mut self, path: &str, name: Full, sig: Option<&HostSig>, args: &[String]) -> String {
+        let name = name.to_string();
         if sig.is_some_and(|s| !s.takes_cx) {
-            return format!("rt::Wrap({path}({})).ok()?", args.join(", "));
+            return format!("rt::wrap({path}({})).ok({name:?})?", args.join(", "));
         }
         let cx = self.cx();
         let tuple = match args.len() {
             1 => format!("({},)", args[0]),
             _ => format!("({})", args.join(", ")),
         };
-        format!("rt::Wrap(rt::host({cx}, {path}, {tuple})).ok()?")
+        format!("rt::wrap(rt::host({cx}, {path}, {tuple})).ok({name:?})?")
     }
 
     /// Argument `k` of the host function `b` declared `sig`, `a`, for its declared parameter `p`:
@@ -285,7 +286,7 @@ impl<'f> Fc<'f> {
             for a in &given {
                 args.push(pass_expr(&self.atom_ty(a), &self.refer(g, a)?));
             }
-            let call = self.host_expr(&path, tenon_lang::ir::extern_sig(*full).as_ref(), &args);
+            let call = self.host_expr(&path, *full, tenon_lang::ir::extern_sig(*full).as_ref(), &args);
             return Ok(match *ty == Ty::Nothing {
                 true => call,
                 false => back_expr(ty, &call),

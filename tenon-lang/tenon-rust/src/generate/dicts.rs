@@ -79,7 +79,7 @@ impl<'p> Gen<'p> {
                         return Err(format!("the method {full} of a trait without a role takes dictionaries"));
                     }
                     let args: Vec<String> = xs.iter().map(|x| format!("rt::Pass::pass({x})")).collect();
-                    format!("rt::Wrap(rt::host(cx, {}, ({},))).ok()?", host_path(full)?, args.join(", "))
+                    format!("rt::wrap(rt::host(cx, {}, ({},))).ok({:?})?", host_path(full)?, args.join(", "), full.to_string())
                 }
             };
             let r = self.rty(&at_type(&rm.result, t))?;
@@ -159,7 +159,7 @@ impl<'p> Gen<'p> {
                 Dm::Show => args.push("rt::Pass::pass(x)".into()),
                 _ => args.extend(["rt::Pass::pass(a)".to_string(), "rt::Pass::pass(b)".to_string()]),
             }
-            let call = format!("rt::Wrap(rt::host(cx, {path}, ({},))).ok()?", args.join(", "));
+            let call = format!("rt::wrap(rt::host(cx, {path}, ({},))).ok({:?})?", args.join(", "), full.to_string());
             return Ok(match m {
                 Dm::Show => format!("    let r: Arc<str> = rt::Back::back({call});\n    Ok(r.to_string())"),
                 _ => format!("    let r: u64 = rt::Back::back({call});\n    Ok(r != 0)"),

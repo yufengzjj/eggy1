@@ -46,3 +46,22 @@ pub mod words {
         s.split_whitespace().count()
     }
 }
+
+pub fn parse(s: &str) -> Result<u64, std::num::ParseIntError> {
+    s.parse()
+}
+
+pub struct Odd(pub u64);
+
+impl std::fmt::Display for Odd {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{} is odd", self.0)
+    }
+}
+
+pub fn check_even(n: u64) -> Result<(), Odd> {
+    match n % 2 {
+        0 => Ok(()),
+        _ => Err(Odd(n)),
+    }
+}

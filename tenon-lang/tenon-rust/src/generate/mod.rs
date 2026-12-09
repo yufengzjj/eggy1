@@ -196,8 +196,8 @@ impl<'p> Gen<'p> {
             let host = l.callee.host.as_ref().ok_or_else(|| format!("the built-in {} without a Rust function", l.callee.name))?;
             let text = format!("{:?}", l.text.to_string());
             let call = match &host.sig {
-                Some(s) if !s.takes_cx => format!("rt::Wrap({}({text})).ok()?", host.path),
-                _ => format!("rt::Wrap(rt::host(cx, {}, ({text},))).ok()?", host.path),
+                Some(s) if !s.takes_cx => format!("rt::wrap({}({text})).ok({:?})?", host.path, l.callee.name.to_string()),
+                _ => format!("rt::wrap(rt::host(cx, {}, ({text},))).ok({:?})?", host.path, l.callee.name.to_string()),
             };
             writeln!(reset, "    let v: {t} = {};
     L{i}.with(|l| *l.borrow_mut() = Some(v));", back_expr(&l.ty, &call)).unwrap();
@@ -223,7 +223,7 @@ impl<'p> Gen<'p> {
         writeln!(globals, "/// The global variable of full name `full` that hosts read, as `Start::global` gives it.\npub fn global(full: tenon_lang::Full) -> Option<tenon_lang::Global> {{\n    GLOBALS.get(full)\n}}\n").unwrap();
         globals.push_str(&self.settings()?);
         let mut out = String::new();
-        out.push_str("use tenon_lang::rt::{self, Func, Plain};\nuse tenon_lang::{Cx, Error};\nuse std::cell::{Cell, RefCell};\nuse std::rc::Rc;\nuse std::sync::Arc;\n\n");
+        out.push_str("use tenon_lang::rt::{self, Fallible, Func, Plain};\nuse tenon_lang::{Cx, Error};\nuse std::cell::{Cell, RefCell};\nuse std::rc::Rc;\nuse std::sync::Arc;\n\n");
         for e in &self.enums {
             out.push_str(e);
         }
