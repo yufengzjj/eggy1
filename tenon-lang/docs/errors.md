@@ -107,6 +107,6 @@ o = (list.index 5 l)                            # num?，none
 - 绑定了却从不读的局部变量（`variable t is bound and never read`，也包括作所在序列最后一步的赋值）；同一层又绑定了一次、中间没读的死存储。调用的参数只按签名算：值参数的实参算执行一次，里面的绑定和外面的比较；函数参数的实参可能不运行、也可能运行几次，里面的绑定不和外面的比较，所以 `t = id |> (if c (t = id) id)` 这种先存默认值再覆盖的写法不算，`if` 的两支都绑定了 `t`、后面又绑定 `t` 也不算。
 - 同一条序列里同一个变量连赋两次，中间只有赋值，也没有读它。
 - `case` 的 `_` 一个标签也不管（`the branch _ of case covers no tag: ...`，顶层的也报）。
-- 不读上一步输出的一步（`a |> t`、`a |> empty`、`a |> (inc n)`、`a |> (else 0 (index 0 t))`、`a |> (t |> ...)`）丢掉了前一步给出、没人读过的值：`t does not read the previous step's output, which is dropped`（《[求值](evaluation.md#passing)》 第 2 节，那里有不警告的情况）；`@inline` 调用生成的绑定（`g#N`）也不警告。
+- 不读上一步输出的一步（`a |> t`、`a |> empty`、`a |> (inc n)`、`a |> (else 0 (index 0 t))`、`a |> (t |> ...)`）丢掉了前一步给出、没人读过的值：`t does not read the previous step's output, which is dropped`（《[求值](evaluation.md#passing)》 第 2 节，那里有不警告的情况）；`@inline` 调用生成的绑定（`g#N`）也不警告。警告写出的那一步里，自己另有这条警告的嵌套的一步写成 `(...)`：`1 |> (2 |> (3 |> 4))` 报 `2 |> (...) does not read ...`、`3 |> (...) does not read ...` 和 `4 does not read ...`，所以警告的总长和程序一样是线性的。
 
 程序顶层的项除了丢掉值的那条（顶层的语句连成一条序列，同别处的序列）不做这几条警告检查。导入的模块的语句是它自己的一条序列，同样只做丢掉值的那条，另外它的值不出这条序列，所以最后给出、之后没有一步读的值也警告（`5 gives a value nobody reads`；没有值的步骤不报）；这些警告前写 `module M: `（`module m: 2 does not read the previous step's output, which is dropped`），不看导入它的程序写了什么（《[名字和模块](modules.md#module-statements)》 第 3.1 节）。
