@@ -297,6 +297,14 @@ struct Junction<'a> {
     /// For an expression, the sites of its calls that read its value, fed once the type it is
     /// handed is decided.
     readers: std::cell::RefCell<Vec<Junction<'a>>>,
+    /// When it was last made to wait (`Classes::clock`): the marks of then are its own.
+    since: u64,
+    /// The variables its choice reads, whether it waits on each, and the class root it was
+    /// marked at.
+    read: Vec<(u32, bool, u32)>,
+    /// A variable of `read` was bound other than to a variable it does not read, so it is tried
+    /// again whenever one it waits on is bound.
+    dirty: bool,
 }
 
 /// A reading the check picks once the type `on` is known (`ast::Choice`, or whether a call of a
@@ -339,13 +347,18 @@ enum Outcome {
 /// parameters of the function whose body it is, and the local variables bound so far.
 pub(crate) struct Infer<'a> {
     vars: Vec<Option<Ty>>,
+    /// For each variable `wake` found bound to another, a variable bound to one further along
+    /// the same chain, the walks moving it on (`far`).
+    renames: Vec<std::cell::Cell<u32>>,
     trail: Vec<Undo>,
     /// The junctions that wait, by a number in the order they are tried in.
     waiting: std::collections::BTreeMap<u64, Junction<'a>>,
     next_waiting: u64,
-    /// The junctions of `waiting` that wait on each variable, by number; some no longer do.
-    watch: Vec<Vec<u64>>,
-    /// The junctions a variable they wait on was bound for: those `settle` may decide.
+    /// The variables the junctions of `waiting` read, by class.
+    classes: Classes,
+    #[cfg(debug_assertions)]
+    shadow: Shadow,
+    /// The junctions `settle` is to try, woken by the bindings `wake` scanned (`Classes`).
     woken: std::collections::BTreeSet<u64>,
     /// The length of `trail` whose bindings have woken their junctions.
     scanned: usize,
@@ -389,7 +402,7 @@ pub(crate) struct Infer<'a> {
     pub(crate) defined: Option<Ty>,
     /// The variables that stand for the function values of calls the previous step's output
     /// would fill where there is none (the start of a program), and the functions' names.
-    unfilled: Vec<(u32, String)>,
+    unfilled: crate::hash::FastMap<u32, String>,
     /// The `@inline` calls whose bodies put in place are being checked, outermost first.
     pub(crate) expanding: Vec<Expanding<'a>>,
     /// The number of `@inline` calls whose bodies were put in place, and the one of each of
@@ -424,11 +437,12 @@ pub(crate) struct Infer<'a> {
 impl<'a> Infer<'a> {
     pub(crate) fn none() -> Infer<'a> {
         Infer {
-            vars: Vec::new(), trail: Vec::new(), waiting: Default::default(), next_waiting: 0,
-            watch: Vec::new(), woken: Default::default(), scanned: 0, settled: 0, settling: 0,
+            vars: Vec::new(), renames: Vec::new(), trail: Vec::new(), waiting: Default::default(), next_waiting: 0,
+            classes: Classes::default(), #[cfg(debug_assertions)] shadow: Shadow::default(),
+            woken: Default::default(), scanned: 0, settled: 0, settling: 0,
             params: Vec::new(), names: Vec::new(), base: 0, span: 0, values: Default::default(),
             locals: Locals::default(), own: Vec::new(), module: None, out: Vec::new(), checked: Vec::new(), record: false, nodes: Vec::new(),
-            rebinds: Default::default(), rebind_watch: Vec::new(), rebind_woken: Default::default(), defined: None, unfilled: Vec::new(), expanding: Vec::new(),
+            rebinds: Default::default(), rebind_watch: Vec::new(), rebind_woken: Default::default(), defined: None, unfilled: Default::default(), expanding: Vec::new(),
             expansions: 0, expanding_at: Vec::new(), pending: Default::default(), next_pending: 0,
             pending_watch: Vec::new(), pending_woken: Default::default(), body: 0,
             wanted: Vec::new(), infix: None, next: None, exprs: Vec::new(),
@@ -455,6 +469,7 @@ impl<'a> Infer<'a> {
     fn top<'t>(&'t self, mut t: &'t Ty) -> &'t Ty {
         while let Ty::Var(k) = t {
             match &self.vars[*k as usize] {
+                Some(Ty::Var(w)) if jumps(&self.renames, *w) => t = self.far(*w),
                 Some(u) => t = u,
                 None => break,
             }
@@ -462,20 +477,43 @@ impl<'a> Infer<'a> {
         t
     }
 
+    /// The last variable reached from `w`, one `wake` found bound to another, by such bindings.
+    fn far(&self, w: u32) -> &Ty {
+        self.vars[far(&self.vars, &self.renames, w) as usize].as_ref().expect("a variable bound to another")
+    }
+
     /// `t` with every variable bound written out.
     pub(crate) fn zonk(&self, t: &Ty) -> Ty {
-        zonk_in(&self.vars, t, &mut ())
+        zonk_in(&self.vars, &self.renames, t, &mut ())
     }
 
     /// `zonk`, each variable bound written out once into `memo` for the later calls; valid
     /// while no variable is bound or unbound.
     pub(crate) fn zonk_memo(&self, t: &Ty, memo: &mut crate::hash::FastMap<u32, Ty>) -> Ty {
-        zonk_in(&self.vars, t, memo)
+        zonk_in(&self.vars, &self.renames, t, memo)
     }
 
+    /// Whether `t` holds no variable bound: `zonk` gives it as it is.
+    fn written_out(&self, t: &Ty) -> bool {
+        match t {
+            Ty::Var(k) => self.vars[*k as usize].is_none(),
+            _ if !t.has_vars() => true,
+            _ if crate::interp::eval::stack_low() => crate::interp::eval::on_new_stack(|| self.written_out(t)),
+            Ty::Returned(t) => self.written_out(t),
+            Ty::Fn(a, b) => self.written_out(a) && self.written_out(b),
+            Ty::Tuple(ts) | Ty::Foreign(_, ts) => ts.iter().all(|t| self.written_out(t)),
+            Ty::Sum(s) | Ty::Rec(s) => s.parts().all(|t| self.written_out(t)),
+            _ => true,
+        }
+    }
+
+    /// Whether the variable `k`, not bound, is in `t`.
     fn occurs(&self, k: u32, t: &Ty) -> bool {
         match t {
-            Ty::Var(j) => *j == k || self.vars[*j as usize].as_ref().is_some_and(|u| self.occurs(k, u)),
+            Ty::Var(_) => match self.top(t) {
+                Ty::Var(j) => *j == k,
+                u => self.occurs(k, u),
+            },
             _ if !t.has_vars() => false,
             _ if crate::interp::eval::stack_low() => crate::interp::eval::on_new_stack(|| self.occurs(k, t)),
             Ty::Returned(t) => self.occurs(k, t),
@@ -531,6 +569,7 @@ impl<'a> Infer<'a> {
 
     pub(crate) fn rollback(&mut self, at: usize) {
         debug_assert!(at >= self.settling, "a rollback past the bindings a settle wrote out");
+        debug_assert!(at >= self.scanned, "a rollback past the bindings the classes have joined");
         while self.trail.len() > at {
             match self.trail.pop().unwrap() {
                 Undo::Bound(k) => self.vars[k as usize] = None,
@@ -539,7 +578,6 @@ impl<'a> Infer<'a> {
                 }
             }
         }
-        self.scanned = self.scanned.min(at);
     }
 
     /// `f`, its bindings taken back where it gives false.
@@ -763,6 +801,7 @@ impl<'a> Infer<'a> {
             generic: next.generic, lacking: next.lacking, inside: self.expanding.clone(),
             from: self.expanding_at.last().copied().unwrap_or(0),
             readers: std::cell::RefCell::new(std::mem::take(&mut self.readers)),
+            since: 0, read: Vec::new(), dirty: false,
         };
         if matches!(j.kind, Kind::Filled | Kind::Inline)
             && let Some((v, _)) = self.exprs.last()
@@ -778,8 +817,11 @@ impl<'a> Infer<'a> {
                 let on = self.unknowns(&j.g, &j.p);
                 let n = self.next_waiting;
                 self.next_waiting += 1;
-                self.watch_vars(n, &on);
-                self.waiting.insert(n, Junction { gives: gives.clone(), on, ..j });
+                // Later tries read `g`, `p`, `r` as stored, written out by a try that waits: until then it wakes as before.
+                let raw = !(self.written_out(&j.g) && self.written_out(&j.p) && self.written_out(&j.r));
+                let mut j = Junction { gives: gives.clone(), on, ..j };
+                self.enlist(n, &mut j, raw);
+                self.waiting.insert(n, j);
                 Ok(gives)
             }
             o => self.taken(&j, o).map(|t| t.unwrap_or_else(|| j.r.clone())),
@@ -1013,7 +1055,7 @@ impl<'a> Infer<'a> {
         let v = self.fresh();
         self.unify(&v, t);
         if let Ty::Var(k) = v {
-            self.unfilled.push((k, name.to_string()));
+            self.unfilled.insert(k, name.to_string());
         }
         v
     }
@@ -1021,7 +1063,7 @@ impl<'a> Infer<'a> {
     /// The name of the function whose call with nothing to fill it `g` stands for.
     pub(crate) fn unfilled_name(&self, g: &Ty) -> Option<&str> {
         let Ty::Var(k) = g else { return None };
-        self.unfilled.iter().find(|(j, _)| j == k).map(|(_, n)| n.as_str())
+        self.unfilled.get(k).map(String::as_str)
     }
 
     /// Why a junction of `g` to `p` at a site of kind `kind` fails: `g` is of a type with a
@@ -1287,12 +1329,17 @@ impl<'a> Infer<'a> {
     /// one was decided.
     pub(crate) fn settle(&mut self) -> Result<(), String> {
         self.settling = self.trail.len();
+        self.classes.began = self.classes.tick();
+        self.classes.tried.clear();
         self.rebind_known(false)?;
         let mut from = 0;
         loop {
             self.wake();
             let Some(&n) = self.woken.range(from..).next() else { break };
+            #[cfg(debug_assertions)]
+            self.tried_before(from, Some(n));
             self.woken.remove(&n);
+            self.classes.tried(n);
             if !self.waiting.get(&n).is_some_and(|j| j.on.iter().any(|&k| self.vars[k as usize].is_some())) {
                 continue;
             }
@@ -1302,32 +1349,150 @@ impl<'a> Infer<'a> {
                 false => {
                     (j.g, j.p, j.r) = (self.zonk(&j.g), self.zonk(&j.p), self.zonk(&j.r));
                     j.on = self.unknowns(&j.g, &j.p);
-                    self.watch_vars(n, &j.on);
+                    self.enlist(n, &mut j, false);
                     self.waiting.insert(n, j);
                     from = n + 1;
                 }
             }
         }
+        #[cfg(debug_assertions)]
+        self.tried_before(from, None);
         self.settled = self.trail.len();
         Ok(())
     }
 
-    /// Records that the junction numbered `n` waits on the variables `on`.
-    fn watch_vars(&mut self, n: u64, on: &[u32]) {
-        for &k in on {
-            watch(&mut self.watch, k, n);
+    /// Marks the variables the junction `j` numbered `n`, now waiting, reads, on their classes;
+    /// `dirty` where it is to be tried again whenever a variable it waits on is bound.
+    fn enlist(&mut self, n: u64, j: &mut Junction<'a>, dirty: bool) {
+        let since = self.classes.tick();
+        let mut read = std::mem::take(&mut j.read);
+        read.clear();
+        read.extend(j.on.iter().map(|&k| (k, true, NONE)));
+        let mut add = |k| read.push((k, false, NONE));
+        self.each_var(&j.r, &mut add);
+        if let Some(t) = &j.lacking {
+            self.each_var(t, &mut add);
         }
+        for r in j.readers.borrow().iter() {
+            self.each_var(&r.p, &mut add);
+        }
+        read.sort_unstable_by_key(|&(k, on, _)| (k, !on));
+        read.dedup_by_key(|e| e.0);
+        for (k, on, at) in &mut read {
+            *at = self.classes.mark(*k, Mark { n, since, on: *on });
+        }
+        j.read = read;
+        for k in j.generic.clone() {
+            self.classes.generic(k, n, since);
+        }
+        (j.since, j.dirty) = (since, false);
+        if dirty {
+            self.classes.dirty(n, j);
+        }
+        #[cfg(debug_assertions)]
+        self.shadow.enlist(n, &j.on);
+    }
+
+    fn live(&self, n: u64, since: u64) -> Option<&Junction<'a>> {
+        self.waiting.get(&n).filter(|j| j.since == since)
+    }
+
+    /// Whether the junction `j` waits on a variable of the class whose root is `r`.
+    fn waits_in(&self, j: &Junction<'a>, r: u32) -> bool {
+        j.read.iter().any(|&(k, on, _)| on && self.classes.root(k) == r)
+    }
+
+    /// The variable `k` was bound to the variable `w`, not bound yet: a junction reading one but
+    /// not the other reads the same types renamed, so it waits as it did and only moves with its
+    /// class (`docs/infer-linear-design.md` 3.4). Those that may now be decided wake as they did
+    /// before: those reading both (now one), dirty ones, ones whose `generic` holds `w`, and all
+    /// where `k` or `w` stands for an unfilled call.
+    fn renamed(&mut self, k: u32, w: u32) {
+        let Some(rk) = self.classes.class(k) else { return };
+        let rw = self.classes.root(w);
+        let t = self.classes.tick();
+        let size = |r| self.classes.nodes.get(&r).map_or(0, |n: &Node| n.size);
+        let (small, big) = if size(rk) <= size(rw) { (rk, rw) } else { (rw, rk) };
+        let other = if small == rk { rw } else { rk };
+        let (mut wake, mut soil) = (Vec::new(), Vec::new());
+        for m in self.classes.marks(small) {
+            let Some(j) = self.live(m.n, m.since) else { continue };
+            if j.read.iter().any(|&(x, _, _)| self.classes.root(x) == other) {
+                match self.waits_in(j, rk) {
+                    true => wake.push(m.n),
+                    false => soil.push(m.n),
+                }
+            }
+        }
+        let alert = self.classes.alerted(rk);
+        wake.extend(self.classes.items(alert).filter(|m| self.live(m.n, m.since).is_some()).map(|m| m.n));
+        if self.unfilled.contains_key(&k) || self.unfilled.contains_key(&w) {
+            wake.extend(self.classes.marks(rk).filter(|m| m.on && self.live(m.n, m.since).is_some()).map(|m| m.n));
+        } else if let Some(&gs) = self.classes.generic.get(&w) {
+            wake.extend(self.classes.items(gs).filter(|m| self.live(m.n, m.since).is_some_and(|j| self.waits_in(j, rk))).map(|m| m.n));
+        }
+        self.classes.nodes.get_mut(&rk).expect("a class").stamp = t;
+        self.classes.link(small, big, t);
+        self.woken.extend(wake);
+        for n in soil {
+            self.soil(n);
+        }
+    }
+
+    /// The variable `k` was bound to a type that is no variable: the junctions waiting on its
+    /// class wake, the others reading it are dirty.
+    fn fixed(&mut self, k: u32) {
+        let Some(r) = self.classes.class(k) else { return };
+        let marks = self.classes.close(r);
+        let marks: Vec<Mark> = self.classes.items(marks).filter(|m| self.live(m.n, m.since).is_some()).collect();
+        let woken: Vec<u64> = marks.iter().filter(|m| m.on).map(|m| m.n).collect();
+        self.woken.extend(woken.iter().copied());
+        for m in marks {
+            if !woken.contains(&m.n) {
+                self.soil(m.n);
+            }
+        }
+    }
+
+    /// A variable the waiting junction numbered `n` reads, but does not wait on, was bound
+    /// other than to a variable it does not read: it is not tried for that, but it is no
+    /// longer known to wait as it did. Where it was to be tried for a variable it waits on
+    /// bound to another and `settle` has not come to it since, it is now tried.
+    fn soil(&mut self, n: u64) {
+        let Some(j) = self.waiting.get(&n) else { return };
+        if j.dirty {
+            return;
+        }
+        let s = j.read.iter().filter(|e| e.1).map(|&(_, _, at)| self.classes.stamp(at, j.since)).max().unwrap_or(0);
+        if s > self.classes.began && self.classes.tried_after(s).is_none_or(|m| m < n) {
+            self.woken.insert(n);
+            return;
+        }
+        self.classes.dirty(n, self.waiting.get_mut(&n).expect("a waiting junction"));
     }
 
     /// Wakes the junctions that wait on the variables bound since it last ran.
     fn wake(&mut self) {
         while self.scanned < self.trail.len() {
             if let Undo::Bound(k) = self.trail[self.scanned]
-                && let Some(ns) = self.watch.get_mut(k as usize)
+                && let Some(Ty::Var(_)) = self.vars[k as usize]
             {
-                let waiting = &self.waiting;
-                ns.retain(|n| waiting.get(n).is_some_and(|j| j.on.contains(&k)));
-                self.woken.extend(ns.iter().copied());
+                if self.renames.len() <= k as usize {
+                    self.renames.resize_with(k as usize + 1, || std::cell::Cell::new(NONE));
+                }
+                self.renames[k as usize].set(k);
+            }
+            if let Undo::Bound(k) = self.trail[self.scanned]
+                && !self.classes.nodes.is_empty()
+            {
+                match &self.vars[k as usize] {
+                    &Some(Ty::Var(w)) => self.renamed(k, w),
+                    _ => self.fixed(k),
+                }
+            }
+            #[cfg(debug_assertions)]
+            if let Undo::Bound(k) = self.trail[self.scanned] {
+                self.shadow.wake(k, &self.waiting);
             }
             if let Undo::Bound(k) = self.trail[self.scanned]
                 && let Some(ns) = self.rebind_watch.get_mut(k as usize)
@@ -1757,6 +1922,284 @@ fn watch(lists: &mut Vec<Vec<u64>>, k: u32, n: u64) {
     lists[k].push(n);
 }
 
+/// A waiting junction's mark on a class of variables: its number, its `Junction::since`, and
+/// whether it waits on the variable or only reads it.
+#[derive(Clone, Copy)]
+struct Mark {
+    n: u64,
+    since: u64,
+    on: bool,
+}
+
+/// A list of marks in `Classes::items`, by its first and last item; `NONE` for none.
+#[derive(Clone, Copy)]
+struct List {
+    head: u32,
+    tail: u32,
+}
+
+const NONE: u32 = u32::MAX;
+
+impl List {
+    const EMPTY: List = List { head: NONE, tail: NONE };
+}
+
+/// A variable of `Classes` with marks or a class under it.
+#[derive(Clone, Copy)]
+struct Node {
+    parent: u32,
+    /// When it was linked under `parent`.
+    joined: u64,
+    /// When the variable its class stood for was last bound to another while it was a root.
+    stamp: u64,
+    /// At a root, the number of marks of its class, the marks, and the dirty junctions that
+    /// wait on a variable of the class; at a root whose class was bound to a type that is no
+    /// variable, `size` is `NONE`.
+    size: u32,
+    marks: List,
+    alert: List,
+}
+
+/// The variables the waiting junctions read, in classes of those bound to one another
+/// (`docs/infer-linear-design.md` 3.4): a variable bound to another links the smaller class
+/// under the larger, so a mark is walked over O(log n) times. Not undone by `rollback`, so
+/// only the bindings `wake` scanned join classes.
+#[derive(Default)]
+struct Classes {
+    nodes: crate::hash::FastMap<u32, Node>,
+    /// The items of every list, each with the next one.
+    items: Vec<(Mark, u32)>,
+    clock: u64,
+    /// The junctions `settle` took since it last started, by when and number, each kept only
+    /// while no later one has a number as large.
+    tried: Vec<(u64, u64)>,
+    /// When `settle` last started.
+    began: u64,
+    /// The junctions whose `generic` holds each variable.
+    generic: crate::hash::FastMap<u32, List>,
+}
+
+impl Classes {
+    fn tick(&mut self) -> u64 {
+        self.clock += 1;
+        self.clock
+    }
+
+    fn root(&self, mut k: u32) -> u32 {
+        while let Some(n) = self.nodes.get(&k).filter(|n| n.parent != NONE) {
+            k = n.parent;
+        }
+        k
+    }
+
+    /// The root of the class of `k` where it has marks and is not bound to a type that is no
+    /// variable.
+    fn class(&self, mut k: u32) -> Option<u32> {
+        loop {
+            let n = self.nodes.get(&k)?;
+            match n.parent {
+                NONE => return (n.size != NONE).then_some(k),
+                p => k = p,
+            }
+        }
+    }
+
+    fn push(items: &mut Vec<(Mark, u32)>, l: &mut List, m: Mark) {
+        let i = items.len() as u32;
+        items.push((m, NONE));
+        match l.tail {
+            NONE => l.head = i,
+            t => items[t as usize].1 = i,
+        }
+        l.tail = i;
+    }
+
+    fn append(items: &mut [(Mark, u32)], l: &mut List, more: List) {
+        match (l.tail, more.head) {
+            (_, NONE) => {}
+            (NONE, _) => *l = more,
+            (t, _) => {
+                items[t as usize].1 = more.head;
+                l.tail = more.tail;
+            }
+        }
+    }
+
+    fn items(&self, l: List) -> impl Iterator<Item = Mark> + '_ {
+        let mut i = l.head;
+        std::iter::from_fn(move || {
+            let (m, next) = *self.items.get(i as usize)?;
+            i = next;
+            Some(m)
+        })
+    }
+
+    /// Puts `m` on the class of `k`; the root it is put at.
+    fn mark(&mut self, k: u32, m: Mark) -> u32 {
+        let r = self.root(k);
+        let node = self.nodes.entry(r).or_insert(Node { parent: NONE, joined: 0, stamp: 0, size: 0, marks: List::EMPTY, alert: List::EMPTY });
+        Self::push(&mut self.items, &mut node.marks, m);
+        node.size += 1;
+        r
+    }
+
+    /// Marks the junction `j` numbered `n` dirty on the classes of the variables it waits on.
+    fn dirty(&mut self, n: u64, j: &mut Junction) {
+        j.dirty = true;
+        for &(k, on, _) in &j.read {
+            let r = self.root(k);
+            if on && let Some(node) = self.nodes.get_mut(&r).filter(|n| n.size != NONE) {
+                Self::push(&mut self.items, &mut node.alert, Mark { n, since: j.since, on: false });
+            }
+        }
+    }
+
+    fn generic(&mut self, k: u32, n: u64, since: u64) {
+        let l = self.generic.entry(k).or_insert(List::EMPTY);
+        Self::push(&mut self.items, l, Mark { n, since, on: false });
+    }
+
+    /// The marks of the class whose root is `r`.
+    fn marks(&self, r: u32) -> impl Iterator<Item = Mark> + '_ {
+        self.items(self.nodes.get(&r).map_or(List::EMPTY, |n| n.marks))
+    }
+
+    /// Takes the dirty junctions of the class whose root is `r`.
+    fn alerted(&mut self, r: u32) -> List {
+        self.nodes.get_mut(&r).map_or(List::EMPTY, |n| std::mem::replace(&mut n.alert, List::EMPTY))
+    }
+
+    /// The marks of the class whose root is `r`, now bound to a type that is no variable.
+    fn close(&mut self, r: u32) -> List {
+        let node = self.nodes.get_mut(&r).expect("a class");
+        node.size = NONE;
+        node.alert = List::EMPTY;
+        std::mem::replace(&mut node.marks, List::EMPTY)
+    }
+
+    /// Links the class whose root is `small` under the one whose root is `big`, at `t`.
+    fn link(&mut self, small: u32, big: u32, t: u64) {
+        let empty = Node { parent: NONE, joined: 0, stamp: 0, size: 0, marks: List::EMPTY, alert: List::EMPTY };
+        let s = self.nodes.entry(small).or_insert(empty);
+        let (size, marks, alert) = (s.size, s.marks, s.alert);
+        (s.parent, s.joined, s.marks, s.alert) = (big, t, List::EMPTY, List::EMPTY);
+        let b = self.nodes.entry(big).or_insert(empty);
+        b.size += size;
+        Self::append(&mut self.items, &mut b.marks, marks);
+        Self::append(&mut self.items, &mut b.alert, alert);
+    }
+
+    /// When a variable of the class of the mark put at the root `at` at `since` was last
+    /// bound to another, 0 for never.
+    fn stamp(&self, mut at: u32, mut since: u64) -> u64 {
+        let mut s = 0;
+        while let Some(n) = self.nodes.get(&at) {
+            if n.stamp > since {
+                s = s.max(n.stamp);
+            }
+            if n.parent == NONE {
+                break;
+            }
+            (at, since) = (n.parent, n.joined);
+        }
+        s
+    }
+
+    /// `settle` took the junction numbered `n`.
+    fn tried(&mut self, n: u64) {
+        let t = self.tick();
+        while self.tried.last().is_some_and(|&(_, m)| m <= n) {
+            self.tried.pop();
+        }
+        self.tried.push((t, n));
+    }
+
+    /// The largest number `settle` took after `t`.
+    fn tried_after(&self, t: u64) -> Option<u64> {
+        let i = self.tried.partition_point(|&(c, _)| c <= t);
+        self.tried.get(i).map(|&(_, n)| n)
+    }
+}
+
+/// The junctions `settle` would try where every binding of a variable one waits on woke it,
+/// as before `Classes` (debug builds): each one tried there and not here must wait.
+#[cfg(debug_assertions)]
+#[derive(Default)]
+struct Shadow {
+    watch: Vec<Vec<u64>>,
+    on: crate::hash::FastMap<u64, Vec<u32>>,
+    woken: std::collections::BTreeSet<u64>,
+}
+
+#[cfg(debug_assertions)]
+impl Shadow {
+    fn enlist(&mut self, n: u64, on: &[u32]) {
+        for &k in on {
+            watch(&mut self.watch, k, n);
+        }
+        self.on.insert(n, on.to_vec());
+    }
+
+    fn wake(&mut self, k: u32, waiting: &std::collections::BTreeMap<u64, Junction<'_>>) {
+        if let Some(ns) = self.watch.get_mut(k as usize) {
+            let on = &self.on;
+            ns.retain(|n| waiting.contains_key(n) && on.get(n).is_some_and(|o| o.contains(&k)));
+            self.woken.extend(ns.iter().copied());
+        }
+    }
+}
+
+#[cfg(debug_assertions)]
+impl Infer<'_> {
+    /// Tries, as `settle` did before `Classes`, the junctions woken for a variable bound to
+    /// another from `from` to `upto` (to the end for none) that it does not try: each must wait.
+    fn tried_before(&mut self, from: u64, upto: Option<u64>) {
+        let ms: Vec<u64> = self.shadow.woken.range(from..upto.unwrap_or(u64::MAX)).copied().collect();
+        for m in ms {
+            self.shadow.woken.remove(&m);
+            let Some(j) = self.waiting.remove(&m) else { continue };
+            if self.shadow.on[&m].iter().any(|&k| self.vars[k as usize].is_some()) {
+                assert!(matches!(self.outcome(&j, false), Outcome::Wait), "a junction not tried for a variable bound to another would be decided there");
+                let on = self.unknowns(&j.g, &j.p);
+                self.shadow.enlist(m, &on);
+            }
+            self.waiting.insert(m, j);
+        }
+        match upto {
+            Some(n) => assert!(self.shadow.woken.remove(&n), "a junction tried that was not woken before"),
+            None => assert!(self.shadow.woken.is_empty(), "a junction woken before but not tried"),
+        }
+    }
+}
+
+/// For `k`, one `wake` found bound to another, the variable bound to the last variable
+/// reached from it by such bindings, moving each one walked over on to it; they stay bound,
+/// since no rollback goes below what `wake` scanned.
+#[cold]
+fn far(vars: &[Option<Ty>], renames: &[std::cell::Cell<u32>], k: u32) -> u32 {
+    let to = |p: u32| match &vars[p as usize] {
+        Some(Ty::Var(w)) => *w,
+        _ => unreachable!("a variable bound to another"),
+    };
+    let next = |k: u32| renames.get(k as usize).map(std::cell::Cell::get).filter(|&p| p != NONE);
+    let mut p = next(k).expect("a variable bound to another");
+    while let Some(q) = next(to(p)) {
+        p = q;
+    }
+    let mut k = k;
+    while let Some(q) = next(k).filter(|&q| q != p) {
+        renames[k as usize].set(p);
+        k = to(q);
+    }
+    p
+}
+
+/// Whether `wake` found `k` bound to another variable (`far`).
+#[inline]
+fn jumps(renames: &[std::cell::Cell<u32>], k: u32) -> bool {
+    renames.get(k as usize).is_some_and(|c| c.get() != NONE)
+}
+
 /// The variables written out so far by a run of `zonk_in`: none kept (`()`), or each bound one
 /// by its number.
 trait Written {
@@ -1783,20 +2226,24 @@ impl Written for crate::hash::FastMap<u32, Ty> {
 }
 
 /// `t` with every variable `vars` binds written out.
-fn zonk_in(vars: &[Option<Ty>], t: &Ty, memo: &mut impl Written) -> Ty {
+fn zonk_in(vars: &[Option<Ty>], renames: &[std::cell::Cell<u32>], t: &Ty, memo: &mut impl Written) -> Ty {
     if !t.has_vars() {
         return t.clone();
     }
     if crate::interp::eval::stack_low() {
-        return crate::interp::eval::on_new_stack(|| zonk_in(vars, t, memo));
+        return crate::interp::eval::on_new_stack(|| zonk_in(vars, renames, t, memo));
     }
-    let mut zonk = |t: &Ty| zonk_in(vars, t, memo);
+    let mut zonk = |t: &Ty| zonk_in(vars, renames, t, memo);
     match t {
         Ty::Var(k) => match &vars[*k as usize] {
             Some(u) => match memo.get(*k) {
                 Some(w) => w,
                 None => {
-                    let w = zonk_in(vars, u, memo);
+                    let u = match u {
+                        Ty::Var(w) if jumps(renames, *w) => vars[far(vars, renames, *w) as usize].as_ref().expect("a variable bound to another"),
+                        u => u,
+                    };
+                    let w = zonk_in(vars, renames, u, memo);
                     memo.put(*k, &w);
                     w
                 }
