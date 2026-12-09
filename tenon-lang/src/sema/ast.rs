@@ -6,8 +6,8 @@ use crate::types::{Param, Ty};
 use crate::interp::vars::var;
 use std::fmt;
 use std::fmt::Write as _;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// A term of Tenon (`crate`): a step, which maps the value it is given
 /// to another (`lowbits |> rewrite |> (repeat 3 egglog)`, `size + 1`). Every function, built-in
@@ -477,115 +477,7 @@ pub struct Joint {
 /// dictionaries it passes: shared by the copies of the node, which the copies of inline bodies
 /// hold.
 #[derive(Clone)]
-pub struct Cell(Held);
-
-/// A `CellData` counted like an `Arc`, in a slot `slots` gives and takes back with the last copy.
-struct Held(std::ptr::NonNull<CellSlot>);
-
-struct CellSlot {
-    count: std::sync::atomic::AtomicUsize,
-    data: std::mem::MaybeUninit<CellData>,
-}
-
-// SAFETY: `CellData` is all atomics; the count is shared as an `Arc`'s.
-unsafe impl Send for Held {}
-unsafe impl Sync for Held {}
-
-impl Held {
-    fn new(data: CellData) -> Held {
-        let p = slots::take();
-        // SAFETY: a slot `take` gives is not in use: its count is 0 and its data dropped.
-        unsafe {
-            let s = p.as_ptr();
-            (*s).count.store(1, Ordering::Relaxed);
-            (*s).data.write(data);
-        }
-        Held(p)
-    }
-}
-
-impl std::ops::Deref for Held {
-    type Target = CellData;
-
-    #[inline]
-    fn deref(&self) -> &CellData {
-        // SAFETY: the slot holds its data while a copy counts it.
-        unsafe { self.0.as_ref().data.assume_init_ref() }
-    }
-}
-
-impl Clone for Held {
-    #[inline]
-    fn clone(&self) -> Held {
-        // SAFETY: as in `deref`.
-        unsafe { self.0.as_ref() }.count.fetch_add(1, Ordering::Relaxed);
-        Held(self.0)
-    }
-}
-
-impl Drop for Held {
-    fn drop(&mut self) {
-        // SAFETY: as in `deref`; the last copy drops the data and gives the slot back.
-        unsafe {
-            if self.0.as_ref().count.fetch_sub(1, Ordering::Release) != 1 {
-                return;
-            }
-            std::sync::atomic::fence(Ordering::Acquire);
-            (*self.0.as_ptr()).data.assume_init_drop();
-        }
-        slots::give(self.0);
-    }
-}
-
-/// The slots of freed cells each thread keeps for the next it makes, up to `KEPT`; the others
-/// are freed. A slot is allocated alone, where the cell is first made, since slots allocated
-/// together moved the heap's other blocks enough to slow down the passes run later.
-mod slots {
-    use super::CellSlot;
-    use std::cell::RefCell;
-    use std::ptr::NonNull;
-
-    const KEPT: usize = 1024;
-
-    struct Free(Vec<NonNull<CellSlot>>);
-
-    impl Drop for Free {
-        fn drop(&mut self) {
-            self.0.drain(..).for_each(free);
-        }
-    }
-
-    thread_local! {
-        static OWN: RefCell<Free> = const { RefCell::new(Free(Vec::new())) };
-    }
-
-    fn free(p: NonNull<CellSlot>) {
-        // SAFETY: a slot no cell uses, made by `take` as a `Box`.
-        drop(unsafe { Box::from_raw(p.as_ptr()) });
-    }
-
-    pub(super) fn take() -> NonNull<CellSlot> {
-        let kept = OWN.try_with(|f| f.borrow_mut().0.pop()).ok().flatten();
-        kept.unwrap_or_else(|| {
-            let empty = CellSlot { count: std::sync::atomic::AtomicUsize::new(0), data: std::mem::MaybeUninit::uninit() };
-            NonNull::from(Box::leak(Box::new(empty)))
-        })
-    }
-
-    pub(super) fn give(p: NonNull<CellSlot>) {
-        let kept = OWN.try_with(|f| {
-            let mut f = f.borrow_mut();
-            let room = f.0.len() < KEPT;
-            if room {
-                f.0.push(p);
-            }
-            room
-        });
-        if kept != Ok(true) {
-            free(p);
-        }
-    }
-}
+pub struct Cell(Arc<CellData>);
 
 pub struct CellData {
     bits: AtomicU64,
@@ -599,113 +491,95 @@ pub struct CellData {
     ty: AtomicU64,
     /// What the functions this node is tell themselves apart by (`fun::serial`).
     serial: AtomicU64,
-    /// What a later write took the place of, kept while the cell is, since a reader may hold it.
-    replaced: Replaced,
 }
 
 /// The `@convert` of each argument whose result takes one, shared by the cells that copy it.
 pub(crate) struct Wraps {
     each: [Owned<RoleCall>; WRAPPED],
-    replaced: Replaced,
 }
 
-/// A value held through an `Arc` and read in place without a count; one replaced goes to a
-/// `Replaced`.
-struct Owned<T>(AtomicPtr<T>);
+/// The values written one after another, the last of which is read in place; those it took the
+/// place of are kept while it is, since a reader may hold one.
+struct Owned<T> {
+    first: OnceLock<Option<Arc<T>>>,
+    more: OnceLock<Box<Chunk<T>>>,
+}
+
+/// Written values after the first, each chunk twice as long as the one before, filled in order.
+struct Chunk<T> {
+    slots: Box<[OnceLock<Option<Arc<T>>>]>,
+    more: OnceLock<Box<Chunk<T>>>,
+}
+
+impl<T> Chunk<T> {
+    fn new(len: usize, v: Option<Arc<T>>) -> Box<Chunk<T>> {
+        let slots = std::iter::once(OnceLock::from(v)).chain((1..len).map(|_| OnceLock::new())).collect();
+        Box::new(Chunk { slots, more: OnceLock::new() })
+    }
+
+    fn into_first(self) -> Option<Arc<T>> {
+        self.slots.into_vec().into_iter().next().and_then(OnceLock::into_inner).flatten()
+    }
+
+    fn filled(&self) -> usize {
+        self.slots.partition_point(|s| s.get().is_some())
+    }
+}
 
 impl<T> Owned<T> {
     const fn none() -> Owned<T> {
-        Owned(AtomicPtr::new(std::ptr::null_mut()))
+        Owned { first: OnceLock::new(), more: OnceLock::new() }
+    }
+
+    #[inline]
+    fn last(&self) -> Option<&Arc<T>> {
+        let Some(mut c) = self.more.get() else { return self.first.get()?.as_ref() };
+        while let Some(n) = c.more.get() {
+            c = n;
+        }
+        c.slots[c.filled() - 1].get()?.as_ref()
     }
 
     #[inline]
     fn get(&self) -> Option<&T> {
-        // SAFETY: a non-null pointer is from `Arc::into_raw`, its count held by this or by the
-        // `Replaced` beside it, which lives as long.
-        unsafe { self.0.load(Ordering::Acquire).as_ref() }
+        self.last().map(|a| &**a)
     }
 
     fn arc(&self) -> Option<Arc<T>> {
-        let p = self.0.load(Ordering::Acquire);
-        (!p.is_null()).then(|| {
-            // SAFETY: as in `get`.
-            unsafe {
-                Arc::increment_strong_count(p);
-                Arc::from_raw(p)
+        self.last().cloned()
+    }
+
+    fn set(&self, v: Option<Arc<T>>) {
+        let mut v = match self.first.set(v) {
+            Ok(()) => return,
+            Err(v) => v,
+        };
+        let (mut at, mut len) = (&self.more, 2);
+        loop {
+            match at.get() {
+                None => match at.set(Chunk::new(len, v)) {
+                    Ok(()) => return,
+                    Err(c) => v = c.into_first(),
+                },
+                Some(c) => {
+                    let k = c.filled();
+                    if k < c.slots.len() {
+                        match c.slots[k].set(v) {
+                            Ok(()) => return,
+                            Err(back) => v = back,
+                        }
+                        continue;
+                    }
+                    (at, len) = (&c.more, 2 * len);
+                }
             }
-        })
-    }
-
-    fn raw(v: Option<Arc<T>>) -> *mut T {
-        v.map_or(std::ptr::null_mut(), |v| Arc::into_raw(v).cast_mut())
-    }
-
-    fn set(&self, v: Option<Arc<T>>, replaced: &Replaced)
-    where
-        T: Send + Sync + 'static,
-    {
-        let old = self.0.swap(Owned::raw(v), Ordering::AcqRel);
-        if !old.is_null() {
-            // SAFETY: `old` was this one's.
-            replaced.keep(Box::new(unsafe { Arc::from_raw(old) }));
         }
     }
 
     /// Sets `v` where none is set; else `v` is dropped.
     fn set_once(&self, v: Arc<T>) {
-        let p = Owned::raw(Some(v));
-        if self.0.compare_exchange(std::ptr::null_mut(), p, Ordering::AcqRel, Ordering::Acquire).is_err() {
-            // SAFETY: `p` was not stored.
-            drop(unsafe { Arc::from_raw(p) });
-        }
-    }
-}
-
-impl<T> Drop for Owned<T> {
-    fn drop(&mut self) {
-        let p = *self.0.get_mut();
-        if !p.is_null() {
-            // SAFETY: as in `get`; nothing reads it any more.
-            drop(unsafe { Arc::from_raw(p) });
-        }
-    }
-}
-
-/// Values a cell or a table held and replaced, freed with it.
-struct Replaced(AtomicPtr<Kept>);
-
-struct Kept {
-    value: Box<dyn Send + Sync>,
-    next: *mut Kept,
-}
-
-impl Replaced {
-    const fn new() -> Replaced {
-        Replaced(AtomicPtr::new(std::ptr::null_mut()))
-    }
-
-    fn keep(&self, value: Box<dyn Send + Sync>) {
-        let k = Box::into_raw(Box::new(Kept { value, next: std::ptr::null_mut() }));
-        let mut head = self.0.load(Ordering::Acquire);
-        loop {
-            // SAFETY: `k` is not shared until the exchange succeeds.
-            unsafe { (*k).next = head };
-            match self.0.compare_exchange_weak(head, k, Ordering::AcqRel, Ordering::Acquire) {
-                Ok(_) => return,
-                Err(h) => head = h,
-            }
-        }
-    }
-}
-
-impl Drop for Replaced {
-    fn drop(&mut self) {
-        let mut p = *self.0.get_mut();
-        while !p.is_null() {
-            // SAFETY: each node is one `keep` made, owned by the list.
-            let k = unsafe { Box::from_raw(p) };
-            p = k.next;
-            drop(k.value);
+        if self.get().is_none() {
+            self.set(Some(v));
         }
     }
 }
@@ -724,7 +598,7 @@ pub const WRAPPED: usize = 16;
 impl Cell {
     pub fn new() -> Cell {
         crate::interp::live::made(crate::interp::live::Kind::Cell);
-        Cell(Held::new(CellData {
+        Cell(Arc::new(CellData {
             bits: AtomicU64::new(0),
             dicts: Owned::none(),
             structural: AtomicBool::new(false),
@@ -734,7 +608,6 @@ impl Cell {
             wraps: Owned::none(),
             ty: AtomicU64::new(0),
             serial: AtomicU64::new(crate::host::fun::serial()),
-            replaced: Replaced::new(),
         }))
     }
 
@@ -753,7 +626,7 @@ impl Cell {
 
     /// Writes how the node is fed.
     pub fn set_joint(&self, j: Option<Arc<Joint>>) {
-        self.0.joint.set(j, &self.0.replaced);
+        self.0.joint.set(j);
         self.0.unfilled.store(false, Ordering::Relaxed);
     }
 
@@ -764,7 +637,7 @@ impl Cell {
     }
 
     pub fn set_unfilled(&self) {
-        self.0.joint.set(None, &self.0.replaced);
+        self.0.joint.set(None);
         self.0.unfilled.store(true, Ordering::Relaxed);
     }
 
@@ -793,7 +666,7 @@ impl Cell {
 
     /// Takes the conversions of the arguments `o` holds.
     pub fn copy_wraps(&self, o: &Cell) {
-        self.0.wraps.set(o.0.wraps.arc(), &self.0.replaced);
+        self.0.wraps.set(o.0.wraps.arc());
     }
 
     /// The reading of a `Choice` the check picked.
@@ -826,11 +699,11 @@ impl Cell {
                 return true;
             }
             crate::interp::live::made(crate::interp::live::Kind::Wraps);
-            let made = Arc::new(Wraps { each: std::array::from_fn(|_| Owned::none()), replaced: Replaced::new() });
+            let made = Arc::new(Wraps { each: std::array::from_fn(|_| Owned::none()) });
             self.0.wraps.set_once(made);
         }
         let ws = self.0.wraps.get().expect("a table of conversions");
-        ws.each[i].set(r, &ws.replaced);
+        ws.each[i].set(r);
         true
     }
 
@@ -861,12 +734,12 @@ impl Cell {
 
     /// Whether `o` is this cell.
     pub fn same(&self, o: &Cell) -> bool {
-        self.0.0 == o.0.0
+        Arc::ptr_eq(&self.0, &o.0)
     }
 
     /// A number no other cell has while this one lives.
     pub(crate) fn addr(&self) -> usize {
-        self.0.0.as_ptr() as usize
+        Arc::as_ptr(&self.0) as usize
     }
 
     /// Writes the dictionaries the check gives the call, once.

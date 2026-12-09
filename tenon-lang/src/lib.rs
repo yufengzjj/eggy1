@@ -3,6 +3,8 @@
 //! language's own library `std`. It knows no host: hosts register their libraries (`install`)
 //! and use only the names below.
 
+#![forbid(unsafe_code)]
+
 pub(crate) mod error;
 pub(crate) mod hash;
 pub(crate) mod host;
