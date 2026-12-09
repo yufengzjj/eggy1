@@ -27,19 +27,62 @@ type R<T> = Result<T, String>;
 #[derive(Default)]
 pub(crate) struct Made(OnceLock<Arc<Table>>);
 
-/// The code made for a program, its only owner: its functions by `FnId`, the methods that are
-/// `def`s by implementation and place, and the code of the arguments of the call of a built-in a
-/// function without parameters is (`NativeCode::Def`) by its definition and the built-in. Code
-/// names other code by these numbers and keys, never holding it, so recursion makes no cycle;
-/// a function value holds the table of its code.
-#[derive(Default)]
+/// The code made for a program, its only owner: its functions (by `InstId` where it runs on
+/// instances, else by `FnId`; the functions as lowered that `def` methods run through a
+/// dictionary by `FnId` at 1 there), the methods that are `def`s by implementation and place,
+/// and the code of the arguments of the call of a built-in a function without parameters is
+/// (`NativeCode::Def`) by its definition and the built-in. Code names other code by these
+/// numbers and keys, never holding it, so recursion makes no cycle; a function value holds the
+/// table of its code.
 pub(crate) struct Table {
-    fns: Grown<FnCode>,
+    fns: [Grown<FnCode>; 2],
     methods: Keyed<(usize, usize), MethodCode>,
     vals: Keyed<(usize, usize), Option<NativeVals>>,
     /// A session put a definition in the place of one whose code it may hold: until then every
     /// `Target` runs the definition it was lowered with.
     redefined: std::sync::atomic::AtomicBool,
+    /// It runs the program's instances (`ir::mono`), not its functions as lowered: unless the
+    /// environment variable `TENON_POLY` is set and not `0`.
+    inst: bool,
+}
+
+impl Default for Table {
+    fn default() -> Table {
+        let poly = std::env::var_os("TENON_POLY").is_some_and(|v| !v.is_empty() && v != "0");
+        Table { fns: Default::default(), methods: Keyed::default(), vals: Keyed::default(), redefined: Default::default(), inst: !poly }
+    }
+}
+
+impl Table {
+    /// What the code of the top level, session items and function values is made of.
+    fn body(&self) -> Body {
+        match self.inst {
+            true => Body::Inst,
+            false => Body::Poly(0),
+        }
+    }
+
+    /// What the code of the `def` methods a dictionary runs is made of.
+    fn method_body(&self) -> Body {
+        Body::Poly(usize::from(self.inst))
+    }
+}
+
+/// What code is made of: an instance, whose calls name instances, or a function as lowered,
+/// whose calls name functions, their code at that place of `Table::fns`.
+#[derive(Clone, Copy)]
+enum Body {
+    Inst,
+    Poly(usize),
+}
+
+impl Body {
+    fn place(self) -> usize {
+        match self {
+            Body::Inst => 0,
+            Body::Poly(i) => i,
+        }
+    }
 }
 
 fn table(p: &Compiled) -> &Arc<Table> {
@@ -134,17 +177,25 @@ impl std::fmt::Debug for Made {
 
 /// The code of the top level of `p`.
 fn main_code(p: &Compiled) -> Result<FnCode, Error> {
-    p.with_lowered(None, |fd, st| Cc::new(fd, st).function())?.map_err(Error::new)
+    match table(p).body() {
+        Body::Inst => p.with_main_instance(|fd, poly, st| Cc::new(fd, poly, st, Body::Inst).function())?,
+        body => p.with_lowered(None, |fd, st| Cc::new(fd, fd, st, body).function())?,
+    }
+    .map_err(Error::new)
 }
 
-/// The code of the function `f` of `p`, lowered and made where it is not yet.
-fn function(p: &Compiled, f: FnId) -> Result<&FnCode, Error> {
+/// The code of the function or instance `f` of `p`, as `body` says, lowered or made where it is
+/// not yet.
+fn function(p: &Compiled, f: FnId, body: Body) -> Result<&FnCode, Error> {
     let t = table(p);
-    if let Some(c) = t.fns.get(f) {
+    if let Some(c) = t.fns[body.place()].get(f) {
         return Ok(c);
     }
-    let code = p.with_lowered(Some(f), |fd, st| Cc::new(fd, st).function())?.map_err(Error::new)?;
-    Ok(t.fns.set(f, code))
+    let code = match body {
+        Body::Inst => p.with_instance(f, |fd, poly, st| Cc::new(fd, poly, st, body).function())?,
+        Body::Poly(_) => p.with_lowered(Some(f), |fd, st| Cc::new(fd, fd, st, body).function())?,
+    };
+    Ok(t.fns[body.place()].set(f, code.map_err(Error::new)?))
 }
 
 /// Runs the top level of `p` (`run::execute_then`).
@@ -229,7 +280,8 @@ struct MethodCode {
 /// The number and code of the method `m` of `imp` in the table of `p`.
 fn method_code<'p>(p: &'p Compiled, imp: &Arc<ImplDef>, m: usize) -> Result<(u32, &'p MethodCode), Error> {
     table(p).methods.get_or_make((Arc::as_ptr(imp) as usize, m), || {
-        p.with_method(imp, m, |f, ds, st| -> R<MethodCode> { Ok(MethodCode { target: Target::new(st, f), dicts: dicts_code(st, ds)? }) })?.map_err(Error::new)
+        let body = table(p).method_body();
+        p.with_method(imp, m, |f, ds, st| -> R<MethodCode> { Ok(MethodCode { target: Target::new(st, f, body), dicts: dicts_code(st, ds)? }) })?.map_err(Error::new)
     })
 }
 
@@ -270,7 +322,8 @@ impl IrArgs for ValFns<'_> {
 /// The function `d` of `p` without parameters, as a function argument naming it is
 /// (`Compiled::function`).
 pub(crate) fn function_of<'p>(p: &'p Compiled, d: &Arc<Def>) -> Result<crate::host::fun::Fun<'p>, Error> {
-    let code = p.with_value_of(d, |fd, st| Cc::new(fd, st).function())?.map_err(Error::new)?;
+    let body = table(p).body();
+    let code = p.with_value_of(d, table(p).inst, |fd, poly, st| Cc::new(fd, poly, st, body).function())?.map_err(Error::new)?;
     let literals = literals(p)?;
     let env = Run::new(p, super::run::DEFAULT_MAX_DEPTH, literals.clone());
     let v = with_frame(&code.size, |own, cells| code.body.run(&mut Ctx { own: own, v: &View { env: &env, table: table(p), plain: &[], cells: cells, fns: &[], dicts: None, next: None } }))?;
@@ -281,7 +334,8 @@ pub(crate) fn function_of<'p>(p: &'p Compiled, d: &Arc<Def>) -> Result<crate::ho
 /// what `before` says, with the values `values` (`ir::Lowering::items`): what they leave, and
 /// its values, sequence by sequence.
 pub(crate) fn run_items(p: &Compiled, from: usize, before: &[ir::Left], values: &[Vec<Value>]) -> Result<(Vec<ir::Left>, Vec<Vec<Value>>), Error> {
-    let (code, left) = p.with_items(from, before, |fd, st| Cc::new(fd, st).function())?;
+    let body = table(p).body();
+    let (code, left) = p.with_items(from, before, table(p).inst, |fd, poly, st| Cc::new(fd, poly, st, body).function())?;
     let code = code.map_err(Error::new)?;
     let env = Run::new(p, super::run::DEFAULT_MAX_DEPTH, literals(p)?);
     let v = with_frame(&code.size, |own, cells| {
@@ -969,16 +1023,23 @@ fn def_vals<'p>(p: &'p Compiled, d: &Arc<Def>, id: usize) -> (u32, &'p Option<Na
 
 fn made_def_vals(p: &Compiled, d: &Arc<Def>, id: usize) -> Result<Option<NativeVals>, Error> {
     let f = p.lower_def(d)?;
-    let r = p.with_lowered(Some(f), |fd, st| -> R<Option<NativeVals>> {
-        if !fd.params.is_empty() || !fd.dicts.is_empty() {
-            return Ok(None);
-        }
-        let mut cc = Cc::new(fd, st);
+    if !p.with_lowered(Some(f), |fd, _| fd.params.is_empty() && fd.dicts.is_empty())? {
+        return Ok(None);
+    }
+    let make = |fd: &FnDef, poly: &FnDef, st: &ir::State, body: Body| -> R<Option<NativeVals>> {
+        let mut cc = Cc::new(fd, poly, st, body);
         cc.sizes.push(Size::default());
         let v = cc.native_vals(&fd.body, id, fd.input.into_iter().collect())?;
         let size = cc.sizes.pop().expect("a frame");
         Ok(v.map(|v| NativeVals { size, ..v }))
-    })?;
+    };
+    let r = match table(p).body() {
+        Body::Inst => {
+            let i = p.reserve_instance(f, Vec::new(), Vec::new())?;
+            p.with_instance(i, |fd, poly, st| make(fd, poly, st, Body::Inst))?
+        }
+        body => p.with_lowered(Some(f), |fd, st| make(fd, fd, st, body))?,
+    };
     r.map_err(Error::new)
 }
 
@@ -1238,21 +1299,31 @@ impl ConvCode {
     }
 }
 
-/// The function a call runs: its number, the definition it was lowered with and the place in
-/// `Compiled::defs` a later definition of the same name takes over where it is late bound
-/// (`Def::late`).
+/// The function a call runs: its number, where its code is (`Table::fns`), the definition it
+/// was lowered with, the place in `Compiled::defs` a later definition of the same name takes
+/// over where it is late bound (`Def::late`), and for an instance the types and dictionaries it
+/// is made for, which an instance of that later definition is made for too.
 pub(crate) struct Target {
     f: FnId,
     at: (usize, usize),
+    body: Body,
     def: Arc<Def>,
     late: Option<usize>,
+    key: Option<Arc<ir::InstKey>>,
 }
 
 impl Target {
-    fn new(st: &ir::State, f: FnId) -> Target {
-        let def = st.def_of(f).clone();
+    fn new(st: &ir::State, f: FnId, body: Body) -> Target {
+        let (g, key) = match body {
+            Body::Inst => {
+                let (g, key) = st.inst_key(f).expect("an instance reserved");
+                (g, Some(key.clone()))
+            }
+            Body::Poly(_) => (f, None),
+        };
+        let def = st.def_of(g).clone();
         let late = def.slot.filter(|_| def.late());
-        Target { f, at: Grown::<FnCode>::place(f), def, late }
+        Target { f, at: Grown::<FnCode>::place(f), body, def, late, key }
     }
 
     /// Its code and the table that holds it, `t` the table of the code that calls it and `p`
@@ -1261,7 +1332,7 @@ impl Target {
     #[inline]
     fn code<'t>(&self, p: &'t Compiled, t: &'t Arc<Table>) -> Result<(&'t FnCode, &'t Arc<Table>), Error> {
         if !t.redefined.load(std::sync::atomic::Ordering::Relaxed)
-            && let Some(c) = t.fns.at(self.at)
+            && let Some(c) = t.fns[self.body.place()].at(self.at)
         {
             return Ok((c, t));
         }
@@ -1278,14 +1349,24 @@ impl Target {
             && d.name == self.def.name
             && d.module == self.def.module
         {
-            return Ok((code_of(p, d)?, home));
+            return Ok((self.code_of(p, d)?, home));
         }
-        if let Some(c) = t.fns.get(self.f) {
+        if let Some(c) = t.fns[self.body.place()].get(self.f) {
             return Ok((c, t));
         }
         match Arc::ptr_eq(t, home) {
-            true => Ok((function(p, self.f)?, home)),
-            false => Ok((code_of(p, &self.def)?, home)),
+            true => Ok((function(p, self.f, self.body)?, home)),
+            false => Ok((self.code_of(p, &self.def)?, home)),
+        }
+    }
+
+    /// The code in the table of `p` of the function a call of `d` runs, for an instance its
+    /// instance of the same types and dictionaries, lowered and made where it is not yet.
+    fn code_of<'p>(&self, p: &'p Compiled, d: &Arc<Def>) -> Result<&'p FnCode, Error> {
+        let f = p.lower_def(d)?;
+        match &self.key {
+            Some(k) => function(p, p.reserve_instance(f, k.0.clone(), k.1.clone())?, Body::Inst),
+            None => function(p, f, self.body),
         }
     }
 }
@@ -1293,12 +1374,6 @@ impl Target {
 /// Notes that a session put a definition of `p` in the place of an earlier one.
 pub(crate) fn redefined(p: &Compiled) {
     table(p).redefined.store(true, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// The code of the function a call of `d` runs, lowered and made where it is not yet.
-fn code_of<'p>(p: &'p Compiled, d: &Arc<Def>) -> Result<&'p FnCode, Error> {
-    let f = p.lower_def(d)?;
-    function(p, f)
 }
 
 /// The dictionaries a call passes: made once where they name none of the caller's.
@@ -1553,6 +1628,8 @@ fn short_name(full: &str) -> String {
 /// The code of one function being made.
 struct Cc<'f> {
     f: &'f FnDef,
+    poly: &'f FnDef,
+    body: Body,
     st: &'f ir::State,
     /// How many times each local is read.
     uses: Vec<u32>,
@@ -1590,7 +1667,8 @@ struct Cc<'f> {
 struct Here(u32);
 
 impl<'f> Cc<'f> {
-    fn new(f: &'f FnDef, st: &'f ir::State) -> Cc<'f> {
+    /// `f` the function or instance whose code it makes, `poly` its function as lowered.
+    fn new(f: &'f FnDef, poly: &'f FnDef, st: &'f ir::State, body: Body) -> Cc<'f> {
         let n = f.locals.len();
         let mut uses = vec![0; n];
         count(&f.body, &mut uses);
@@ -1600,7 +1678,7 @@ impl<'f> Cc<'f> {
         branches(&f.body, &uses, &named, &mut branch);
         let mut cells = vec![false; n];
         mark_cells(&f.body, false, &branch, &mut cells);
-        Cc { f, st, uses, cells, byref: false, slot: vec![None; n], sizes: Vec::new(), fnp: vec![None; n], statics: vec![None; n], branch, branches: vec![None; n], inline: vec![None; n], bound: false, reads: Unbound::new(n), blk: vec![u32::MAX; n], blocks: 0, depth: 0, nest: vec![0; n] }
+        Cc { f, poly, body, st, uses, cells, byref: false, slot: vec![None; n], sizes: Vec::new(), fnp: vec![None; n], statics: vec![None; n], branch, branches: vec![None; n], inline: vec![None; n], bound: false, reads: Unbound::new(n), blk: vec![u32::MAX; n], blocks: 0, depth: 0, nest: vec![0; n] }
     }
 
     fn function(mut self) -> R<FnCode> {
@@ -1671,8 +1749,10 @@ impl<'f> Cc<'f> {
         self.f.local(l)
     }
 
+    /// Whether `l` is a function variable: of a function type as lowered, so that one an
+    /// instance gives a function type holds a value.
     fn is_fn(&self, l: LocalId) -> bool {
-        matches!(self.local(l).ty, Ty::Fn(..))
+        matches!(self.poly.local(l).ty, Ty::Fn(..))
     }
 
     /// A local the code may bind again while a value read of it waits.
@@ -2129,7 +2209,7 @@ impl<'f> Cc<'f> {
             ref a => Some(self.operand(a, fused, here)?),
         };
         let dicts = self.dicts(&c.dicts)?;
-        let code = CallCode { target: Target::new(self.st, c.f), args: args.into(), input, dicts, depth: c.depth };
+        let code = CallCode { target: Target::new(self.st, c.f, self.body), args: args.into(), input, dicts, depth: c.depth };
         Ok(Ex::V(match c.tail {
             Tail::No => Box::new(move |cx| code.run(cx)),
             Tail::Loop { through } => {
@@ -2614,7 +2694,7 @@ impl<'f> Cc<'f> {
 
     fn conv(&mut self, c: &Conv) -> R<ConvCode> {
         Ok(match c {
-            Conv::Fn { f, dicts, .. } => ConvCode::Fn(Target::new(self.st, *f), self.dicts(dicts)?),
+            Conv::Fn { f, dicts, .. } => ConvCode::Fn(Target::new(self.st, *f, self.body), self.dicts(dicts)?),
             Conv::Builtin { callee, dicts, .. } => match callee.id.map(|id| &BUILTINS[id]) {
                 Some(b) => match &b.imp {
                     Impl::Native(f) => ConvCode::Native(f.clone(), b.constrained, self.dicts(dicts)?),

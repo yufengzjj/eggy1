@@ -57,6 +57,9 @@ pub(crate) trait Polys {
     fn name(&self, f: FnId) -> Sym;
     fn impls(&self) -> &[ImplInfo];
     fn literal_ty(&self, i: LitId) -> Ty;
+    /// The function `f`, ready, its body moved out where its only instance may take it, else
+    /// none.
+    fn take(&mut self, f: FnId) -> Option<FnDef>;
 }
 
 /// The functions of a program lowered whole.
@@ -82,6 +85,10 @@ impl Polys for Whole<'_> {
     fn literal_ty(&self, i: LitId) -> Ty {
         self.0.literals[i as usize].ty.clone()
     }
+
+    fn take(&mut self, _: FnId) -> Option<FnDef> {
+        None
+    }
 }
 
 /// An instance: the function it is made of, the types and dictionaries it is made for, and its
@@ -89,10 +96,12 @@ impl Polys for Whole<'_> {
 #[derive(Clone)]
 struct Inst {
     poly: FnId,
-    types: Vec<Ty>,
-    dicts: Vec<DictExpr>,
+    key: Arc<InstKey>,
     body: Option<FnDef>,
 }
+
+/// The types and dictionaries an instance is made for.
+pub(crate) type InstKey = (Vec<Ty>, Vec<DictExpr>);
 
 /// The instances reserved so far, by the function and types each is made of, and those not
 /// made yet in the order reserved.
@@ -122,7 +131,7 @@ impl Insts {
             return Err(format!("{} is called with ever larger types ({shown}): a function that calls itself with other types is not made monomorphic", src.name(f)));
         }
         let id = self.insts.len() as InstId;
-        self.insts.push(Inst { poly: f, types: types.clone(), dicts, body: None });
+        self.insts.push(Inst { poly: f, key: Arc::new((types.clone(), dicts)), body: None });
         self.keys.insert((f, types), id);
         self.queue.push_back(id);
         Ok(id)
@@ -134,11 +143,12 @@ impl Insts {
         if inst.body.is_some() {
             return Ok(());
         }
-        let (f, types, dicts) = (inst.poly, inst.types.clone(), inst.dicts.clone());
+        let (f, key) = (inst.poly, inst.key.clone());
+        let (types, dicts) = &*key;
         src.ready(f)?;
-        let mut g = src.poly(f).clone();
-        self.instantiate(src, &mut g, &types, &dicts)?;
-        g.inst = types;
+        let mut g = src.take(f).unwrap_or_else(|| src.poly(f).clone());
+        self.instantiate(src, &mut g, types, dicts)?;
+        g.inst = types.clone();
         self.insts[id as usize].body = Some(g);
         Ok(())
     }
@@ -161,6 +171,11 @@ impl Insts {
     /// The instance reserved first among those not made yet.
     pub(crate) fn next(&mut self) -> Option<InstId> {
         self.queue.pop_front()
+    }
+
+    /// The function the instance `id` is made of, and the types and dictionaries it is made for.
+    pub(crate) fn key(&self, id: InstId) -> Option<(FnId, &Arc<InstKey>)> {
+        self.insts.get(id as usize).map(|i| (i.poly, &i.key))
     }
 
     /// The instance `id`, made.

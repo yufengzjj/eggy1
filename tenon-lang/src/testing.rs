@@ -3,7 +3,8 @@
 //!
 //! A language file holds programs separated by `# ---` lines, each read, checked and run in a
 //! child process of the test, so that what it writes to its output channel, stderr, is
-//! captured. What a program gives is compared with the `# expect ...` lines that end it, and each
+//! captured; each runs on instances, and again on the functions as lowered (`TENON_POLY=1`),
+//! which must give the same. What a program gives is compared with the `# expect ...` lines that end it, and each
 //! `# expect signature NAME: SIGNATURE` line with the signature the check gave the `def` or the
 //! type of the global variable `NAME`. `UPDATE_GOLDEN=1` rewrites them, keeping the names of the
 //! signature lines.
@@ -84,9 +85,10 @@ fn signature_names(block: &str) -> Vec<&str> {
 }
 
 /// The expectation block of program `section` of the file `path`, from a run of it in a child
-/// process.
-fn expectations(path: &Path, section: usize) -> String {
+/// process, on the functions as lowered where `poly` (`TENON_POLY`), else on instances.
+fn expectations(path: &Path, section: usize, poly: bool) -> String {
     let out = Command::new(std::env::current_exe().unwrap())
+        .env("TENON_POLY", if poly { "1" } else { "0" })
         .arg("--run-file")
         .arg(path)
         .arg(section.to_string())
@@ -181,7 +183,7 @@ pub fn lang_files(files: &LangFiles) -> ExitCode {
     println!("\nrunning {} programs in {} language files", jobs.len(), paths.len());
     let mut results = run_all(jobs.len(), threads(&args), |i| {
         let (path, section) = (&paths[jobs[i].0], jobs[i].1);
-        expectations(path, section)
+        (expectations(path, section, false), (!update).then(|| expectations(path, section, true)))
     })
     .into_iter();
     let (mut failed, mut count) = (Vec::new(), 0);
@@ -191,7 +193,7 @@ pub fn lang_files(files: &LangFiles) -> ExitCode {
         let mut new = Vec::new();
         for (i, part) in parts.iter().enumerate() {
             count += 1;
-            let got = results.next().unwrap();
+            let (got, poly) = results.next().unwrap();
             let (body, want) = split_block(part);
             let name = match parts.len() {
                 1 => name.clone(),
@@ -199,8 +201,11 @@ pub fn lang_files(files: &LangFiles) -> ExitCode {
             };
             if update {
                 new.push(if got.is_empty() { body.to_string() } else { format!("{body}\n\n{}", got.trim_end()) });
-            } else if want == got {
+            } else if want == got && poly.as_ref().is_none_or(|p| *p == got) {
                 println!("test {name} ... ok");
+            } else if want == got {
+                println!("test {name} ... FAILED");
+                failed.push(format!("{name}: on the functions as lowered (TENON_POLY=1):\n  want:\n{}  got:\n{}", indent(&want), indent(poly.as_deref().unwrap_or_default())));
             } else {
                 println!("test {name} ... FAILED");
                 failed.push(format!("{name}:\n  want:\n{}  got:\n{}", indent(&want), indent(&got)));

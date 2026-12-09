@@ -21,6 +21,7 @@ pub use crate::types::{Elem, Hint, Rep as ParamRep, Sum, Ty};
 pub use dump::{dump, dump_with, ty_text};
 pub use lint::lint;
 pub(crate) use lower::{Left, Lowered, State};
+pub(crate) use mono::InstKey;
 pub use lower::{callee, extern_decl, extern_methods, extern_path, extern_sig, foreign_path, lower, lower_with, opt_tags, role_of, role_trait, rust_trait};
 pub use mono::{mono, mono_lazily};
 pub use own::ownership;

@@ -14,7 +14,7 @@ use crate::interp::run::Gives;
 use crate::types::Rep;
 use std::sync::Arc;
 use crate::sym::Name;
-use super::mono::{InstId, Insts, Polys};
+use super::mono::{InstId, InstKey, Insts, Polys};
 
 type R<T> = Result<T, String>;
 
@@ -278,21 +278,22 @@ impl Compiled {
     }
 
     /// `k` on the function of the top-level steps from `from` on, after steps that left
-    /// `before` (`Lowering::items`), and what lowering has made so far; with what those steps
-    /// leave.
-    pub(crate) fn with_items<T>(&self, from: usize, before: &[Left], k: impl FnOnce(&FnDef, &State) -> T) -> Result<(T, Vec<Left>), Error> {
+    /// `before` (`Lowering::items`), made monomorphic where `inst`, then on it as lowered, and
+    /// what lowering has made so far; with what those steps leave.
+    pub(crate) fn with_items<T>(&self, from: usize, before: &[Left], inst: bool, k: impl FnOnce(&FnDef, &FnDef, &State) -> T) -> Result<(T, Vec<Left>), Error> {
         self.with_lowering(|lw| {
             let (fd, after) = lw.items(from, before)?;
-            Ok((k(&fd, &lw.st), after))
+            Ok((lw.with_made(&fd, inst, k)?, after))
         })
     }
 
     /// `k` on a function without parameters whose value is the function value of the function
-    /// `d` without parameters, as an argument naming it is, and what lowering has made so far.
-    pub(crate) fn with_value_of<T>(&self, d: &Arc<Def>, k: impl FnOnce(&FnDef, &State) -> T) -> Result<T, Error> {
+    /// `d` without parameters, as an argument naming it is, made monomorphic where `inst`, then
+    /// on it as lowered, and what lowering has made so far.
+    pub(crate) fn with_value_of<T>(&self, d: &Arc<Def>, inst: bool, k: impl FnOnce(&FnDef, &FnDef, &State) -> T) -> Result<T, Error> {
         self.with_lowering(|lw| {
             let fd = lw.value_of(d)?;
-            Ok(k(&fd, &lw.st))
+            lw.with_made(&fd, inst, k)
         })
     }
 
@@ -313,6 +314,11 @@ impl State {
     /// The definition the function `f` is made of.
     pub(crate) fn def_of(&self, f: FnId) -> &Arc<Def> {
         &self.named[f as usize].0
+    }
+
+    /// The function the instance `id` is made of, and the types and dictionaries it is made for.
+    pub(crate) fn inst_key(&self, id: InstId) -> Option<(FnId, &Arc<InstKey>)> {
+        self.insts.key(id)
     }
 }
 
@@ -336,12 +342,24 @@ impl Polys for Lowering<'_> {
     fn literal_ty(&self, i: LitId) -> Ty {
         self.c.globals.literals[i as usize].ty.clone()
     }
+
+    /// A function without type variables or constraints has one instance; its body moves there,
+    /// the rest kept for what reads its signature and locals. Not a method: a dictionary runs
+    /// its body as lowered.
+    fn take(&mut self, f: FnId) -> Option<FnDef> {
+        if self.st.named[f as usize].0.method {
+            return None;
+        }
+        let fd = self.st.fns[f as usize].as_mut().filter(|fd| fd.vars == 0 && fd.dicts.is_empty())?;
+        let body = std::mem::take(&mut fd.body);
+        Some(FnDef { body, ..fd.clone() })
+    }
 }
 
 impl Compiled {
     /// `k` on the top level made monomorphic, lowered and made where it is not yet (the
-    /// functions it calls reserved), and what lowering has made so far.
-    pub(crate) fn with_main_instance<T>(&self, k: impl FnOnce(&FnDef, &State) -> T) -> Result<T, Error> {
+    /// functions it calls reserved), then on it as lowered, and what lowering has made so far.
+    pub(crate) fn with_main_instance<T>(&self, k: impl FnOnce(&FnDef, &FnDef, &State) -> T) -> Result<T, Error> {
         self.with_lowering(|lw| {
             if lw.st.main.is_none() {
                 lw.st.main = Some(lw.main()?);
@@ -352,7 +370,7 @@ impl Compiled {
                 lw.st.main = Some(main);
                 lw.st.main_inst = Some(made?);
             }
-            Ok(k(lw.st.main_inst.as_ref().expect("the top level made"), &lw.st))
+            Ok(k(lw.st.main_inst.as_ref().expect("the top level made"), lw.st.main.as_ref().expect("the top level lowered"), &lw.st))
         })
     }
 
@@ -362,11 +380,13 @@ impl Compiled {
     }
 
     /// `k` on the instance `id`, made where it is not yet (its function lowered where it is
-    /// not, the functions it calls reserved), and what lowering has made so far.
-    pub(crate) fn with_instance<T>(&self, id: InstId, k: impl FnOnce(&FnDef, &State) -> T) -> Result<T, Error> {
+    /// not, the functions it calls reserved), then on its function, and what lowering has made
+    /// so far.
+    pub(crate) fn with_instance<T>(&self, id: InstId, k: impl FnOnce(&FnDef, &FnDef, &State) -> T) -> Result<T, Error> {
         self.with_lowering(|lw| {
             lw.with_insts(|m, lw| m.make(lw, id))?;
-            Ok(k(lw.st.insts.get(id).expect("an instance made"), &lw.st))
+            let (f, _) = lw.st.insts.key(id).expect("an instance reserved");
+            Ok(k(lw.st.insts.get(id).expect("an instance made"), lw.poly(f), &lw.st))
         })
     }
 
@@ -390,13 +410,13 @@ impl Compiled {
             self.lower_def(&d)?;
         }
         let value = self.with_lowering(|lw| lw.value())?;
-        self.with_main_instance(|_, _| ())?;
+        self.with_main_instance(|_, _, _| ())?;
         let roots: Vec<FnId> = self.with_lowered(None, |_, st| st.fns.iter().enumerate().filter(|(_, f)| f.as_ref().is_some_and(|f| f.vars == 0 && f.dicts.is_empty())).map(|(i, _)| i as FnId).collect())?;
         for f in roots {
             self.reserve_instance(f, Vec::new(), Vec::new())?;
         }
         while let Some(id) = self.next_instance()? {
-            self.with_instance(id, |_, _| ())?;
+            self.with_instance(id, |_, _, _| ())?;
         }
         let held = self.lowered.0.lock().unwrap_or_else(|e| e.into_inner());
         let st = held.as_ref().ok_or_else(|| Error::new("nothing lowered"))?;
@@ -455,6 +475,17 @@ impl<'c> Lowering<'c> {
             self.function(id)?;
         }
         Ok(value)
+    }
+
+    /// `k` on `fd` made monomorphic where `inst` (else as it is), then on `fd`, and the state.
+    fn with_made<T>(&mut self, fd: &FnDef, inst: bool, k: impl FnOnce(&FnDef, &FnDef, &State) -> T) -> R<T> {
+        match inst {
+            true => {
+                let made = self.with_insts(|m, lw| m.make_main(lw, fd))?;
+                Ok(k(&made, fd, &self.st))
+            }
+            false => Ok(k(fd, fd, &self.st)),
+        }
     }
 
     /// `f` on the instances so far, with this lowering as what they are made of.
