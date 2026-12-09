@@ -1638,35 +1638,18 @@ mod tests {
         }
     }
 
-    thread_local! {
-        /// Whether a sequence right after a call of a def is read as the steps after it: the
-        /// reading of the steps after a call of a function of the group read together, which the
-        /// check puts in place of its `ast::Choice`.
-        static SPLICE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    }
-
-    /// The shapes of the steps `ps`.
+    /// The shapes of the steps `ps`, a sequence the text does not write as an item among them
+    /// read as its steps: the reading the check puts in place of the `ast::Choice` of the steps
+    /// after a call of a function of the group read together.
     fn seq_shapes(ps: &[Pipe]) -> Vec<Shape> {
         let mut out = Vec::new();
-        for (i, p) in ps.iter().enumerate() {
-            match (p, i.checked_sub(1).map(|j| &ps[j])) {
-                (Pipe::Seq(qs), Some(Pipe::App(Fun::Def(_), _))) if SPLICE.get() => out.extend(seq_shapes(&qs[..])),
-                (p, _) => out.push(built(p)),
+        for p in ps {
+            match p {
+                Pipe::Seq(qs) if qs.at.get().is_none() => out.extend(seq_shapes(&qs[..])),
+                p => out.push(built(p)),
             }
         }
         out
-    }
-
-    /// The shape of `p` that is `want`, read with or without `SPLICE`, else the one without.
-    fn built_as(p: &Pipe, want: &Shape) -> Shape {
-        let strict = built(p);
-        if strict == *want {
-            return strict;
-        }
-        SPLICE.set(true);
-        let spliced = built(p);
-        SPLICE.set(false);
-        if spliced == *want { spliced } else { strict }
     }
 
     /// Where `text` reads, the division of its definitions' bodies and of its top-level
@@ -1712,9 +1695,9 @@ mod tests {
             let name = crate::sym::Full::of_text(name);
             let named = prog.defs().get_full(name).or_else(|| prog.defs().get_role(name)).unwrap();
             let got = match &named.def {
-                Some(d) if built_as(&d.body, want) != *want => built_as(&d.pipeline, want),
-                Some(d) => built_as(&d.body, want),
-                None => built_as(&named.pipe(), want),
+                Some(d) if built(&d.body) != *want => built(&d.pipeline),
+                Some(d) => built(&d.body),
+                None => built(&named.pipe()),
             };
             assert_eq!(&got, want, "{what}: def {name}");
         }
