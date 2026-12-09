@@ -156,9 +156,13 @@ impl<'p> Gen<'p> {
             writeln!(globals, "fn g{i}() -> {t} {{ G{i}.with(|g| {read}) }}").unwrap();
             let set = match word {
                 true => format!("fn set_g{i}(v: {t}) {{ rt::scope::set_word({i}, &G{i}, rt::Word::word(v)) }}"),
-                false => format!(
-                    "fn set_g{i}(v: {t}) {{ if rt::scope::keeps({i}) {{ let old = G{i}.with(|g| g.borrow_mut().take()); rt::scope::keep({i}, Box::new(move || G{i}.with(|g| *g.borrow_mut() = old))); }} G{i}.with(|g| *g.borrow_mut() = Some(v)); }}"
-                ),
+                false => {
+                    writeln!(globals, "thread_local! {{ static K{i}: RefCell<Vec<Option<{t}>>> = const {{ RefCell::new(Vec::new()) }}; }}").unwrap();
+                    writeln!(globals, "fn back_g{i}(put: bool) {{ let old = K{i}.with(|k| k.borrow_mut().pop()).flatten(); if put {{ G{i}.with(|g| *g.borrow_mut() = old); }} }}").unwrap();
+                    format!(
+                        "fn set_g{i}(v: {t}) {{ if rt::scope::keeps({i}) {{ let old = G{i}.with(|g| g.borrow_mut().take()); K{i}.with(|k| k.borrow_mut().push(old)); rt::scope::keep({i}, back_g{i}); }} G{i}.with(|g| *g.borrow_mut() = Some(v)); }}"
+                    )
+                }
             };
             writeln!(globals, "{set}").unwrap();
         }
@@ -182,7 +186,7 @@ impl<'p> Gen<'p> {
             match (g.ty == Ty::Nothing, word(&g.ty)) {
                 (true, _) => {}
                 (false, true) => writeln!(reset, "    G{i}.with(|g| g.put(None));").unwrap(),
-                (false, false) => writeln!(reset, "    G{i}.with(|g| *g.borrow_mut() = None);").unwrap(),
+                (false, false) => writeln!(reset, "    G{i}.with(|g| *g.borrow_mut() = None);\n    K{i}.with(|k| k.borrow_mut().clear());").unwrap(),
             }
         }
         for (i, l) in self.p.literals.iter().enumerate() {

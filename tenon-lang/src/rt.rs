@@ -884,7 +884,9 @@ pub mod scope {
     /// What puts back the value a binding hid.
     enum Back {
         Word(&'static std::thread::LocalKey<super::WordCell>, Option<u64>),
-        Other(Box<dyn FnOnce()>),
+        /// A function that takes the value off the variable's own stack: `true` puts it back,
+        /// `false` drops it.
+        Kept(fn(bool)),
     }
 
     type Saved = (u32, usize, Back);
@@ -929,7 +931,7 @@ pub mod scope {
             mark(g, 0);
             match back {
                 Back::Word(cell, old) => cell.with(|c| c.put(old)),
-                Back::Other(f) => f(),
+                Back::Kept(f) => f(true),
             }
         }
         settle_top();
@@ -966,6 +968,8 @@ pub mod scope {
                     mark(g, d - 1);
                     if !s[outer..].iter().any(|e| e.1 == g) {
                         s.push((d - 1, g, back));
+                    } else if let Back::Kept(f) = back {
+                        f(false);
                     }
                 }
             });
@@ -981,9 +985,10 @@ pub mod scope {
         d > 0 && (TOP.with(Cell::get) < d || KEPT.with(|k| k.borrow().get(g) != Some(&d)))
     }
 
-    /// Keeps `back`, which puts back the value of the variable `g`, for the innermost scope.
-    pub fn keep(g: usize, back: Box<dyn FnOnce()>) {
-        push(g, Back::Other(back));
+    /// Keeps the value of the variable `g` for the innermost scope, the value pushed on a stack
+    /// of the variable's own that `back` pops: `back(true)` puts it back, `back(false)` drops it.
+    pub fn keep(g: usize, back: fn(bool)) {
+        push(g, Back::Kept(back));
     }
 
     fn push(g: usize, back: Back) {
