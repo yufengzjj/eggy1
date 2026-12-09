@@ -633,7 +633,7 @@ impl Resolved {
 thread_local! {
     /// What `resolve` found since the modules of the parse under way were last replaced or
     /// changed other than by `Space::define`, which forgets its name.
-    static RESOLVED: std::cell::RefCell<Resolved> = const { std::cell::RefCell::new(Resolved { found: std::collections::HashMap::with_hasher(std::hash::BuildHasherDefault::new()) }) };
+    static RESOLVED: std::cell::RefCell<Resolved> = const { std::cell::RefCell::new(Resolved { found: std::collections::HashMap::with_hasher(rustc_hash::FxBuildHasher) }) };
 }
 
 /// Forgets what `resolve` found: the modules of the parse under way are replaced or change.

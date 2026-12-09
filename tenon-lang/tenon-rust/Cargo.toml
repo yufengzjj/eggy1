@@ -15,3 +15,4 @@ test = false
 
 [dependencies]
 tenon-lang = { path = "..", default-features = false }
+rustc-hash = "2.1.1"

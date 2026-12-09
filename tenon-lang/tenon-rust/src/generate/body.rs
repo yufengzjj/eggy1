@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::fmt::Write;
 use tenon_lang::Carrier;
 use tenon_lang::ir::*;
@@ -19,23 +19,23 @@ pub(super) struct Fc<'f> {
     pub(super) used_cx: bool,
     pub(super) closure_depth: u32,
     pub(super) declared: Declared,
-    pub(super) inline_tail: HashMap<LocalId, &'f Closure>,
+    pub(super) inline_tail: FxHashMap<LocalId, &'f Closure>,
     /// The function values applied where they are made, written in place.
-    pub(super) inline_apply: HashMap<LocalId, &'f Closure>,
+    pub(super) inline_apply: FxHashMap<LocalId, &'f Closure>,
     /// The scope guards opened in the body of the function since its loop started.
     pub(super) guards: Vec<String>,
     fresh: u32,
     pub(super) moves: Vec<LocalId>,
-    pub(super) uses: HashMap<LocalId, u32>,
+    pub(super) uses: FxHashMap<LocalId, u32>,
     /// Every closure of the function by the local it is bound to.
-    pub(super) all: HashMap<LocalId, &'f Closure>,
+    pub(super) all: FxHashMap<LocalId, &'f Closure>,
     /// The code written so far in the run under way has bound a local variable, so a function
     /// argument written there is not bare (`IdRule::IfBare`).
     pub(super) bound_var: bool,
     /// `bound_var` where each closure of a step was made, by its address.
-    pub(super) made_at: HashMap<usize, bool>,
+    pub(super) made_at: FxHashMap<usize, bool>,
     /// What the function of each frozen closure takes of the run, by the local it is bound to.
-    pub(super) envs: HashMap<LocalId, Vec<Env>>,
+    pub(super) envs: FxHashMap<LocalId, Vec<Env>>,
 }
 
 /// The locals declared in the Rust blocks open, innermost last.
@@ -129,16 +129,16 @@ impl<'f> Fc<'f> {
             used_cx: false,
             closure_depth: 0,
             declared: Declared::new(f.locals.len()),
-            inline_tail: HashMap::new(),
-            inline_apply: HashMap::new(),
+            inline_tail: FxHashMap::default(),
+            inline_apply: FxHashMap::default(),
             guards: Vec::new(),
             fresh: 0,
             moves: Vec::new(),
-            uses: HashMap::new(),
-            all: HashMap::new(),
+            uses: FxHashMap::default(),
+            all: FxHashMap::default(),
             bound_var: false,
-            made_at: HashMap::new(),
-            envs: HashMap::new(),
+            made_at: FxHashMap::default(),
+            envs: FxHashMap::default(),
         };
         let mut lets = Vec::new();
         walk_closures(&f.body, &mut lets);
@@ -154,8 +154,8 @@ impl<'f> Fc<'f> {
         if tenon_lang::rt::stack_low() {
             return tenon_lang::rt::on_new_stack(|| self.closures(b));
         }
-        let mut uses: HashMap<LocalId, Vec<Use>> = HashMap::new();
-        let mut inner: HashMap<LocalId, Vec<LocalId>> = HashMap::new();
+        let mut uses: FxHashMap<LocalId, Vec<Use>> = FxHashMap::default();
+        let mut inner: FxHashMap<LocalId, Vec<LocalId>> = FxHashMap::default();
         collect_uses(b, &mut uses, &mut inner);
         let mut lets: Vec<(LocalId, &'f Closure)> = Vec::new();
         walk_closures(b, &mut lets);

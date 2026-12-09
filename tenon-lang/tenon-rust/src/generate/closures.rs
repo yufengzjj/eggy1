@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use rustc_hash::FxHashSet;
 use std::fmt::Write;
 use tenon_lang::ir::*;
 use super::{R, Gen, Repr};
@@ -149,7 +149,7 @@ impl<'f> Fc<'f> {
         let mut ls = self.free_locals(&c.body, &c.params);
         let free = ls.len();
         bound_in(&c.body, &mut ls);
-        let mut seen: HashSet<LocalId> = c.params.iter().copied().chain(c.handed).collect();
+        let mut seen: FxHashSet<LocalId> = c.params.iter().copied().chain(c.handed).collect();
         let mut env = Vec::new();
         for (k, l) in ls.into_iter().enumerate() {
             if !self.declared.any(l) || !seen.insert(l) {
@@ -449,7 +449,7 @@ impl<'f> Fc<'f> {
     /// Takes out of the declared locals those the body of the function value `c` binds before
     /// reading them: each call binds its own, never a variable of the run that made it.
     fn hide_own(&mut self, c: &Closure) -> Vec<(LocalId, Vec<usize>)> {
-        let free: HashSet<LocalId> = self.free_locals(&c.body, &c.params).into_iter().collect();
+        let free: FxHashSet<LocalId> = self.free_locals(&c.body, &c.params).into_iter().collect();
         let mut own = Vec::new();
         bound_in(&c.body, &mut own);
         own.into_iter().filter(|l| !free.contains(l)).map(|l| (l, self.declared.hide(l))).filter(|(_, ks)| !ks.is_empty()).collect()

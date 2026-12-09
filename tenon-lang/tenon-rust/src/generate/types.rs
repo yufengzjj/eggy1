@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::fmt::Write;
 use tenon_lang::{Carrier, Sym};
 use tenon_lang::ir::*;
@@ -9,15 +9,15 @@ use super::{R, Gen};
 #[derive(Default)]
 pub(super) struct Types {
     nodes: Vec<Node>,
-    ids: HashMap<Key, usize>,
+    ids: FxHashMap<Key, usize>,
     /// The node of each type whose parts are shared, by the place of those parts and the type
     /// it is kept with; none for a type holding a recursive sum.
-    of: HashMap<Place, (Ty, Option<usize>)>,
+    of: FxHashMap<Place, (Ty, Option<usize>)>,
     /// The Rust type of each node and the depth of the type arguments it writes.
     text: Vec<Option<Text>>,
     has_fn: Vec<Option<bool>>,
     /// The name of each type written by a `type` item, by the text it names.
-    aliases: HashMap<String, String>,
+    aliases: FxHashMap<String, String>,
 }
 
 /// The place of the shared parts of a type, and its kind.
@@ -594,7 +594,7 @@ impl Shapes {
     /// and kids, found after their kids.
     fn minimize(&mut self) {
         if let Some(order) = self.after_kids() {
-            let mut ids: HashMap<(String, Vec<usize>), usize> = HashMap::new();
+            let mut ids: FxHashMap<(String, Vec<usize>), usize> = FxHashMap::default();
             let mut class = vec![0; self.nodes.len()];
             for n in order {
                 let sig = (self.label(n), self.kids(n).iter().map(|k| class[*k]).collect());
@@ -604,20 +604,20 @@ impl Shapes {
             self.class = class;
             return;
         }
-        let mut ids: HashMap<String, usize> = HashMap::new();
+        let mut ids: FxHashMap<String, usize> = FxHashMap::default();
         self.class = (0..self.nodes.len()).map(|n| {
             let l = self.label(n);
             let k = ids.len();
             *ids.entry(l).or_insert(k)
         }).collect();
         loop {
-            let mut ids: HashMap<(usize, Vec<usize>), usize> = HashMap::new();
+            let mut ids: FxHashMap<(usize, Vec<usize>), usize> = FxHashMap::default();
             let next: Vec<usize> = (0..self.nodes.len()).map(|n| {
                 let sig = (self.class[n], self.kids(n).iter().map(|k| self.class[*k]).collect());
                 let k = ids.len();
                 *ids.entry(sig).or_insert(k)
             }).collect();
-            let done = ids.len() == self.class.iter().collect::<HashSet<_>>().len();
+            let done = ids.len() == self.class.iter().collect::<FxHashSet<_>>().len();
             self.class = next;
             if done {
                 return;
@@ -661,13 +661,13 @@ impl Shapes {
 
     /// A text that names the type of node `n`: the same for nodes of the same type.
     fn key(&self, n: usize) -> String {
-        let mut seen: HashMap<usize, usize> = HashMap::new();
+        let mut seen: FxHashMap<usize, usize> = FxHashMap::default();
         let mut out = String::new();
         self.key_into(n, &mut seen, &mut out);
         out
     }
 
-    fn key_into(&self, n: usize, seen: &mut HashMap<usize, usize>, out: &mut String) {
+    fn key_into(&self, n: usize, seen: &mut FxHashMap<usize, usize>, out: &mut String) {
         if tenon_lang::rt::stack_low() {
             return tenon_lang::rt::on_new_stack(|| self.key_into(n, seen, out));
         }
@@ -694,11 +694,11 @@ fn is_opt(tags: &[(Sym, Option<usize>)]) -> bool {
 
 /// Whether the head of an implementation, in its letters, matches `t`.
 pub(super) fn head_matches(head: &Ty, t: &Ty) -> bool {
-    let mut vars: HashMap<u32, Ty> = HashMap::new();
+    let mut vars: FxHashMap<u32, Ty> = FxHashMap::default();
     matches_ty(head, t, &mut vars)
 }
 
-pub(super) fn matches_ty(p: &Ty, t: &Ty, vars: &mut HashMap<u32, Ty>) -> bool {
+pub(super) fn matches_ty(p: &Ty, t: &Ty, vars: &mut FxHashMap<u32, Ty>) -> bool {
     if tenon_lang::rt::stack_low() {
         return tenon_lang::rt::on_new_stack(|| matches_ty(p, t, vars));
     }

@@ -57,7 +57,7 @@ pub struct Parsed {
 /// way, which it records where it is new.
 pub(crate) fn literal_id(text: &str, callee: Full, ty: &Ty) -> usize {
     use std::hash::BuildHasher;
-    let key = std::hash::BuildHasherDefault::<crate::hash::FastHasher>::default().hash_one((callee, text));
+    let key = rustc_hash::FxBuildHasher.hash_one((callee, text));
     crate::parse::names::parsed_mut(|p| {
         let at = p.literal_at.get(&key).and_then(|is| is.iter().copied().find(|&i| *p.literals[i].text == *text && p.literals[i].callee == callee && p.literals[i].ty == *ty));
         match at {

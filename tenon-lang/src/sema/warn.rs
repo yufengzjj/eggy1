@@ -86,7 +86,7 @@ impl Compiled {
         self.seq_warnings(&all[..tops], &mut out);
         self.def_warnings(&all[tops..], &globals, &mut out);
         let unread = self.unread_globals();
-        let skip: std::collections::HashSet<&str> = unread.iter().map(String::as_str).collect();
+        let skip: rustc_hash::FxHashSet<&str> = unread.iter().map(String::as_str).collect();
         let globals = spelled_all(&globals);
         let known = |n: &str| {
             let r = Spelled::of(n);
@@ -106,7 +106,7 @@ impl Compiled {
         }
         let mut text: Vec<String> = self.program.iter().map(|t| if let Pipe::Bind(Slot::Global(_), v, _) = &*t.pipe { show(v) } else { show(&t.pipe) }).collect();
         text.extend(self.defs.iter().map(|d| show_def(d)));
-        let words: std::collections::HashSet<&str> = text.iter().flat_map(|t| t.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.'))).collect();
+        let words: rustc_hash::FxHashSet<&str> = text.iter().flat_map(|t| t.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.'))).collect();
         defined.into_iter().map(|i| var(i).shown()).filter(|n| !words.contains(n.as_str())).collect()
     }
 }

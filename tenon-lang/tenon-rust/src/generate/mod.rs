@@ -17,7 +17,7 @@ mod dicts;
 mod types;
 mod uses;
 
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::fmt::Write;
 use tenon_lang::{Carrier, Full};
 use tenon_lang::ir::*;
@@ -50,23 +50,23 @@ const PIECE: char = '\u{3}';
 struct Gen<'p> {
     p: &'p Program,
     enums: Vec<String>,
-    enum_keys: HashMap<String, usize>,
+    enum_keys: FxHashMap<String, usize>,
     /// The Rust type of each type, and the parameter and result types of each function type.
-    rtys: HashMap<Ty, String>,
-    fn_rtys: HashMap<Ty, (String, String)>,
-    dicts: HashMap<(Dm, String), String>,
+    rtys: FxHashMap<Ty, String>,
+    fn_rtys: FxHashMap<Ty, (String, String)>,
+    dicts: FxHashMap<(Dm, String), String>,
     dict_queue: Vec<(Dm, Ty, String)>,
     dict_out: String,
     /// The type of the dictionary of each trait and Rust type a host function is given, and the
     /// type of a value with it (`tenon_lang::Apply`) and its result.
-    dict_types: HashMap<(Full, String), String>,
-    apply_types: HashMap<(Full, String), (String, String)>,
+    dict_types: FxHashMap<(Full, String), String>,
+    apply_types: FxHashMap<(Full, String), (String, String)>,
     takes_cx: Vec<bool>,
     /// For each function, the functions taking function parameters that it calls and that call it
     /// back, itself included where it calls itself: a function argument whose Rust type is made
     /// from the caller's type parameters is passed to them as `&dyn rt::Func`, so the instances
     /// rustc makes stay finitely many.
-    cycles: Vec<HashSet<FnId>>,
+    cycles: Vec<FxHashSet<FnId>>,
     pieces: Vec<String>,
     types: Types,
     /// The source texts the names of closures are parts of, each emitted once as `S{k}`: where
@@ -109,14 +109,14 @@ impl<'p> Gen<'p> {
         Gen {
             p,
             enums: Vec::new(),
-            enum_keys: HashMap::new(),
-            rtys: HashMap::new(),
-            fn_rtys: HashMap::new(),
-            dicts: HashMap::new(),
+            enum_keys: FxHashMap::default(),
+            rtys: FxHashMap::default(),
+            fn_rtys: FxHashMap::default(),
+            dicts: FxHashMap::default(),
             dict_queue: Vec::new(),
             dict_out: String::new(),
-            dict_types: HashMap::new(),
-            apply_types: HashMap::new(),
+            dict_types: FxHashMap::default(),
+            apply_types: FxHashMap::default(),
             takes_cx: vec![false; p.fns.len()],
             cycles: cycles(p),
             pieces: Vec::new(),

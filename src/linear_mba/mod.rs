@@ -347,7 +347,7 @@ pub(crate) fn leaves(t: &T, w: &Ctx, out: &mut Vec<T>) {
 /// A hash of `t` for tables whose results do not depend on its value.
 fn fast_hash(t: &T) -> u64 {
     use std::hash::BuildHasher;
-    std::hash::BuildHasherDefault::<crate::eval::FastHasher>::default().hash_one(t)
+    rustc_hash::FxBuildHasher.hash_one(t)
 }
 
 fn term_hash(t: &T) -> u64 {

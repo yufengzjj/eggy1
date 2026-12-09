@@ -121,7 +121,7 @@ impl Program {
         let overlaps = || crate::sema::overlap::check(&passes.defs);
         parsing(&mut passes.globals.clone(), overlaps).map_err(Error::new)?;
         parsing(&mut passes.globals.clone(), || crate::types::sums::check_defaults(&passes.defs)).map_err(Error::new)?;
-        let used: std::collections::HashSet<&str> = lets.used.iter().flat_map(|n| [n.as_str(), split(n).1]).collect();
+        let used: rustc_hash::FxHashSet<&str> = lets.used.iter().flat_map(|n| [n.as_str(), split(n).1]).collect();
         let unused = lets.defined.iter().filter(|(head, _)| !head.split(' ').next().is_some_and(|h| used.contains(h)));
         let mut notes: Vec<String> = unused
             .map(|(n, k)| match k {

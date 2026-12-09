@@ -520,6 +520,7 @@ version = "0.1.1"
 dependencies = [
  "clap",
  "egglog-experimental",
+ "rustc-hash",
  "tenon-lang",
  "tenon-rust",
 ]
@@ -1494,6 +1495,7 @@ dependencies = [
 name = "tenon-lang"
 version = "0.1.0"
 dependencies = [
+ "rustc-hash",
  "rustyline",
  "stacker",
  "tenon-lang",
@@ -1511,6 +1513,7 @@ dependencies = [
 name = "tenon-rust"
 version = "0.1.0"
 dependencies = [
+ "rustc-hash",
  "tenon-lang",
 ]
 

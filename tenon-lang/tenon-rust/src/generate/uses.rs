@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap, FxHashSet};
 use tenon_lang::ir::walk::{self, atoms};
 use tenon_lang::ir::*;
 use super::calls::declared;
@@ -19,9 +19,9 @@ pub(super) enum Use {
 /// How `b` uses each local; in a closure's body, a local bound outside it is a value read there,
 /// but a by-reference closure's call of another stays a call, the closures it calls so recorded
 /// in `inner`.
-pub(super) fn collect_uses(b: &Block, out: &mut HashMap<LocalId, Vec<Use>>, inner: &mut HashMap<LocalId, Vec<LocalId>>) {
-    let mut w = UseWalk { at: 0, bound: HashMap::new(), out, inner };
-    let mut here = HashMap::new();
+pub(super) fn collect_uses(b: &Block, out: &mut FxHashMap<LocalId, Vec<Use>>, inner: &mut FxHashMap<LocalId, Vec<LocalId>>) {
+    let mut w = UseWalk { at: 0, bound: FxHashMap::default(), out, inner };
+    let mut here = FxHashMap::default();
     w.block(b, &mut here);
     for (l, us) in here {
         w.out.entry(l).or_default().extend(us);
@@ -33,9 +33,9 @@ pub(super) fn collect_uses(b: &Block, out: &mut HashMap<LocalId, Vec<Use>>, inne
 /// a local a closure binds are final there, the others go on to the closure around it.
 struct UseWalk<'a> {
     at: u32,
-    bound: HashMap<LocalId, u32>,
-    out: &'a mut HashMap<LocalId, Vec<Use>>,
-    inner: &'a mut HashMap<LocalId, Vec<LocalId>>,
+    bound: FxHashMap<LocalId, u32>,
+    out: &'a mut FxHashMap<LocalId, Vec<Use>>,
+    inner: &'a mut FxHashMap<LocalId, Vec<LocalId>>,
 }
 
 impl UseWalk<'_> {
@@ -44,11 +44,11 @@ impl UseWalk<'_> {
         self.bound.insert(l, self.at);
     }
 
-    fn block(&mut self, b: &Block, here: &mut HashMap<LocalId, Vec<Use>>) {
+    fn block(&mut self, b: &Block, here: &mut FxHashMap<LocalId, Vec<Use>>) {
         if tenon_lang::rt::stack_low() {
             return tenon_lang::rt::on_new_stack(|| self.block(b, here));
         }
-        let add = |a: &Atom, u: Use, here: &mut HashMap<LocalId, Vec<Use>>| {
+        let add = |a: &Atom, u: Use, here: &mut FxHashMap<LocalId, Vec<Use>>| {
             if let Atom::Local(l) = a {
                 here.entry(*l).or_default().push(u);
             }
@@ -84,7 +84,7 @@ impl UseWalk<'_> {
                             add(&Atom::Local(*o), Use::Other, here);
                         }
                         let start = self.at;
-                        let mut more = HashMap::new();
+                        let mut more = FxHashMap::default();
                         self.block(&c.body, &mut more);
                         for (l, us) in more {
                             if self.bound.get(&l).is_some_and(|b| *b > start) {
@@ -155,7 +155,7 @@ pub(super) fn walk_closures<'f>(b: &'f Block, out: &mut Vec<(LocalId, &'f Closur
 }
 
 /// How many times statement `s` reads each local itself.
-pub(super) fn count_atoms(s: &Stmt, out: &mut HashMap<LocalId, u32>) {
+pub(super) fn count_atoms(s: &Stmt, out: &mut FxHashMap<LocalId, u32>) {
     let mut add = |a: &Atom| {
         if let Atom::Local(l) = a {
             *out.entry(*l).or_default() += 1;
@@ -168,13 +168,13 @@ pub(super) fn count_atoms(s: &Stmt, out: &mut HashMap<LocalId, u32>) {
 }
 
 /// `Gen::cycles` of the program `p`.
-pub(super) fn cycles(p: &Program) -> Vec<HashSet<FnId>> {
+pub(super) fn cycles(p: &Program) -> Vec<FxHashSet<FnId>> {
     let generic = |f: &FnDef| f.params.iter().any(|q| q.kind == ParamKind::Fn);
-    let calls: Vec<HashSet<FnId>> = p
+    let calls: Vec<FxHashSet<FnId>> = p
         .fns
         .iter()
         .map(|f| {
-            let mut out = HashSet::new();
+            let mut out = FxHashSet::default();
             if generic(f) {
                 calls_in(&f.body, &mut out);
                 out.retain(|&h| generic(p.function(h)));
@@ -182,9 +182,9 @@ pub(super) fn cycles(p: &Program) -> Vec<HashSet<FnId>> {
             out
         })
         .collect();
-    let reach: Vec<HashSet<FnId>> = (0..calls.len())
+    let reach: Vec<FxHashSet<FnId>> = (0..calls.len())
         .map(|i| {
-            let mut seen = HashSet::new();
+            let mut seen = FxHashSet::default();
             let mut todo: Vec<FnId> = calls[i].iter().copied().collect();
             while let Some(h) = todo.pop() {
                 if seen.insert(h) {
@@ -198,7 +198,7 @@ pub(super) fn cycles(p: &Program) -> Vec<HashSet<FnId>> {
 }
 
 /// The functions `b` calls, inside its blocks too, self tail calls left out.
-fn calls_in(b: &Block, out: &mut HashSet<FnId>) {
+fn calls_in(b: &Block, out: &mut FxHashSet<FnId>) {
     if tenon_lang::rt::stack_low() {
         return tenon_lang::rt::on_new_stack(|| calls_in(b, out));
     }

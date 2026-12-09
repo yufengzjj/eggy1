@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::fmt::Write;
 use tenon_lang::Full;
 use tenon_lang::ir::*;
@@ -148,7 +148,7 @@ impl<'p> Gen<'p> {
         if let Some(MethodImpl::Extern(full)) = first {
             let path = host_path(full)?;
             let decl = extern_decl(full).ok_or_else(|| format!("the method {full} without a declaration"))?;
-            let mut vars = HashMap::new();
+            let mut vars = FxHashMap::default();
             matches_ty(&head, t, &mut vars);
             let mut args = Vec::new();
             for (v, w) in &decl.wheres {
