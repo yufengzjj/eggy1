@@ -199,21 +199,33 @@ impl PartialEq for FnVars {
     }
 }
 
-/// The names in scope while an item is read: what reading an argument starts from and leaves.
+/// The names in scope while an item is read, which reading an argument starts from: the value
+/// and function variables by how many there are and the number of the last one pushed
+/// (`Elab::value_ids`), since they are only pushed and cut back.
 #[derive(Clone)]
 struct Scope {
     params: Vec<ParamUse>,
-    values: crate::hash::ListSet<Sym>,
-    fns: FnVars,
+    values: (usize, u64),
+    fns: (usize, u64),
+    holes: Vec<Sym>,
+}
+
+/// What reading an item added to the scope it started from: the parameters and holes as they
+/// are after it, and the value and function variables pushed, with their numbers.
+#[derive(Clone)]
+struct Added {
+    params: Vec<ParamUse>,
+    values: Vec<(Sym, u64)>,
+    fns: Vec<((Sym, Ty), u64)>,
     holes: Vec<Sym>,
 }
 
 /// An argument read (`Elab::open_arg`), or the steps after a call of the group read with the
-/// previous step's output (`Elab::stages_on`): the scope it started from and the one it left, the
-/// names it added to `used` (once each) and to `dropped`, and what it read.
+/// previous step's output (`Elab::stages_on`): the scope it started from and what it added to
+/// it, the names it added to `used` (once each) and to `dropped`, and what it read.
 struct ArgRead {
     from: Scope,
-    to: Scope,
+    to: Added,
     used: Vec<Sym>,
     dropped: Vec<Sym>,
     read: Result<Pipe, String>,
@@ -317,6 +329,11 @@ pub(crate) struct Elab<'a> {
     /// read again from the same scope (the reading of the call before them), they are the same
     /// node.
     rests_read: crate::hash::FastMap<RestKey, Vec<ArgRead>>,
+    /// A number for each of the last `value_ids.len()` of `values` and `fn_ids.len()` of `fns`,
+    /// from `pushes`: those this reading pushed, which a reading of an item cuts back.
+    value_ids: Vec<u64>,
+    fn_ids: Vec<u64>,
+    pushes: u64,
 }
 
 /// The local variables the top-level statements of a program bound so far, which the later
@@ -380,6 +397,9 @@ impl<'a> Elab<'a> {
             kinds: Default::default(),
             args_read: Default::default(),
             rests_read: Default::default(),
+            value_ids: Vec::new(),
+            fn_ids: Vec::new(),
+            pushes: 0,
         }
     }
 
@@ -882,7 +902,7 @@ impl<'a> Elab<'a> {
         {
             return Err(replaced_kind(&n, &Holds::Fn(was.clone(), Cell::new()).what(), &Holds::Fn(ty, Cell::new()).what()));
         }
-        self.fns.push((n, ty.clone()));
+        self.push_fn((n, ty.clone()));
         Ok(Pipe::Bind(Slot::Local(n.into(), Holds::Fn(ty, Cell::new())), f.into(), Cell::new()))
     }
 
@@ -893,7 +913,7 @@ impl<'a> Elab<'a> {
         }
         self.local_name(n)?;
         if !self.value_var(n) {
-            self.values.push(n);
+            self.push_value(n);
         }
         Ok(Pipe::Bind(Slot::Local(n.into(), Holds::Value), p.into(), Default::default()))
     }
@@ -1059,7 +1079,7 @@ impl<'a> Elab<'a> {
         let left: Vec<Sym> = self.dropped.drain(mark..).collect();
         for n in left {
             if !self.value_var(n) && self.param(n).is_none() {
-                self.values.push(n);
+                self.push_value(n);
             }
         }
         Ok(p)
@@ -1557,7 +1577,7 @@ impl<'a> Elab<'a> {
         read
     }
 
-    /// `read` from the scope now, with what it adds to `used` and `dropped` and the scope it leaves.
+    /// `read` from the scope now, with what it adds to `used` and `dropped` and to the scope.
     fn noted(&mut self, read: impl FnOnce(&mut Self) -> Result<Pipe, String>) -> ArgRead {
         let from = self.scope();
         let (used, dropped) = (self.used.len(), self.dropped.len());
@@ -1565,27 +1585,68 @@ impl<'a> Elab<'a> {
         let mut seen = rustc_hash::FxHashSet::default();
         let added: Vec<Sym> = self.used.drain(used..).filter(|n| seen.insert(*n)).collect();
         self.used.extend_from_slice(&added);
-        ArgRead { from, to: self.scope(), used: added, dropped: self.dropped[dropped..].to_vec(), read }
+        ArgRead { to: self.added(&from), from, used: added, dropped: self.dropped[dropped..].to_vec(), read }
     }
 
-    /// What an `ArgRead` read, taken again: its scope after, what it added, what it read.
-    fn read_again(&mut self, (to, used, dropped, read): (Scope, Vec<Sym>, Vec<Sym>, Result<Pipe, String>)) -> Result<Pipe, String> {
+    /// What an `ArgRead` read, taken again from the scope it started from: what it added, what
+    /// it read.
+    fn read_again(&mut self, (to, used, dropped, read): (Added, Vec<Sym>, Vec<Sym>, Result<Pipe, String>)) -> Result<Pipe, String> {
         self.used.extend_from_slice(&used);
         self.dropped.extend_from_slice(&dropped);
-        self.set_scope(to);
+        (self.params, self.holes) = (to.params, to.holes);
+        for (n, id) in to.values {
+            self.values.push(n);
+            self.value_ids.push(id);
+        }
+        for (f, id) in to.fns {
+            self.fns.push(f);
+            self.fn_ids.push(id);
+        }
         read
     }
 
     fn scope(&self) -> Scope {
-        Scope { params: self.params.clone(), values: self.values.clone(), fns: self.fns.clone(), holes: self.holes.clone() }
+        Scope { params: self.params.clone(), values: self.marks().0, fns: self.marks().1, holes: self.holes.clone() }
+    }
+
+    /// How many value and function variables there are and the number of the last of each.
+    fn marks(&self) -> ((usize, u64), (usize, u64)) {
+        let last = |ids: &[u64]| ids.last().copied().unwrap_or(0);
+        ((self.values.len(), last(&self.value_ids)), (self.fns.len(), last(&self.fn_ids)))
     }
 
     fn in_scope(&self, s: &Scope) -> bool {
-        s.params == self.params && s.values == self.values && s.fns == self.fns && s.holes == self.holes
+        (s.values, s.fns) == self.marks() && s.params == self.params && s.holes == self.holes
     }
 
-    fn set_scope(&mut self, s: Scope) {
-        (self.params, self.values, self.fns, self.holes) = (s.params, s.values, s.fns, s.holes);
+    /// What was added to the scope since `from`, which it holds as its start.
+    fn added(&self, from: &Scope) -> Added {
+        let ids = |n: usize, ids: &[u64], from: usize| ids[ids.len() - (n - from)..].to_vec();
+        let values = self.values.as_slice()[from.values.0..].iter().copied().zip(ids(self.values.len(), &self.value_ids, from.values.0)).collect();
+        let fns = self.fns.iter().skip(from.fns.0).cloned().zip(ids(self.fns.len(), &self.fn_ids, from.fns.0)).collect();
+        Added { params: self.params.clone(), values, fns, holes: self.holes.clone() }
+    }
+
+    fn push_value(&mut self, n: Sym) {
+        self.pushes += 1;
+        self.values.push(n);
+        self.value_ids.push(self.pushes);
+    }
+
+    fn push_fn(&mut self, f: (Sym, Ty)) {
+        self.pushes += 1;
+        self.fns.push(f);
+        self.fn_ids.push(self.pushes);
+    }
+
+    /// The value and function variables cut back to the first `values` and `fns`, at least as
+    /// many as there were before this reading pushed any.
+    fn cut(&mut self, values: usize, fns: usize) {
+        let keep = |ids: &mut Vec<u64>, n: usize, to: usize| ids.truncate(ids.len() - (n - to));
+        keep(&mut self.value_ids, self.values.len(), values);
+        keep(&mut self.fn_ids, self.fns.len(), fns);
+        self.values.truncate(values);
+        self.fns.truncate(fns);
     }
 
     fn open_arg_read(&mut self, x: &Syn, has_previous: bool, ty: &Ty) -> Result<Pipe, String> {
@@ -1650,26 +1711,30 @@ impl<'a> Elab<'a> {
     /// reading read gives them alike, as the check of the one picked tells the rest. An error
     /// where no reading reads.
     pub(crate) fn readings(&mut self, on: On, n: usize, read: &mut dyn FnMut(&mut Self, usize) -> Result<Pipe, String>) -> Result<Pipe, String> {
-        let (params, values, fns, holes) = (self.params.clone(), self.values.clone(), self.fns.clone(), self.holes.clone());
+        let from = self.scope();
+        let (params, holes) = (self.params.clone(), self.holes.clone());
         let (has_previous, top, open_args) = (self.has_previous, self.top, self.open_args);
         let mark = self.dropped.len();
         let mut dropped = Vec::new();
         let mut out = Vec::with_capacity(n);
         let mut read_by = Vec::new();
         for k in 0..n {
-            (self.params, self.values, self.fns, self.holes) = (params.clone(), values.clone(), fns.clone(), holes.clone());
+            self.cut(from.values.0, from.fns.0);
+            (self.params, self.holes) = (params.clone(), holes.clone());
             (self.has_previous, self.top, self.open_args) = (has_previous, top, open_args);
             let r = read(self, k);
             let left = self.dropped.drain(mark..);
             if r.is_ok() {
                 dropped.extend(left);
-                read_by.push((std::mem::take(&mut self.params), std::mem::take(&mut self.values), std::mem::take(&mut self.fns), std::mem::take(&mut self.holes)));
+                let added = self.added(&from);
+                read_by.push((added.params, added.values, added.fns, added.holes));
             }
             out.push(r);
         }
         self.dropped.extend(dropped);
         (self.has_previous, self.top, self.open_args) = (has_previous, top, open_args);
-        (self.params, self.values, self.fns, self.holes) = (params, values, fns, holes);
+        self.cut(from.values.0, from.fns.0);
+        (self.params, self.holes) = (params, holes);
         if read_by.is_empty() {
             return Err(out.swap_remove(0).expect_err("an error"));
         }
@@ -1682,14 +1747,14 @@ impl<'a> Elab<'a> {
             u.uses = read_by.iter().map(|r| r.0[i].uses).max().unwrap_or(u.uses);
         }
         for (_, vs, fs, hs) in read_by {
-            for v in vs {
+            for (v, _) in vs {
                 if !self.values.has(&v) {
-                    self.values.push(v);
+                    self.push_value(v);
                 }
             }
-            for f in fs {
+            for (f, _) in fs {
                 if self.fns.latest(f.0, usize::MAX).is_none() {
-                    self.fns.push(f);
+                    self.push_fn(f);
                 }
             }
             for h in hs {
