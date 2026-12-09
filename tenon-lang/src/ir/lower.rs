@@ -366,6 +366,8 @@ impl Compiled {
                 let made = lw.with_insts(|m, lw| m.make_main(lw, &main));
                 lw.st.main = Some(main);
                 lw.st.main_inst = Some(made?);
+                #[cfg(debug_assertions)]
+                lw.lint_made(lw.st.main_inst.as_ref().expect("the top level made"), None, true);
             }
             Ok(k(lw.st.main_inst.as_ref().expect("the top level made"), lw.st.main.as_ref().expect("the top level lowered"), &lw.st))
         })
@@ -381,7 +383,13 @@ impl Compiled {
     /// so far.
     pub(crate) fn with_instance<T>(&self, id: InstId, k: impl FnOnce(&FnDef, &FnDef, &State) -> T) -> Result<T, Error> {
         self.with_lowering(|lw| {
+            #[cfg(debug_assertions)]
+            let new = lw.st.insts.get(id).is_none();
             lw.with_insts(|m, lw| m.make(lw, id))?;
+            #[cfg(debug_assertions)]
+            if new {
+                lw.lint_made(lw.st.insts.get(id).expect("an instance made"), Some(id), false);
+            }
             let (f, _) = lw.st.insts.key(id).expect("an instance reserved");
             Ok(k(lw.st.insts.get(id).expect("an instance made"), lw.poly(f), &lw.st))
         })
@@ -432,6 +440,60 @@ impl Compiled {
     }
 }
 
+#[cfg(debug_assertions)]
+impl Lowering<'_> {
+    /// Checks `f`, an instance (`me`) or a top level just made, panicking on what `lint` finds.
+    fn lint_made(&self, f: &FnDef, me: Option<InstId>, top: bool) {
+        if let Err(e) = super::lint::function(self, f, me, top) {
+            panic!("ir lint: {} {}: {e}", me.map_or("main".to_string(), |i| format!("f{i}")), f.name);
+        }
+    }
+}
+
+#[cfg(debug_assertions)]
+impl super::lint::Env for Lowering<'_> {
+    fn stage(&self) -> Stage {
+        Stage::Mono
+    }
+
+    fn global(&self, g: GlobalId) -> Option<&Global> {
+        self.st.globals.get(g as usize)
+    }
+
+    fn literal_ty(&self, i: LitId) -> Option<Ty> {
+        self.c.globals.literals.get(i as usize).map(|l| l.ty.clone())
+    }
+
+    fn implementation(&self, i: ImplId) -> Option<&ImplInfo> {
+        self.st.impls.get(i as usize)
+    }
+
+    /// The signature of the instance `f`: its function's as lowered, else as its definition
+    /// declares, its types put in place.
+    fn callee(&self, f: FnId) -> Option<super::lint::FnSig> {
+        let (g, key) = self.st.insts.key(f)?;
+        let d = &self.st.named[g as usize].0;
+        let poly = match &self.st.fns[g as usize] {
+            Some(fd) => super::lint::FnSig::of(fd),
+            None => super::lint::FnSig {
+                name: self.st.named[g as usize].1,
+                params: d.params.iter().map(|p| p.ty.clone()).collect(),
+                input: Some(d.in_ty().clone()).filter(|t| *t != Ty::Nothing),
+                result: if d.sig.gives_nothing() { Ty::Nothing } else { d.sig.result.clone() },
+                vars: d.sig.vars(),
+                dicts: d.wheres.get().len(),
+            },
+        };
+        let vars = poly.vars;
+        let ty = |t: &Ty| t.map_vars(&mut |k| if k < vars { key.0.get(k as usize).cloned().unwrap_or(Ty::Nothing) } else { Ty::Nothing });
+        Some(super::lint::FnSig { name: poly.name, params: poly.params.iter().map(ty).collect(), input: poly.input.as_ref().map(ty), result: ty(&poly.result), vars: 0, dicts: 0 })
+    }
+
+    fn same_function(&self, a: FnId, b: FnId) -> bool {
+        self.st.insts.key(a).map(|k| k.0) == self.st.insts.key(b).map(|k| k.0)
+    }
+}
+
 impl<'c> Lowering<'c> {
     /// The program of the top level, the functions of `exports` and every function they may
     /// call.
@@ -474,9 +536,11 @@ impl<'c> Lowering<'c> {
         Ok(value)
     }
 
-    /// `k` on `fd` made monomorphic, then on `fd`, and the state.
+    /// `k` on `fd`, a top level, made monomorphic, then on `fd`, and the state.
     fn with_made<T>(&mut self, fd: &FnDef, k: impl FnOnce(&FnDef, &FnDef, &State) -> T) -> R<T> {
         let made = self.with_insts(|m, lw| m.make_main(lw, fd))?;
+        #[cfg(debug_assertions)]
+        self.lint_made(&made, None, true);
         Ok(k(&made, fd, &self.st))
     }
 

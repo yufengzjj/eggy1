@@ -14,10 +14,70 @@ pub fn lint(p: &Program) -> Result<(), Error> {
         implementation(p, m).map_err(|e| Error::new(format!("ir lint: i{i} ({} {}): {e}", m.tr, super::dump::ty_text(&m.head))))?;
     }
     for (i, f) in p.fns.iter().enumerate() {
-        Lint::new(p, f, Some(i as FnId)).function().map_err(|e| Error::new(format!("ir lint: f{i} {}: {e}", f.name)))?;
+        function(p, f, Some(i as FnId), false).map_err(|e| Error::new(format!("ir lint: f{i} {}: {e}", f.name)))?;
     }
-    Lint::new(p, &p.main, None).function().map_err(|e| Error::new(format!("ir lint: main: {e}")))?;
+    function(p, &p.main, None, true).map_err(|e| Error::new(format!("ir lint: main: {e}")))?;
     Ok(())
+}
+
+/// Checks the function `f`, numbered `me` (none for a top level), as the stage of `env`
+/// requires; `top` where it may define global variables.
+pub(crate) fn function(env: &dyn Env, f: &FnDef, me: Option<FnId>, top: bool) -> Result<(), String> {
+    Lint::new(env, f, me, top).function()
+}
+
+/// What a function is checked against: the stage, the globals, literals and implementations of
+/// its program, and the signatures of the functions it calls.
+pub(crate) trait Env {
+    fn stage(&self) -> Stage;
+    fn global(&self, g: GlobalId) -> Option<&Global>;
+    fn literal_ty(&self, i: LitId) -> Option<Ty>;
+    fn implementation(&self, i: ImplId) -> Option<&ImplInfo>;
+    fn callee(&self, f: FnId) -> Option<FnSig>;
+    /// Whether `a` and `b` are made of the same function.
+    fn same_function(&self, a: FnId, b: FnId) -> bool;
+}
+
+/// What a call of a function is checked against.
+pub(crate) struct FnSig {
+    pub(crate) name: Sym,
+    pub(crate) params: Vec<Ty>,
+    pub(crate) input: Option<Ty>,
+    pub(crate) result: Ty,
+    pub(crate) vars: u32,
+    pub(crate) dicts: usize,
+}
+
+impl FnSig {
+    pub(crate) fn of(g: &FnDef) -> FnSig {
+        FnSig { name: g.name, params: g.params.iter().map(|q| g.local(q.local).ty.clone()).collect(), input: g.input.map(|l| g.local(l).ty.clone()), result: g.result.clone(), vars: g.vars, dicts: g.dicts.len() }
+    }
+}
+
+impl Env for Program {
+    fn stage(&self) -> Stage {
+        self.stage
+    }
+
+    fn global(&self, g: GlobalId) -> Option<&Global> {
+        self.globals.get(g as usize)
+    }
+
+    fn literal_ty(&self, i: LitId) -> Option<Ty> {
+        self.literals.get(i as usize).map(|l| l.ty.clone())
+    }
+
+    fn implementation(&self, i: ImplId) -> Option<&ImplInfo> {
+        self.impls.get(i as usize)
+    }
+
+    fn callee(&self, f: FnId) -> Option<FnSig> {
+        self.fns.get(f as usize).map(FnSig::of)
+    }
+
+    fn same_function(&self, a: FnId, b: FnId) -> bool {
+        self.fns[a as usize].name == self.fns[b as usize].name
+    }
 }
 
 /// Checks that each method of `m` that is a `def` names functions of `p`: its own before `mono`,
@@ -40,9 +100,10 @@ fn implementation(p: &Program, m: &ImplInfo) -> Result<(), String> {
 }
 
 struct Lint<'p> {
-    p: &'p Program,
+    p: &'p dyn Env,
     f: &'p FnDef,
     me: Option<FnId>,
+    top: bool,
     /// After `ownership`, where each local is read.
     reads: Reads,
     free: std::cell::OnceCell<super::own::Free>,
@@ -158,18 +219,18 @@ impl Defined {
 }
 
 impl<'p> Lint<'p> {
-    fn new(p: &'p Program, f: &'p FnDef, me: Option<FnId>) -> Lint<'p> {
-        let reads = match p.stage {
+    fn new(p: &'p dyn Env, f: &'p FnDef, me: Option<FnId>, top: bool) -> Lint<'p> {
+        let reads = match p.stage() {
             Stage::Owned => Reads::of(f),
             _ => Reads::default(),
         };
-        Lint { p, f, me, reads, free: std::cell::OnceCell::new() }
+        Lint { p, f, me, top, reads, free: std::cell::OnceCell::new() }
     }
 }
 
 impl Lint<'_> {
     fn mono(&self) -> bool {
-        self.p.stage != Stage::Poly
+        self.p.stage() != Stage::Poly
     }
 
     fn function(&self) -> R {
@@ -183,7 +244,7 @@ impl Lint<'_> {
                 (ParamKind::Fn, Ty::Fn(..)) | (ParamKind::Value, _) => {}
                 (ParamKind::Fn, t) => return Err(format!("function parameter {} of type {}", q.local, super::dump::ty_text(t))),
             }
-            if self.p.stage == Stage::Owned && q.own == Own::Unknown {
+            if self.p.stage() == Stage::Owned && q.own == Own::Unknown {
                 return Err(format!("parameter {} neither borrowed nor taken", q.local));
             }
         }
@@ -227,7 +288,7 @@ impl Lint<'_> {
 
     fn atom_ty(&self, a: &Atom) -> Ty {
         match a {
-            Atom::Lit(i) => self.p.literals.get(*i as usize).map_or(Ty::Nothing, |l| l.ty.clone()),
+            Atom::Lit(i) => self.p.literal_ty(*i).unwrap_or(Ty::Nothing),
             Atom::Word(_, t) | Atom::Float(_, t) => t.clone(),
             Atom::Local(l) => self.f.locals.get(*l as usize).map_or(Ty::Nothing, |x| x.ty.clone()),
             Atom::Nothing => Ty::Nothing,
@@ -308,8 +369,8 @@ impl Lint<'_> {
             }
             StmtKind::SetGlobal(g, a) => {
                 self.use_atom(a, defined)?;
-                let gt = &self.p.globals.get(*g as usize).ok_or("an unknown global")?.ty;
-                self.same(&self.atom_ty(a), gt).map_err(|e| format!("set {}: {e}", self.p.globals[*g as usize].name))?;
+                let g = self.p.global(*g).ok_or("an unknown global")?;
+                self.same(&self.atom_ty(a), &g.ty).map_err(|e| format!("set {}: {e}", g.name))?;
             }
             StmtKind::Unpack(ls, a) => {
                 self.use_atom(a, defined)?;
@@ -341,7 +402,7 @@ impl Lint<'_> {
         err?;
         Ok(match r {
             Rhs::Atom(a) => Some(self.atom_ty(a)),
-            Rhs::Global(g) => Some(self.p.globals.get(*g as usize).ok_or("an unknown global")?.ty.clone()),
+            Rhs::Global(g) => Some(self.p.global(*g).ok_or("an unknown global")?.ty.clone()),
             Rhs::Call(c) => Some(self.call(c, loops, scope)?),
             Rhs::Builtin(b) => {
                 if self.mono() {
@@ -391,12 +452,12 @@ impl Lint<'_> {
                 Some(self.atom_ty(&b.ret))
             }
             Rhs::Define(g, b) => {
-                if !std::ptr::eq(self.f, &self.p.main) {
+                if !self.top {
                     return Err("a definition outside the top level".into());
                 }
                 self.block(b, defined, loops, scope)?;
-                let gt = &self.p.globals.get(*g as usize).ok_or("an unknown global")?.ty;
-                self.same(&self.atom_ty(&b.ret), gt).map_err(|e| format!("define {}: {e}", self.p.globals[*g as usize].name))?;
+                let g = self.p.global(*g).ok_or("an unknown global")?;
+                self.same(&self.atom_ty(&b.ret), &g.ty).map_err(|e| format!("define {}: {e}", g.name))?;
                 None
             }
         })
@@ -435,7 +496,7 @@ impl Lint<'_> {
             m.types.iter().try_for_each(|t| self.concrete(t))?;
         }
         if let DictExpr::Impl { imp, .. } = &m.dict {
-            let i = self.p.impls.get(*imp as usize).ok_or("a dictionary of an unknown implementation")?;
+            let i = self.p.implementation(*imp).ok_or("a dictionary of an unknown implementation")?;
             match i.methods.get(m.index) {
                 None => return Err(format!("method {} #{} of an implementation of {} methods", m.method, m.index, i.methods.len())),
                 Some(MethodImpl::Def { .. } | MethodImpl::Instances(_)) if self.mono() => return Err(format!("method {} of a def by a concrete dictionary, not a call of its instance", m.method)),
@@ -499,7 +560,7 @@ impl Lint<'_> {
     fn conv(&self, c: &Conv) -> R {
         match c {
             Conv::Fn { f, types, dicts } => {
-                let g = self.p.fns.get(*f as usize).ok_or("a conversion of an unknown function")?;
+                let g = self.p.callee(*f).ok_or("a conversion of an unknown function")?;
                 if self.mono() && (!types.is_empty() || !dicts.is_empty()) {
                     return Err("a conversion with types after mono".into());
                 }
@@ -518,7 +579,7 @@ impl Lint<'_> {
     }
 
     fn call(&self, c: &Call, loops: &mut bool, scope: Scope) -> Result<Ty, String> {
-        let g = self.p.fns.get(c.f as usize).ok_or("a call of an unknown function")?;
+        let g = self.p.callee(c.f).ok_or("a call of an unknown function")?;
         if c.args.len() != g.params.len() {
             return Err(format!("{} takes {} arguments, given {}", g.name, g.params.len(), c.args.len()));
         }
@@ -531,14 +592,14 @@ impl Lint<'_> {
         match self.mono() {
             true if !c.types.is_empty() || !c.dicts.is_empty() => return Err("a call with types after mono".into()),
             false if c.types.len() != g.vars as usize => return Err(format!("{} takes {} types, given {}", g.name, g.vars, c.types.len())),
-            false if c.dicts.len() != g.dicts.len() => return Err(format!("{} takes {} dictionaries, given {}", g.name, g.dicts.len(), c.dicts.len())),
+            false if c.dicts.len() != g.dicts => return Err(format!("{} takes {} dictionaries, given {}", g.name, g.dicts, c.dicts.len())),
             _ => {}
         }
         for (k, (a, q)) in c.args.iter().zip(&g.params).enumerate() {
-            self.same(&self.atom_ty(a), &ty(&g.local(q.local).ty)).map_err(|e| format!("argument {k} of {}: {e}", g.name))?;
+            self.same(&self.atom_ty(a), &ty(q)).map_err(|e| format!("argument {k} of {}: {e}", g.name))?;
         }
-        if let Some(l) = g.input {
-            self.same(&self.atom_ty(&c.input), &ty(&g.local(l).ty)).map_err(|e| format!("the input of {}: {e}", g.name))?;
+        if let Some(t) = &g.input {
+            self.same(&self.atom_ty(&c.input), &ty(t)).map_err(|e| format!("the input of {}: {e}", g.name))?;
         }
         if let Tail::Loop { .. } = c.tail {
             if self.me != Some(c.f) && !(self.mono() && self.same_poly(c.f)) {
@@ -557,7 +618,7 @@ impl Lint<'_> {
 
     /// After `mono`, whether `f` is an instance of the same function as the one checked.
     fn same_poly(&self, f: FnId) -> bool {
-        self.me.is_some_and(|me| self.p.fns[me as usize].name == self.p.fns[f as usize].name)
+        self.me.is_some_and(|me| self.p.same_function(me, f))
     }
 
     fn closure(&self, c: &Closure, defined: &mut Defined, loops: &mut bool) -> Result<Option<Ty>, String> {
