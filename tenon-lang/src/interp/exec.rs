@@ -1508,6 +1508,8 @@ struct Cc<'f> {
     st: &'f ir::State,
     /// How many times each local is read.
     uses: Vec<u32>,
+    /// The statement that may take each local out of its place (`Uses::ends`), 0 for none.
+    ends: Vec<usize>,
     /// Whether code that runs while the frame is borrowed binds each local (`mark_cells`).
     cells: Vec<bool>,
     /// The code being made is the closure of a step: it writes only cells.
@@ -1535,6 +1537,10 @@ struct Cc<'f> {
     depth: u32,
     /// How deep the code of each temporary made part of the statement reading it nests.
     nest: Vec<u32>,
+    /// The locals the statement being made takes out of their places, and its block.
+    moving: (Vec<LocalId>, u32),
+    /// The locals a function value applied in place copies when it runs (`inline`).
+    pinned: Vec<bool>,
 }
 
 /// The block whose statements are being made, as `Cc::blk` numbers it; 0 for none.
@@ -1545,15 +1551,16 @@ impl<'f> Cc<'f> {
     /// `f` the instance whose code it makes, `poly` its function as lowered.
     fn new(f: &'f FnDef, poly: &'f FnDef, st: &'f ir::State) -> Cc<'f> {
         let n = f.locals.len();
-        let mut uses = vec![0; n];
-        count(&f.body, &mut uses);
+        let mut u = Uses { of: vec![Read::default(); n], depth: 0 };
+        u.block(&f.body);
+        let (uses, ends) = u.ends();
         let mut branch = vec![false; n];
         let mut named = vec![false; n];
         same_ids(&f.body, &mut named);
         branches(&f.body, &uses, &named, &mut branch);
         let mut cells = vec![false; n];
         mark_cells(&f.body, false, &branch, &mut cells);
-        Cc { f, poly, st, uses, cells, byref: false, slot: vec![None; n], sizes: Vec::new(), fnp: vec![None; n], statics: vec![None; n], branch, branches: vec![None; n], inline: vec![None; n], bound: false, reads: Unbound::new(n), blk: vec![u32::MAX; n], blocks: 0, depth: 0, nest: vec![0; n] }
+        Cc { f, poly, st, uses, ends, cells, byref: false, slot: vec![None; n], sizes: Vec::new(), fnp: vec![None; n], statics: vec![None; n], branch, branches: vec![None; n], inline: vec![None; n], bound: false, reads: Unbound::new(n), blk: vec![u32::MAX; n], blocks: 0, depth: 0, nest: vec![0; n], moving: (Vec::new(), 0), pinned: vec![false; n] }
     }
 
     fn function(mut self) -> R<FnCode> {
@@ -1665,9 +1672,11 @@ impl<'f> Cc<'f> {
         let mut pending: Vec<(LocalId, Ex)> = Vec::new();
         self.blocks += 1;
         let here = Here(self.blocks);
+        let outer = std::mem::take(&mut self.moving);
         let mut i = 0;
         while i < stmts.len() {
             let st = stmts[i];
+            self.moving = (self.moved(st, &all_ops[i]), here.0);
             if let Some(n) = st.keep.filter(|_| !(kept && i == 0))
                 && let Some((l, code)) = self.kept_group(&stmts[i..], n as usize)?
             {
@@ -1765,6 +1774,7 @@ impl<'f> Cc<'f> {
         let k = self.consumable(&pending, &ops);
         let mut fused = pending.split_off(pending.len() - k);
         self.store(&mut pending, &mut out)?;
+        self.moving = outer;
         let ret = self.operand(ret, &mut fused, here)?;
         Ok(BlockCode { stmts: out.into(), ret })
     }
@@ -1873,6 +1883,7 @@ impl<'f> Cc<'f> {
                 {
                     if a.args.len() + usize::from(a.last.is_some()) >= c.params.len() {
                         self.inline[*l as usize] = Some(c);
+                        c.captures.iter().for_each(|(o, _)| self.pinned[*o as usize] = true);
                     }
                     break;
                 }
@@ -1881,6 +1892,31 @@ impl<'f> Cc<'f> {
                 }
             }
         }
+    }
+
+    /// The locals `st`, which reads `ops`, takes out of their places: those it reads last and
+    /// once, read by no closure that does not bind them, that nothing binds again, of a type
+    /// neither a function nor copied as a word.
+    fn moved(&self, st: &ir::Stmt, ops: &[Option<LocalId>]) -> Vec<LocalId> {
+        let at = std::ptr::from_ref(st) as usize;
+        let mut out = Vec::new();
+        for l in ops.iter().flatten().copied() {
+            let i = l as usize;
+            if self.ends[i] != at || self.pinned[i] {
+                continue;
+            }
+            let x = self.local(l);
+            if matches!(x.kind, LocalKind::Temp | LocalKind::Param | LocalKind::Input | LocalKind::ClosureParam)
+                && !x.shared
+                && !self.is_fn(l)
+                && !matches!(x.ty, Ty::Fn(..) | Ty::Nothing)
+                && x.ty.carrier() != Some(crate::host::rep::Carrier::Word)
+                && ops.iter().filter(|o| **o == Some(l)).count() == 1
+            {
+                out.push(l);
+            }
+        }
+        out
     }
 
     /// The locals a statement reads itself, in the order it reads them; `None` for a literal.
@@ -1947,7 +1983,7 @@ impl<'f> Cc<'f> {
             return Err("a function value applied in place read as a value".into());
         }
         let at = self.slot(l);
-        let take = self.uses[l as usize] == 1 && self.blk[l as usize] == here.0 && self.local(l).kind == LocalKind::Temp;
+        let take = (self.uses[l as usize] == 1 && self.blk[l as usize] == here.0 && self.local(l).kind == LocalKind::Temp) || (self.moving.1 == here.0 && self.moving.0.contains(&l));
         let word = |v: &Value| match v {
             Value::Word(n) => Ok(*n),
             _ => Err(Error::new("internal error: a number read is no word")),
@@ -3041,28 +3077,84 @@ impl IrArgs for ArgFns<'_> {
 
 // The IR read.
 
-/// How many times each local of `b` is read, inside its blocks too.
-fn count(b: &Block, uses: &mut [u32]) {
-    if crate::interp::eval::stack_low() {
-        return crate::interp::eval::on_new_stack(|| count(b, uses));
-    }
-    let add = |a: &Atom, uses: &mut [u32]| {
-        if let Atom::Local(l) = a {
-            uses[*l as usize] += 1;
+/// The reads of each local in a function, walked in the order the code is written, `depth`
+/// closures deep.
+struct Uses {
+    of: Vec<Read>,
+    depth: u32,
+}
+
+/// How many times a local is read, the statement of the last read (0 for the value of a block)
+/// and whether it reads the local twice, whether a closure that does not bind it reads it, and
+/// how many closures deep it is bound.
+#[derive(Clone, Default)]
+struct Read {
+    n: u32,
+    level: u32,
+    last: usize,
+    twice: bool,
+    far: bool,
+}
+
+impl Uses {
+    fn block(&mut self, b: &Block) {
+        if crate::interp::eval::stack_low() {
+            return crate::interp::eval::on_new_stack(|| self.block(b));
         }
-    };
-    for s in &b.stmts {
-        match &s.kind {
-            StmtKind::Let(_, r) | StmtKind::Do(r) => {
-                walk::atoms(r, &mut |a| add(a, uses));
-                for blk in walk::blocks(r) {
-                    count(blk, uses);
+        for s in &b.stmts {
+            let at = std::ptr::from_ref(s) as usize;
+            match &s.kind {
+                StmtKind::Let(_, r) | StmtKind::Do(r) => {
+                    walk::atoms(r, &mut |a| self.read(a, at));
+                    match r {
+                        Rhs::Closure(c) => {
+                            self.depth += 1;
+                            walk::closure_binds(c).for_each(|l| self.bind(l));
+                            self.block(&c.body);
+                            self.depth -= 1;
+                        }
+                        Rhs::Case(c) => {
+                            for a in &c.arms {
+                                a.bind.iter().for_each(|l| self.bind(*l));
+                                self.block(&a.body);
+                            }
+                        }
+                        Rhs::Scope(b) | Rhs::Define(_, b) => self.block(b),
+                        _ => {}
+                    }
+                    if let StmtKind::Let(l, _) = &s.kind {
+                        self.bind(*l);
+                    }
+                }
+                StmtKind::SetGlobal(_, a) => self.read(a, at),
+                StmtKind::Unpack(ls, a) => {
+                    self.read(a, at);
+                    ls.iter().flatten().for_each(|l| self.bind(*l));
                 }
             }
-            StmtKind::SetGlobal(_, a) | StmtKind::Unpack(_, a) => add(a, uses),
+        }
+        self.read(&b.ret, 0);
+    }
+
+    fn bind(&mut self, l: LocalId) {
+        self.of[l as usize].level = self.depth;
+    }
+
+    fn read(&mut self, a: &Atom, at: usize) {
+        if let Atom::Local(l) = a {
+            let r = &mut self.of[*l as usize];
+            r.n += 1;
+            r.twice = r.last == at;
+            r.last = at;
+            r.far |= r.level != self.depth;
         }
     }
-    add(&b.ret, uses);
+
+    /// How many times each local is read, and the statement that may take it out of its place:
+    /// the one that reads it last and once, where no closure that does not bind it reads it.
+    fn ends(self) -> (Vec<u32>, Vec<usize>) {
+        self.of.into_iter().map(|r| (r.n, if r.twice || r.far { 0 } else { r.last })).unzip()
+    }
 }
 
 /// `stmts`, where they follow each other in their block.
