@@ -349,9 +349,10 @@ impl<'p> Gen<'p> {
             fc.declared.insert(l);
         }
         let (stmts, ret) = fc.block_parts(self, &f.body)?;
+        let head = fc.declared.take_head();
         match f.loops {
-            true => write!(body, "'top: loop {{\n{stmts}break 'top Ok({ret});\n}}\n").unwrap(),
-            false => write!(body, "{stmts}Ok({ret})\n").unwrap(),
+            true => write!(body, "'top: loop {{\n{head}{stmts}break 'top Ok({ret});\n}}\n").unwrap(),
+            false => write!(body, "{head}{stmts}Ok({ret})\n").unwrap(),
         }
         let name = match me {
             Some(i) => format!("f{i}"),

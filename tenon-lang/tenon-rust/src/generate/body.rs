@@ -43,21 +43,27 @@ pub(super) struct Fc<'f> {
 /// The locals declared in the Rust blocks open, innermost last.
 pub(super) struct Declared {
     blocks: Vec<Vec<LocalId>>,
+    /// The variables each block declares in one `let` at its start, by name and Rust type (`_`
+    /// where the assignment gives it): debug information nests a scope per `let`, and a long run
+    /// of them overflows the stack of the Rust compiler.
+    heads: Vec<Vec<(String, String)>>,
     /// For each local, the blocks it is declared in, outermost first.
     at: Vec<Vec<usize>>,
 }
 
 impl Declared {
     fn new(locals: usize) -> Declared {
-        Declared { blocks: vec![Vec::new()], at: vec![Vec::new(); locals] }
+        Declared { blocks: vec![Vec::new()], heads: vec![Vec::new()], at: vec![Vec::new(); locals] }
     }
 
     pub(super) fn push(&mut self, ls: impl IntoIterator<Item = LocalId>) {
         self.blocks.push(Vec::new());
+        self.heads.push(Vec::new());
         ls.into_iter().for_each(|l| self.insert(l));
     }
 
     pub(super) fn pop(&mut self) {
+        self.heads.pop();
         let k = self.blocks.len() - 1;
         for l in self.blocks.pop().unwrap_or_default() {
             if self.at[l as usize].last() == Some(&k) {
@@ -72,6 +78,25 @@ impl Declared {
         if self.at[l as usize].last() != Some(&k) {
             self.at[l as usize].push(k);
             self.blocks[k].push(l);
+        }
+    }
+
+    /// Declares the variable `name` of Rust type `ty` at the start of the innermost block.
+    pub(super) fn head(&mut self, name: String, ty: String) {
+        self.heads.last_mut().unwrap().push((name, ty));
+    }
+
+    /// The `let` declaring the variables of the innermost block, which its code assigns.
+    pub(super) fn take_head(&mut self) -> String {
+        let hs = std::mem::take(self.heads.last_mut().unwrap());
+        match &hs[..] {
+            [] => String::new(),
+            [(n, t)] => format!("let mut {n}: {t};\n"),
+            _ => {
+                let names: Vec<String> = hs.iter().map(|(n, _)| format!("mut {n}")).collect();
+                let tys: Vec<&str> = hs.iter().map(|(_, t)| t.as_str()).collect();
+                format!("let ({}): ({});\n", names.join(", "), tys.join(", "))
+            }
         }
     }
 
@@ -334,10 +359,18 @@ impl<'f> Fc<'f> {
         self.declared.insert(l);
         let rt = self.local_ty(g, l, &ty)?;
         match self.repr[l as usize] {
-            Repr::Cell => writeln!(out, "let {n}: Cell<{rt}> = Cell::new({v});").unwrap(),
-            Repr::RefCell => writeln!(out, "let {n}: RefCell<{rt}> = RefCell::new({v});").unwrap(),
-            Repr::FnRef => writeln!(out, "let {n}: {rt} = {v};").unwrap(),
-            _ => writeln!(out, "let mut {n}: {rt} = {v};").unwrap(),
+            Repr::Cell => {
+                writeln!(out, "{n} = Cell::new({v});").unwrap();
+                self.declared.head(n, format!("Cell<{rt}>"));
+            }
+            Repr::RefCell => {
+                writeln!(out, "{n} = RefCell::new({v});").unwrap();
+                self.declared.head(n, format!("RefCell<{rt}>"));
+            }
+            _ => {
+                writeln!(out, "{n} = {v};").unwrap();
+                self.declared.head(n, rt);
+            }
         }
         Ok(())
     }
@@ -379,9 +412,10 @@ impl<'f> Fc<'f> {
     fn block_expr(&mut self, g: &mut Gen, b: &'f Block) -> R<String> {
         self.declared.push([]);
         let r = self.block_parts(g, b);
+        let head = self.declared.take_head();
         self.declared.pop();
         let (stmts, ret) = r?;
-        Ok(format!("{{\n{stmts}{ret}\n}}"))
+        Ok(format!("{{\n{head}{stmts}{ret}\n}}"))
     }
 
     fn stmt(&mut self, g: &mut Gen, s: &'f Stmt, out: &mut String) -> R<()> {
@@ -398,7 +432,8 @@ impl<'f> Fc<'f> {
                 }
                 if let Rhs::Scope(b) = r {
                     let guard = self.fresh("scope");
-                    writeln!(out, "let {guard} = rt::scope::Scope::open();").unwrap();
+                    writeln!(out, "{guard} = rt::scope::Scope::open();").unwrap();
+                    self.declared.head(guard.clone(), "_".into());
                     self.guards.push(guard.clone());
                     for st in &b.stmts {
                         self.stmt(g, st, out)?;
@@ -407,7 +442,8 @@ impl<'f> Fc<'f> {
                     self.uses.clear();
                     let v = self.read(g, &b.ret)?;
                     let tmp = self.fresh("v");
-                    writeln!(out, "let {tmp} = {v};\ndrop({guard});").unwrap();
+                    writeln!(out, "{tmp} = {v};\ndrop({guard});").unwrap();
+                    self.declared.head(tmp.clone(), "_".into());
                     self.guards.pop();
                     return self.bind(g, *l, &tmp, out);
                 }
@@ -417,7 +453,8 @@ impl<'f> Fc<'f> {
                     let e = self.by_ref(g, *l, c, out)?;
                     let n = self.name(*l);
                     self.declared.insert(*l);
-                    writeln!(out, "let {n} = {e};").unwrap();
+                    writeln!(out, "{n} = {e};").unwrap();
+                    self.declared.head(n, "_".into());
                     return Ok(());
                 }
                 let ty = self.f.local(*l).ty.clone();
@@ -446,7 +483,8 @@ impl<'f> Fc<'f> {
             StmtKind::Unpack(ls, a) => {
                 let v = self.read(g, a)?;
                 let tmp = self.fresh("t");
-                writeln!(out, "let {tmp} = {v};").unwrap();
+                writeln!(out, "{tmp} = {v};").unwrap();
+                self.declared.head(tmp.clone(), "_".into());
                 for (k, l) in ls.iter().enumerate() {
                     if let Some(l) = l {
                         self.bind(g, *l, &format!("{tmp}.{k}"), out)?;

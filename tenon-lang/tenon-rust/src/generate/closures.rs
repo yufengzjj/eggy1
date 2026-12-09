@@ -92,9 +92,10 @@ impl<'f> Fc<'f> {
                 _ => pat("_"),
             };
             let r = self.block_parts(g, &a.body);
+            let head = self.declared.take_head();
             self.declared.pop();
             let (stmts, ret) = r?;
-            writeln!(arms, "{pattern} => {{\n{pre}{stmts}{ret}\n}}").unwrap();
+            writeln!(arms, "{pattern} => {{\n{head}{pre}{stmts}{ret}\n}}").unwrap();
             after |= self.bound_var;
         }
         self.bound_var = after;
@@ -239,6 +240,7 @@ impl<'f> Fc<'f> {
             _ => None,
         };
         self.guards = guards;
+        let head = self.declared.take_head();
         self.declared.pop();
         self.closure_depth -= 1;
         let (stmts, ret) = r?;
@@ -250,7 +252,7 @@ impl<'f> Fc<'f> {
             Some(e) => e?,
             None => ret,
         };
-        Ok(format!("{{\n{prelude}{handed}{stmts}Ok({ret})\n}}"))
+        Ok(format!("{{\n{prelude}{handed}{head}{stmts}Ok({ret})\n}}"))
     }
 
     /// A function value: a closure over copies of what it reads.
@@ -432,6 +434,7 @@ impl<'f> Fc<'f> {
             _ => None,
         };
         self.guards = guards;
+        let head = self.declared.take_head();
         self.declared.pop();
         self.unhide(hidden);
         let (stmts, ret) = r?;
@@ -441,7 +444,7 @@ impl<'f> Fc<'f> {
         };
         let cx = self.cx();
         let name = g.text(&c.name);
-        Ok(format!("rt::deeper({cx}, {name}, || {{\n{pre}{stmts}Ok({ret})\n}})"))
+        Ok(format!("rt::deeper({cx}, {name}, || {{\n{pre}{head}{stmts}Ok({ret})\n}})"))
     }
 
     /// Takes out of the declared locals those the body of the function value `c` binds before

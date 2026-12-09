@@ -262,13 +262,14 @@ impl<'f> Fc<'f> {
             (Some(conv), Ok((_, ret))) => Some(self.conv_expr(g, conv, &format!("{{ {ret} }}"), &self.atom_ty(&c.body.ret), params_of(ty).1)),
             _ => None,
         };
+        let head = self.declared.take_head();
         self.declared.pop();
         let (stmts, ret) = r?;
         let ret = match conv {
             Some(e) => e?,
             None => ret,
         };
-        Ok(format!("{{\n{pre}{stmts}{ret}\n}}"))
+        Ok(format!("{{\n{head}{pre}{stmts}{ret}\n}}"))
     }
 
     // Methods, case.
