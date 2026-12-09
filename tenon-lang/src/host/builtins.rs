@@ -319,8 +319,8 @@ impl NativeFn {
         (self.run)(c, last)
     }
 
-    /// The plain Rust function it runs, where it was made from one (`NativeFn::of`), for code
-    /// that calls it without making values.
+    /// What code that calls it without making values needs of the plain Rust function it runs,
+    /// where it was made from one (`NativeFn::of`).
     pub fn typed(&self) -> Option<&Typed> {
         self.typed.as_deref()
     }
@@ -332,11 +332,9 @@ impl NativeFn {
     }
 }
 
-/// The plain Rust function a built-in runs (`NativeFn::of`), for code that calls it without
-/// making its arguments and result values.
+/// The plain Rust function a built-in runs (`NativeFn::of`), as code that calls it without
+/// making its arguments and result values needs it.
 pub struct Typed {
-    /// The function, of the type `path` names.
-    pub f: Arc<dyn std::any::Any + Send + Sync>,
     /// Its Rust path, as `typed!` gives it.
     pub path: &'static str,
     /// `std::any::type_name` of its signature as a `fn` type.
@@ -382,8 +380,8 @@ pub struct Builtin {
 }
 
 impl Builtin {
-    /// The plain Rust function it runs, where it was made from one (`NativeFn::of`), for code
-    /// that calls it without making values.
+    /// What code that calls it without making values needs of the plain Rust function it runs,
+    /// where it was made from one (`NativeFn::of`).
     pub fn typed(&self) -> Option<&Typed> {
         match &self.imp {
             Impl::Native(f) => f.typed(),
