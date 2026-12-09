@@ -1530,6 +1530,8 @@ struct Cc<'f> {
     /// Whether the code of the run made so far has bound a local variable (`IdRule::IfBare`).
     bound: bool,
     reads: Unbound,
+    /// What the body of each closure of `f` reads (`Closures::reads_of`), found when first asked.
+    bodies: std::cell::OnceCell<walk::Closures>,
     /// The block each temporary was bound in, by the number `seq` gives each block it makes.
     blk: Vec<u32>,
     blocks: u32,
@@ -1565,7 +1567,7 @@ impl<'f> Cc<'f> {
         branches(&f.body, &uses, &named, &mut branch);
         let mut cells = vec![false; n];
         mark_cells(&f.body, false, &branch, &mut cells);
-        Cc { f, poly, st, uses, moves, cells, byref: false, slot: vec![None; n], sizes: Vec::new(), fnp: vec![None; n], statics: vec![None; n], branch, branches: vec![None; n], inline: vec![None; n], bound: false, reads: Unbound::new(n), blk: vec![u32::MAX; n], blocks: 0, depth: 0, nest: vec![0; n], moving: (Vec::new(), 0), pinned: vec![false; n] }
+        Cc { f, poly, st, uses, moves, cells, byref: false, slot: vec![None; n], sizes: Vec::new(), fnp: vec![None; n], statics: vec![None; n], branch, branches: vec![None; n], inline: vec![None; n], bound: false, reads: Unbound::new(n), bodies: std::cell::OnceCell::new(), blk: vec![u32::MAX; n], blocks: 0, depth: 0, nest: vec![0; n], moving: (Vec::new(), 0), pinned: vec![false; n] }
     }
 
     fn function(mut self) -> R<FnCode> {
@@ -1877,24 +1879,27 @@ impl<'f> Cc<'f> {
     /// Marks the function values of `b` applied once in place, where they are made, as the
     /// next statements apply them (`generate`'s `inline_apply`).
     fn find_inline(&mut self, stmts: &[&'f ir::Stmt]) {
+        let mut applied: FastMap<LocalId, usize> = FastMap::default();
+        for (j, st) in stmts.iter().enumerate().rev() {
+            if let StmtKind::Let(_, Rhs::Apply(a)) = &st.kind
+                && let Atom::Local(f) = a.f
+            {
+                applied.insert(f, j);
+            }
+        }
         for (i, st) in stmts.iter().enumerate() {
             let StmtKind::Let(l, Rhs::Closure(c)) = &st.kind else { continue };
             if c.kind != ClosureKind::Copy || self.uses[*l as usize] != 1 {
                 continue;
             }
-            for later in &stmts[i + 1..] {
-                if let StmtKind::Let(_, Rhs::Apply(a)) = &later.kind
-                    && a.f == Atom::Local(*l)
-                {
-                    if a.args.len() + usize::from(a.last.is_some()) >= c.params.len() {
-                        self.inline[*l as usize] = Some(c);
-                        c.captures.iter().for_each(|(o, _)| self.pinned[*o as usize] = true);
-                    }
-                    break;
-                }
-                if c.captures.iter().any(|(o, _)| walk::any_bound(later, &mut |l| l == *o)) {
-                    break;
-                }
+            let Some(&j) = applied.get(l).filter(|j| **j > i) else { continue };
+            if stmts[i + 1..j].iter().any(|later| c.captures.iter().any(|(o, _)| walk::any_bound(later, &mut |l| l == *o))) {
+                continue;
+            }
+            let StmtKind::Let(_, Rhs::Apply(a)) = &stmts[j].kind else { continue };
+            if a.args.len() + usize::from(a.last.is_some()) >= c.params.len() {
+                self.inline[*l as usize] = Some(c);
+                c.captures.iter().for_each(|(o, _)| self.pinned[*o as usize] = true);
             }
         }
     }
@@ -2465,9 +2470,8 @@ impl<'f> Cc<'f> {
     fn by_ref_code(&mut self, c: &'f ir::Closure) -> R<ByRef> {
         let params: Box<[Option<At>]> = c.params.iter().map(|p| self.target_if_read(*p)).collect::<R<_>>()?;
         let id = self.id_code(c.id);
-        c.params.iter().for_each(|p| self.reads.bind(*p));
-        self.reads.block(&c.body);
-        let used = self.reads.take();
+        let f = self.f;
+        let used = self.bodies.get_or_init(|| walk::Closures::reads_of(f)).reads(c).to_vec();
         let at = self.bound;
         let body = self.block(&c.body)?;
         let out = self.conv_opt(&c.out)?;

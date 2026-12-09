@@ -234,12 +234,22 @@ pub struct Closures {
 
 impl Closures {
     pub fn of(f: &FnDef) -> Closures {
+        Closures::walk(f, true)
+    }
+
+    /// `of` without `binds`, which are left empty: one walk.
+    pub fn reads_of(f: &FnDef) -> Closures {
+        Closures::walk(f, false)
+    }
+
+    fn walk(f: &FnDef, binds: bool) -> Closures {
         let n = f.locals.len();
         let mut w = ClosureWalk {
             at: 0,
-            count: true,
-            first: vec![0; n],
-            last: vec![0; n],
+            count: binds,
+            with_binds: binds,
+            first: vec![0; if binds { n } else { 0 }],
+            last: vec![0; if binds { n } else { 0 }],
             effect: vec![0; n],
             log: Vec::new(),
             inside: None,
@@ -249,8 +259,10 @@ impl Closures {
             serial: 0,
             of: Default::default(),
         };
-        w.function(f);
-        w.count = false;
+        if binds {
+            w.function(f);
+            w.count = false;
+        }
         w.function(f);
         Closures { of: w.of }
     }
@@ -276,6 +288,7 @@ struct ClosureWalk {
     /// and last of each local.
     at: u32,
     count: bool,
+    with_binds: bool,
     first: Vec<u32>,
     last: Vec<u32>,
     /// The place in `log` of each local's binding in effect, 0 for none.
@@ -336,7 +349,7 @@ impl ClosureWalk {
     /// A binding `block_any_bound` meets.
     fn bound(&mut self, l: LocalId) {
         self.place(l);
-        if self.inside.is_some() {
+        if self.with_binds && self.inside.is_some() {
             self.binds.push(l);
         }
     }
