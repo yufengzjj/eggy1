@@ -445,8 +445,8 @@ fn previous_choice<'a>(cx: &mut Infer<'a>, c: &'a Choice, previous: &Ty) -> Resu
         return step(cx, c.reading(k)?, previous);
     }
     let out = cx.fresh();
-    let (decide, on, gives) = (previous.clone(), previous.clone(), out.clone());
-    cx.wait(Box::new(move |cx| previous_reading(cx, &decide)), Box::new(|_| Choice::PREVIOUS), Box::new(move |cx, k| {
+    let (on, gives) = (previous.clone(), out.clone());
+    cx.wait(previous.clone(), previous_reading, |_, _| Choice::PREVIOUS, Box::new(move |cx, k| {
         c.picked.set_pick(k);
         let q = c.reading(k)?;
         let t = step(cx, q, &on)?;
@@ -487,7 +487,7 @@ fn value_step<'a>(cx: &mut Infer<'a>, p: &'a Pipe, previous: &Ty, wanted: impl F
                     Ty::Nothing => Some(0),
                     _ => Some(1),
                 };
-                cx.wait(Box::new(move |cx| decide(cx, &r)), Box::new(|_| 1), Box::new(move |_, k| if k == 0 { Err(error) } else { Ok(()) }));
+                cx.wait(r, decide, |_, _| 1, Box::new(move |_, k| if k == 0 { Err(error) } else { Ok(()) }));
             }
             _ => {}
         }
@@ -969,8 +969,7 @@ fn chosen<'a>(cx: &mut Infer<'a>, c: &'a Choice, decl: Ty, run: impl FnOnce(&mut
     if let Some(k) = arg_reading(cx, &decl) {
         return pick(cx, k, &decl);
     }
-    let (d1, d2) = (decl.clone(), decl.clone());
-    cx.wait(Box::new(move |cx| arg_reading(cx, &d1)), Box::new(move |cx| arg_reading_left(cx, &d2)), Box::new(move |cx, k| pick(cx, k, &decl)));
+    cx.wait(decl.clone(), arg_reading, arg_reading_left, Box::new(move |cx, k| pick(cx, k, &decl)));
     Ok(())
 }
 
@@ -1142,8 +1141,8 @@ fn gives_or_previous<'a>(cx: &mut Infer<'a>, r: Ty, gives: Ty, previous: &Ty) ->
         Some(_) => gives,
         None => {
             let out = cx.fresh();
-            let (r1, o, previous) = (r.clone(), out.clone(), previous.clone());
-            cx.wait(Box::new(move |cx| decide(cx, &r1)), Box::new(|_| 1), Box::new(move |cx, k| {
+            let (o, previous) = (out.clone(), previous.clone());
+            cx.wait(r, decide, |_, _| 1, Box::new(move |cx, k| {
                 let t = if k == 0 { previous } else { gives };
                 match cx.unify(&o, &t) {
                     true => Ok(()),
@@ -1812,7 +1811,7 @@ pub(crate) fn top_types(locals: &mut Vec<(Name, Ty)>, previous: &mut Ty, tops: &
         }
     }
     ok = ok && cx.finish().is_ok();
-    *locals = cx.locals.iter().map(|(n, t)| (*n, cx.zonk(t))).collect();
+    *locals = cx.locals.iter().into_iter().map(|(n, t)| (n, cx.zonk(&t))).collect();
     *previous = if ok { cx.zonk(&t) } else { Ty::Var(0) };
 }
 

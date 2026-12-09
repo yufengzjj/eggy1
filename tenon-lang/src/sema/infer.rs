@@ -299,15 +299,19 @@ struct Junction<'a> {
     readers: std::cell::RefCell<Vec<Junction<'a>>>,
 }
 
-/// A reading the check picks once a type it depends on is known (`ast::Choice`, or whether a
-/// call of a function of the group gives a value): `decide` gives the reading where the type
-/// tells it, `run` checks that reading; where no type tells it by the end of the group's
-/// bodies, `default` is taken. It is checked where it was met: the body's parameters, local
-/// variables and `@inline` calls are those of then.
+/// A reading the check picks once the type `on` is known (`ast::Choice`, or whether a call of a
+/// function of the group gives a value): `decide` gives the reading where `on` tells it, `run`
+/// checks that reading; where no type tells it by the end of the group's bodies, `default` is
+/// taken. It is checked where it was met: the body's parameters, local variables and `@inline`
+/// calls are those of then.
 struct Pending<'a> {
-    decide: Decide<'a>,
+    on: Ty,
+    /// The variables of `on` not bound when `decide` last gave none: it is asked again once one
+    /// of them is bound.
+    vars: Vec<u32>,
+    decide: Decide,
     run: Run<'a>,
-    default: Fallback<'a>,
+    default: Fallback,
     base: usize,
     span: usize,
     locals: Locals,
@@ -316,8 +320,8 @@ struct Pending<'a> {
     body: usize,
 }
 
-type Decide<'a> = Box<dyn Fn(&Infer<'a>) -> Option<usize> + 'a>;
-type Fallback<'a> = Box<dyn Fn(&Infer<'a>) -> usize + 'a>;
+pub(crate) type Decide = fn(&Infer<'_>, &Ty) -> Option<usize>;
+pub(crate) type Fallback = fn(&Infer<'_>, &Ty) -> usize;
 type Run<'a> = Box<dyn FnOnce(&mut Infer<'a>, usize) -> Result<(), String> + 'a>;
 
 enum Outcome {
@@ -392,8 +396,13 @@ pub(crate) struct Infer<'a> {
     /// `expanding`.
     expansions: usize,
     expanding_at: Vec<usize>,
-    /// The readings waiting for a type (`Pending`).
-    pending: Vec<Pending<'a>>,
+    /// The readings waiting for a type (`Pending`), by a number in the order they were met.
+    pending: std::collections::BTreeMap<u64, Pending<'a>>,
+    next_pending: u64,
+    /// The readings of `pending` that wait on each variable, by number; some no longer do.
+    pending_watch: Vec<Vec<u64>>,
+    /// The readings not asked since they were met or a variable they wait on was bound.
+    pending_woken: std::collections::BTreeSet<u64>,
     /// The body under check, by its place in the group.
     pub(crate) body: usize,
     /// What the calls checked need of the implementations.
@@ -420,7 +429,8 @@ impl<'a> Infer<'a> {
             params: Vec::new(), names: Vec::new(), base: 0, span: 0, values: Default::default(),
             locals: Locals::default(), own: Vec::new(), module: None, out: Vec::new(), checked: Vec::new(), record: false, nodes: Vec::new(),
             rebinds: Default::default(), rebind_watch: Vec::new(), rebind_woken: Default::default(), defined: None, unfilled: Vec::new(), expanding: Vec::new(),
-            expansions: 0, expanding_at: Vec::new(), pending: Vec::new(), body: 0,
+            expansions: 0, expanding_at: Vec::new(), pending: Default::default(), next_pending: 0,
+            pending_watch: Vec::new(), pending_woken: Default::default(), body: 0,
             wanted: Vec::new(), infix: None, next: None, exprs: Vec::new(),
             bare: false, readers: Vec::new(),
         }
@@ -1197,9 +1207,9 @@ impl<'a> Infer<'a> {
     /// An error for a value variable that holds a function value, which only a variable with
     /// its type written holds.
     fn no_fn_values(&self) -> Result<(), String> {
-        for (n, t) in self.locals.iter().filter(|(n, _)| !super::defs::param_local(*n) && !crate::types::sums::copy_local(*n)) {
-            if let t @ Ty::Fn(..) = self.zonk(t) {
-                let (branch, n) = (crate::types::sums::branch_local(*n), n.written());
+        for (n, t) in self.locals.iter().into_iter().filter(|(n, _)| !super::defs::param_local(*n) && !crate::types::sums::copy_local(*n)) {
+            if let t @ Ty::Fn(..) = self.zonk(&t) {
+                let (branch, n) = (crate::types::sums::branch_local(n), n.written());
                 return Err(match branch {
                     true => format!("{n} holds {t}, a function value: a branch of case binds one where its type is written, as in (TAG {n}:{t})"),
                     false => format!("{n} holds {t}, a function value: a variable holds one where its type is written, as in {n}:{t} = ..."),
@@ -1209,11 +1219,34 @@ impl<'a> Infer<'a> {
         Ok(())
     }
 
-    /// Waits with the reading `run` checks until `decide` tells which, or the end of the
-    /// group's bodies, where `default` is taken.
-    pub(crate) fn wait(&mut self, decide: Decide<'a>, default: Fallback<'a>, run: Run<'a>) {
-        let p = Pending { decide, run, default, base: self.base, span: self.span, locals: self.locals.clone(), inside: self.expanding.clone(), body: self.body };
-        self.pending.push(p);
+    /// Waits with the reading `run` checks until `decide` tells which from `on`, or the end of
+    /// the group's bodies, where `default` is taken.
+    pub(crate) fn wait(&mut self, on: Ty, decide: Decide, default: Fallback, run: Run<'a>) {
+        let p = Pending { on, vars: Vec::new(), decide, run, default, base: self.base, span: self.span, locals: self.locals.snapshot(), inside: self.expanding.clone(), body: self.body };
+        let n = self.next_pending;
+        self.next_pending += 1;
+        self.pending.insert(n, p);
+        self.pending_woken.insert(n);
+    }
+
+    /// The first waiting reading a type tells, and the reading: of those woken, the others
+    /// asked wait again on the variables left in their types.
+    fn told(&mut self) -> Option<(u64, usize)> {
+        while let Some(n) = self.pending_woken.pop_first() {
+            let Some(p) = self.pending.get(&n) else { continue };
+            if let Some(k) = (p.decide)(self, &p.on) {
+                return Some((n, k));
+            }
+            let on = self.zonk(&p.on);
+            let mut vars = Vec::new();
+            self.each_var(&on, &mut |k| vars.push(k));
+            for &k in &vars {
+                watch(&mut self.pending_watch, k, n);
+            }
+            let p = self.pending.get_mut(&n).expect("a waiting reading");
+            (p.on, p.vars) = (on, vars);
+        }
+        None
     }
 
     /// Checks the waiting readings: each one a type tells, until none is told; then every one
@@ -1222,21 +1255,18 @@ impl<'a> Infer<'a> {
     pub(crate) fn choose(&mut self) -> Result<(), (usize, String)> {
         loop {
             self.settle().map_err(|e| (self.body, e))?;
-            let told = self.pending.iter().position(|p| (p.decide)(self).is_some());
+            let told = self.told();
+            debug_assert_eq!(told, self.pending.iter().find_map(|(&n, p)| (p.decide)(self, &p.on).map(|k| (n, k))), "the woken readings miss one a type tells");
             let picks: Vec<(Pending<'a>, usize)> = match told {
-                Some(i) => {
-                    let p = self.pending.remove(i);
-                    let k = (p.decide)(self).expect("a reading told");
-                    vec![(p, k)]
-                }
+                Some((n, k)) => vec![(self.pending.remove(&n).expect("a reading told"), k)],
                 None if self.pending.is_empty() => return Ok(()),
-                None => std::mem::take(&mut self.pending).into_iter().map(|p| {
-                    let k = (p.default)(self);
+                None => std::mem::take(&mut self.pending).into_values().map(|p| {
+                    let k = (p.default)(self, &p.on);
                     (p, k)
                 }).collect(),
             };
             for (p, k) in picks {
-                let outer = (self.base, self.span, std::mem::replace(&mut self.locals, p.locals), std::mem::replace(&mut self.expanding, p.inside.clone()), self.body);
+                let outer = (self.base, self.span, std::mem::replace(&mut self.locals, p.locals.child()), std::mem::replace(&mut self.expanding, p.inside.clone()), self.body);
                 (self.base, self.span, self.body) = (p.base, p.span, p.body);
                 let r = (p.run)(self, k);
                 (self.base, self.span, self.locals, self.expanding, self.body) = outer;
@@ -1298,6 +1328,13 @@ impl<'a> Infer<'a> {
                 let rebinds = &self.rebinds;
                 ns.retain(|n| rebinds.contains_key(n));
                 self.rebind_woken.extend(ns.iter().copied());
+            }
+            if let Undo::Bound(k) = self.trail[self.scanned]
+                && let Some(ns) = self.pending_watch.get_mut(k as usize)
+            {
+                let pending = &self.pending;
+                ns.retain(|n| pending.get(n).is_some_and(|p| p.vars.contains(&k)));
+                self.pending_woken.extend(ns.iter().copied());
             }
             self.scanned += 1;
         }
@@ -1592,30 +1629,115 @@ impl<'a> Infer<'a> {
 
     /// The type a local variable holds.
     pub(crate) fn local(&self, n: Name) -> Option<Ty> {
-        self.locals.at.get(&n).map(|&i| self.locals.list[i].1.clone())
+        self.locals.get(n)
     }
 
     pub(crate) fn bind_local(&mut self, n: Name, t: Ty) {
-        match self.locals.at.get(&n) {
-            Some(&i) => self.locals.list[i].1 = t,
-            None => {
-                self.locals.at.insert(n, self.locals.list.len());
-                self.locals.list.push((n, t));
-            }
+        self.locals.bind(n, t);
+    }
+}
+
+/// The local variables bound and their types: the entries of `log` before `upto`, the latest
+/// of a name the one it holds, then those of `parent` for the names `log` has none of.
+#[derive(Default)]
+pub(crate) struct Locals {
+    log: Option<std::rc::Rc<std::cell::RefCell<LocalLog>>>,
+    upto: u32,
+    parent: Option<std::rc::Rc<Locals>>,
+}
+
+/// The bindings of local variables, only added to: the type of each, the numbers of each
+/// name's, and the names in the order first bound with the number of that binding.
+#[derive(Default)]
+struct LocalLog {
+    types: Vec<Ty>,
+    at: crate::hash::FastMap<Name, Entries>,
+    first: Vec<(Name, u32)>,
+}
+
+/// The numbers of the bindings of a name, in order.
+enum Entries {
+    One(u32),
+    Many(Vec<u32>),
+}
+
+impl Entries {
+    fn all(&self) -> &[u32] {
+        match self {
+            Entries::One(e) => std::slice::from_ref(e),
+            Entries::Many(es) => es,
         }
     }
 }
 
-/// The local variables bound and their types, in the order first bound.
-#[derive(Clone, Default)]
-pub(crate) struct Locals {
-    list: Vec<(Name, Ty)>,
-    at: crate::hash::FastMap<Name, usize>,
-}
-
 impl Locals {
-    pub(crate) fn iter(&self) -> std::slice::Iter<'_, (Name, Ty)> {
-        self.list.iter()
+    /// The variables as they are now, which later bindings do not change.
+    fn snapshot(&self) -> Locals {
+        Locals { log: self.log.clone(), upto: self.upto, parent: self.parent.clone() }
+    }
+
+    /// Variables that start as `self` and bind apart from it.
+    fn child(self) -> Locals {
+        Locals { log: Default::default(), upto: 0, parent: Some(std::rc::Rc::new(self)) }
+    }
+
+    fn get(&self, n: Name) -> Option<Ty> {
+        let mut v = self;
+        loop {
+            if let Some(t) = v.own(n) {
+                return Some(t);
+            }
+            v = v.parent.as_deref()?;
+        }
+    }
+
+    fn own(&self, n: Name) -> Option<Ty> {
+        let log = self.log.as_ref()?.borrow();
+        let es = log.at.get(&n)?.all();
+        let i = es.partition_point(|&e| e < self.upto);
+        (i > 0).then(|| log.types[es[i - 1] as usize].clone())
+    }
+
+    fn bind(&mut self, n: Name, t: Ty) {
+        let mut log = self.log.get_or_insert_with(Default::default).borrow_mut();
+        debug_assert_eq!(log.types.len(), self.upto as usize, "a binding of local variables a later one was made on");
+        let e = self.upto;
+        log.types.push(t);
+        match log.at.entry(n) {
+            std::collections::hash_map::Entry::Occupied(mut o) => {
+                let es = o.get_mut();
+                match es {
+                    Entries::One(d) => *es = Entries::Many(vec![*d, e]),
+                    Entries::Many(v) => v.push(e),
+                }
+            }
+            std::collections::hash_map::Entry::Vacant(v) => {
+                v.insert(Entries::One(e));
+                log.first.push((n, e));
+            }
+        }
+        self.upto += 1;
+    }
+
+    /// The variables and their types, in the order first bound.
+    pub(crate) fn iter(&self) -> Vec<(Name, Ty)> {
+        let mut names = Vec::new();
+        self.names(&mut names, &mut self.parent.as_ref().map(|_| Default::default()));
+        names.into_iter().map(|n| (n, self.get(n).expect("a local variable bound"))).collect()
+    }
+
+    /// The names bound, in the order first bound, each once where `seen` is given.
+    fn names(&self, out: &mut Vec<Name>, seen: &mut Option<rustc_hash::FxHashSet<Name>>) {
+        if let Some(p) = &self.parent {
+            p.names(out, seen);
+        }
+        let Some(log) = &self.log else { return };
+        let log = log.borrow();
+        let new = log.first.iter().take_while(|&&(_, e)| e < self.upto).map(|&(n, _)| n);
+        match seen {
+            Some(seen) => out.extend(new.filter(|&n| seen.insert(n))),
+            None => out.extend(new),
+        }
     }
 }
 
