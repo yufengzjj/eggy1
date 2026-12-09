@@ -208,8 +208,9 @@ struct Scope {
     holes: Vec<Sym>,
 }
 
-/// An argument read (`Elab::open_arg`): the scope it started from and the one it left, the names
-/// it added to `used` (once each) and to `dropped`, and its readings.
+/// An argument read (`Elab::open_arg`), or the steps after a call of the group read with the
+/// previous step's output (`Elab::stages_on`): the scope it started from and the one it left, the
+/// names it added to `used` (once each) and to `dropped`, and what it read.
 struct ArgRead {
     from: Scope,
     to: Scope,
@@ -222,6 +223,10 @@ struct ArgRead {
 /// previous step's output, and `has_previous`, `separate`, `top`, `body`, `open_args`,
 /// `earlier_fns`.
 type ArgKey = (usize, [bool; 6], usize);
+
+/// What reading the steps after a call depends on besides the scope: the first of them, how many
+/// there are, and `separate`, `top`, `body`, `open_args`, `earlier_fns`.
+type RestKey = (usize, usize, [bool; 4], usize);
 
 impl FnVars {
     pub(crate) fn push(&mut self, f: (Sym, Ty)) {
@@ -308,6 +313,10 @@ pub(crate) struct Elab<'a> {
     /// The arguments of calls of the group read together read so far, by `ArgKey`: an argument
     /// read again from the same scope (a reading of the argument around it) takes them.
     args_read: crate::hash::FastMap<ArgKey, Vec<ArgRead>>,
+    /// The steps after calls of the group read with the previous step's output, by `RestKey`:
+    /// read again from the same scope (the reading of the call before them), they are the same
+    /// node.
+    rests_read: crate::hash::FastMap<RestKey, Vec<ArgRead>>,
 }
 
 /// The local variables the top-level statements of a program bound so far, which the later
@@ -370,6 +379,7 @@ impl<'a> Elab<'a> {
             dropped: Vec::new(),
             kinds: Default::default(),
             args_read: Default::default(),
+            rests_read: Default::default(),
         }
     }
 
@@ -937,13 +947,43 @@ impl<'a> Elab<'a> {
     pub(crate) fn stages(&mut self, ss: Stages, stages: Vec<Pipe>) -> Result<Vec<Pipe>, String> {
         let outer = self.has_previous;
         self.has_previous |= stages.iter().any(starts_with_value);
-        let r = self.stages_on(ss, stages);
+        let r = self.stages_on(ss, stages, false);
         self.has_previous = outer;
         r
     }
 
-    fn stages_on(&mut self, ss: Stages, mut stages: Vec<Pipe>) -> Result<Vec<Pipe>, String> {
+    /// The steps `rest` after a call of the group read with the previous step's output, as one
+    /// node: the steps from the second on are the node read for them before from the same scope,
+    /// where the call before them was the first to maybe give a value (`stages_on`).
+    fn rest_with_previous(&mut self, rest: Stages) -> Result<Pipe, String> {
+        let key = self.rest_key(rest);
+        let r = self.noted(|e| {
+            let outer = e.has_previous;
+            e.has_previous = true;
+            let r = e.stages_on(rest, Vec::new(), true);
+            e.has_previous = outer;
+            Ok(seq_of(r?))
+        });
+        let read = r.read.clone();
+        self.rests_read.entry(key).or_default().push(r);
+        read
+    }
+
+    fn rest_key(&self, ss: Stages) -> RestKey {
+        (ss.first.as_ptr() as usize, ss.len(), [self.separate, self.top, self.body, self.open_args], self.earlier_fns)
+    }
+
+    /// The stages `ss` after `stages`; where `shares`, read with the previous step's output, the
+    /// steps from one on that were read so before (`rest_with_previous`) are that node.
+    fn stages_on(&mut self, ss: Stages, mut stages: Vec<Pipe>, shares: bool) -> Result<Vec<Pipe>, String> {
         for i in 0..ss.len() {
+            if shares
+                && let Some(r) = self.rests_read.get(&self.rest_key(ss.from(i))).and_then(|rs| rs.iter().find(|r| self.in_scope(&r.from)))
+            {
+                let r = (r.to.clone(), r.used.clone(), r.dropped.clone(), r.read.clone());
+                stages.push(self.read_again(r)?);
+                return Ok(stages);
+            }
             let s = ss.at(i);
             let x = &s[0];
             let flat = match &x.node {
@@ -965,9 +1005,12 @@ impl<'a> Elab<'a> {
             if !had && i + 1 < ss.len() && matches!(&p, Pipe::App(Fun::Def(c), _) if c.def.open) {
                 stages.push(p);
                 let rest = ss.from(i + 1);
-                let q = self.readings(On::Previous, 2, &mut |e: &mut Self, k| {
-                    e.has_previous = k == Choice::PREVIOUS;
-                    Ok(seq_of(crate::interp::eval::deep(|| e.stages(rest, Vec::new()))?))
+                let q = self.readings(On::Previous, 2, &mut |e: &mut Self, k| match k {
+                    Choice::PREVIOUS => crate::interp::eval::deep(|| e.rest_with_previous(rest)),
+                    _ => {
+                        e.has_previous = false;
+                        Ok(seq_of(crate::interp::eval::deep(|| e.stages(rest, Vec::new()))?))
+                    }
                 })?;
                 stages.push(q);
                 return Ok(stages);
@@ -1505,20 +1548,31 @@ impl<'a> Elab<'a> {
     fn open_arg(&mut self, x: &Syn, has_previous: bool, ty: &Ty) -> Result<Pipe, String> {
         let key = (x as *const Syn as usize, [has_previous, self.has_previous, self.separate, self.top, self.body, self.open_args], self.earlier_fns);
         if let Some(r) = self.args_read.get(&key).and_then(|rs| rs.iter().find(|r| self.in_scope(&r.from))) {
-            let (to, read) = (r.to.clone(), r.read.clone());
-            self.used.extend_from_slice(&r.used);
-            self.dropped.extend_from_slice(&r.dropped);
-            self.set_scope(to);
-            return read;
+            let r = (r.to.clone(), r.used.clone(), r.dropped.clone(), r.read.clone());
+            return self.read_again(r);
         }
+        let r = self.noted(|e| e.open_arg_read(x, has_previous, ty));
+        let read = r.read.clone();
+        self.args_read.entry(key).or_default().push(r);
+        read
+    }
+
+    /// `read` from the scope now, with what it adds to `used` and `dropped` and the scope it leaves.
+    fn noted(&mut self, read: impl FnOnce(&mut Self) -> Result<Pipe, String>) -> ArgRead {
         let from = self.scope();
         let (used, dropped) = (self.used.len(), self.dropped.len());
-        let read = self.open_arg_read(x, has_previous, ty);
+        let read = read(self);
         let mut seen = rustc_hash::FxHashSet::default();
         let added: Vec<Sym> = self.used.drain(used..).filter(|n| seen.insert(*n)).collect();
         self.used.extend_from_slice(&added);
-        let r = ArgRead { from, to: self.scope(), used: added, dropped: self.dropped[dropped..].to_vec(), read: read.clone() };
-        self.args_read.entry(key).or_default().push(r);
+        ArgRead { from, to: self.scope(), used: added, dropped: self.dropped[dropped..].to_vec(), read }
+    }
+
+    /// What an `ArgRead` read, taken again: its scope after, what it added, what it read.
+    fn read_again(&mut self, (to, used, dropped, read): (Scope, Vec<Sym>, Vec<Sym>, Result<Pipe, String>)) -> Result<Pipe, String> {
+        self.used.extend_from_slice(&used);
+        self.dropped.extend_from_slice(&dropped);
+        self.set_scope(to);
         read
     }
 

@@ -726,8 +726,12 @@ pub(crate) fn values_done(params: &[crate::types::Param], args: &[Pipe]) -> bool
 /// the parameters it reads, by position; inside the body of an `@inline` call too, which shares
 /// the run.
 pub(crate) fn reads(p: &Pipe, names: &mut Vec<Name>, params: &mut Vec<usize>) {
+    reads_with(p, names, params, &mut Default::default());
+}
+
+fn reads_with(p: &Pipe, names: &mut Vec<Name>, params: &mut Vec<usize>, steps: &mut StepReads) {
     let mut seen = Seen { names: names.iter().copied().collect(), choices: Default::default() };
-    reads_in(p, names, &mut seen, params);
+    reads_in(p, names, &mut seen, params, steps);
 }
 
 /// The names found so far, and the choices walked, which readings of the arguments around them
@@ -737,10 +741,28 @@ struct Seen {
     choices: rustc_hash::FxHashSet<usize>,
 }
 
+/// What `reads` found of each step readings share (`Pipe::shared`), holding the step: the names
+/// and the parameters it reads, each in the order first read.
+type StepReads = crate::hash::FastMap<usize, (Pipe, std::rc::Rc<(Vec<Name>, Vec<usize>)>)>;
+
+/// `reads` of the step `q` alone, found once where readings share it.
+fn step_reads(q: &Pipe, steps: &mut StepReads) -> std::rc::Rc<(Vec<Name>, Vec<usize>)> {
+    if let Some((_, r)) = q.shared().and_then(|k| steps.get(&k)) {
+        return r.clone();
+    }
+    let (mut names, mut params) = (Vec::new(), Vec::new());
+    reads_with(q, &mut names, &mut params, steps);
+    let r = std::rc::Rc::new((names, params));
+    if let Some(k) = q.shared() {
+        steps.insert(k, (q.clone(), r.clone()));
+    }
+    r
+}
+
 /// `reads`, `seen` the names in `names`.
-fn reads_in(p: &Pipe, names: &mut Vec<Name>, seen: &mut Seen, params: &mut Vec<usize>) {
+fn reads_in(p: &Pipe, names: &mut Vec<Name>, seen: &mut Seen, params: &mut Vec<usize>, steps: &mut StepReads) {
     if stack_low() {
-        return on_new_stack(|| reads_in(p, names, seen, params));
+        return on_new_stack(|| reads_in(p, names, seen, params, steps));
     }
     match p {
         Pipe::Name(n) if *n == crate::sema::ast::given() => {}
@@ -748,7 +770,7 @@ fn reads_in(p: &Pipe, names: &mut Vec<Name>, seen: &mut Seen, params: &mut Vec<u
         Pipe::Var(Slot::Param(i, _, _)) if !params.contains(i) => params.push(*i),
         Pipe::Name(_) | Pipe::Var(Slot::Local(..) | Slot::Param(..)) => {}
         Pipe::App(f, ps) => {
-            ps.iter().for_each(|q| reads_in(q, names, seen, params));
+            ps.iter().for_each(|q| reads_in(q, names, seen, params, steps));
             if let Fun::Def(c) = f
                 && c.def.inline
             {
@@ -756,7 +778,7 @@ fn reads_in(p: &Pipe, names: &mut Vec<Name>, seen: &mut Seen, params: &mut Vec<u
                 // fed too, and so are the locals it binds, which each copy of the body binds
                 // under names of its own.
                 let mut own = Vec::new();
-                reads(&c.body, &mut own, &mut Vec::new());
+                reads_with(&c.body, &mut own, &mut Vec::new(), steps);
                 own.retain(|n| !binds(&c.body, *n) && !c.def.params.iter().any(|q| *n == q.name) && !seen.names.contains(n));
                 seen.names.extend(own.iter().copied());
                 names.append(&mut own);
@@ -765,26 +787,30 @@ fn reads_in(p: &Pipe, names: &mut Vec<Name>, seen: &mut Seen, params: &mut Vec<u
         Pipe::Seq(ps) => {
             let mut bound: rustc_hash::FxHashSet<Name> = Default::default();
             for q in ps.iter() {
-                let mut read = Vec::new();
-                reads(q, &mut read, params);
-                for n in read {
-                    if !bound.contains(&n) && seen.names.insert(n) {
-                        names.push(n);
+                let read = step_reads(q, steps);
+                for i in &read.1 {
+                    if !params.contains(i) {
+                        params.push(*i);
+                    }
+                }
+                for n in &read.0 {
+                    if !bound.contains(n) && seen.names.insert(*n) {
+                        names.push(*n);
                     }
                 }
                 bound.extend(bound_locals(q));
             }
         }
-        Pipe::Bind(_, q, _) | Pipe::Unpack(_, q) => reads_in(q, names, seen, params),
-        Pipe::Tuple(ps, _) => ps.iter().for_each(|(q, _)| reads_in(q, names, seen, params)),
+        Pipe::Bind(_, q, _) | Pipe::Unpack(_, q) => reads_in(q, names, seen, params, steps),
+        Pipe::Tuple(ps, _) => ps.iter().for_each(|(q, _)| reads_in(q, names, seen, params, steps)),
         Pipe::Apply(a) => match &a.head {
-            Head::Call { call, .. } => reads_in(call, names, seen, params),
+            Head::Call { call, .. } => reads_in(call, names, seen, params, steps),
             Head::Value(f, args) => {
-                reads_in(f, names, seen, params);
-                args.iter().for_each(|(q, _)| reads_in(q, names, seen, params));
+                reads_in(f, names, seen, params, steps);
+                args.iter().for_each(|(q, _)| reads_in(q, names, seen, params, steps));
             }
         },
-        Pipe::Choice(c) if seen.choices.insert(std::sync::Arc::as_ptr(c) as usize) => c.readings.iter().flatten().for_each(|q| reads_in(q, names, seen, params)),
+        Pipe::Choice(c) if seen.choices.insert(std::sync::Arc::as_ptr(c) as usize) => c.readings.iter().flatten().for_each(|q| reads_in(q, names, seen, params, steps)),
         Pipe::Choice(_) => {}
         Pipe::Lit(_) | Pipe::Var(Slot::Global(_) | Slot::Given(_)) | Pipe::FnValue(_) => {}
     }

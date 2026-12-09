@@ -68,10 +68,17 @@ impl Drop for Pipe {
 /// each node it has, so no other node takes the address it is found by while the table lives.
 pub(crate) struct Facts<V>(crate::hash::FastMap<(usize, usize), (Pipe, V)>);
 
-/// The choices a walk with `Pipe::each` has gone into, by address: readings share them, so it
-/// goes into each once.
+/// The shared nodes (`Pipe::shared`) a walk with `Pipe::each` has gone into: it goes into each
+/// once.
 #[derive(Default)]
 pub(crate) struct Walked(std::cell::RefCell<rustc_hash::FxHashSet<usize>>);
+
+impl Walked {
+    /// Whether the walk goes into `p`: a node no reading shares, or a shared one the first time.
+    fn first(&self, p: &Pipe) -> bool {
+        p.shared().is_none_or(|k| self.0.borrow_mut().insert(k))
+    }
+}
 
 impl<V: Copy> Default for Facts<V> {
     fn default() -> Self {
@@ -328,6 +335,48 @@ impl Choice {
     /// A reading that is read, for printing: the one picked, else the first.
     pub fn shown(&self) -> Option<&Pipe> {
         self.pick().and_then(|k| self.readings[k].as_ref().ok()).or_else(|| self.readings.iter().find_map(|r| r.as_ref().ok()))
+    }
+
+    /// The reading at `k` with its steps in one list, as they were read: a reading with the
+    /// previous step's output ends in the one of the choice after it, which it shares
+    /// (`Elab::stages_on`).
+    pub(crate) fn steps(&self, k: usize) -> Result<Pipe, String> {
+        let q = self.reading(k)?;
+        Ok(match self.on == On::Previous && k == Choice::PREVIOUS {
+            true => spliced(q),
+            false => q.clone(),
+        })
+    }
+}
+
+/// `q` with the sequences written nowhere that end it, one in the next, put in its own list.
+fn spliced(q: &Pipe) -> Pipe {
+    let Pipe::Seq(ps) = q else { return q.clone() };
+    let mut out: Vec<Pipe> = Vec::new();
+    let mut at = ps;
+    while let Some((last, steps)) = at.split_last() {
+        out.extend_from_slice(steps);
+        match last {
+            Pipe::Seq(n) if n.at.get().is_none() => at = n,
+            last => {
+                out.push(last.clone());
+                break;
+            }
+        }
+    }
+    Pipe::Seq(Placed::new(out.into(), ps.at.clone()))
+}
+
+impl Pipe {
+    /// The address of a node the readings of an item may share (`Elab::open_arg`,
+    /// `Elab::stages_on`): a choice, or a sequence written nowhere. A walk over every reading
+    /// goes into each once.
+    pub(crate) fn shared(&self) -> Option<usize> {
+        match self {
+            Pipe::Choice(c) => Some(Arc::as_ptr(c) as usize),
+            Pipe::Seq(ps) if ps.at.get().is_none() => Some(Arc::as_ptr(ps.arc()) as *const Pipe as usize),
+            _ => None,
+        }
     }
 }
 
@@ -1113,7 +1162,8 @@ impl Pipe {
                     }
                 }
             }
-            Pipe::Seq(ps) => ps.iter().for_each(f),
+            Pipe::Seq(ps) if walked.first(self) => ps.iter().for_each(f),
+            Pipe::Seq(_) => {}
             Pipe::Bind(_, p, _) => f(p),
             Pipe::Tuple(ps, _) => ps.iter().for_each(|(q, _)| f(q)),
             Pipe::Unpack(_, q) => f(q),
@@ -1124,7 +1174,7 @@ impl Pipe {
                     args.iter().for_each(|(q, _)| f(q));
                 }
             },
-            Pipe::Choice(c) if walked.0.borrow_mut().insert(Arc::as_ptr(c) as usize) => c.readings.iter().flatten().for_each(f),
+            Pipe::Choice(c) if walked.first(self) => c.readings.iter().flatten().for_each(f),
             Pipe::Choice(_) => {}
         }
     }
@@ -1136,6 +1186,7 @@ impl Pipe {
             return crate::interp::eval::on_new_stack(|| self.each_in_expr(walked, f));
         }
         match self {
+            Pipe::Seq(_) if !walked.first(self) => {}
             Pipe::Seq(ps) => {
                 let (e, steps) = ps.split_last().expect("a sequence has a last step");
                 steps.iter().for_each(&mut *f);
@@ -1686,7 +1737,10 @@ fn w_show(o: &mut Out, p: &Pipe) {
         Pipe::FnValue(q) => w_show(o, q),
         Pipe::Choice(c) => {
             if let Some(q) = c.shown() {
-                w_show(o, q);
+                match c.on {
+                    On::Previous => w_show(o, &spliced(q)),
+                    On::Arg => w_show(o, q),
+                }
             }
         }
         Pipe::Apply(a) => match &a.head {

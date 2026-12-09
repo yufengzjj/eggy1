@@ -280,12 +280,22 @@ pub(crate) fn fill(p: &Pipe, params: &[crate::sema::infer::ParamUse]) -> Pipe {
     fill_in(p, params, &mut Default::default())
 }
 
-/// `fill`, `done` the choices filled by address, each holding its choice: readings share them,
-/// so each is filled once and its copy shared alike.
-fn fill_in(p: &Pipe, params: &[crate::sema::infer::ParamUse], done: &mut crate::hash::FastMap<usize, (Arc<Choice>, Pipe)>) -> Pipe {
+/// `fill`, `done` the shared nodes filled (`Pipe::shared`), each holding its node: each is filled
+/// once and its copy shared alike.
+fn fill_in(p: &Pipe, params: &[crate::sema::infer::ParamUse], done: &mut crate::hash::FastMap<usize, (Pipe, Pipe)>) -> Pipe {
     if crate::interp::eval::stack_low() {
         return crate::interp::eval::on_new_stack(|| fill_in(p, params, done));
     }
+    let Some(k) = p.shared() else { return fill_node(p, params, done) };
+    if let Some((_, q)) = done.get(&k) {
+        return q.clone();
+    }
+    let q = fill_node(p, params, done);
+    done.insert(k, (p.clone(), q.clone()));
+    q
+}
+
+fn fill_node(p: &Pipe, params: &[crate::sema::infer::ParamUse], done: &mut crate::hash::FastMap<usize, (Pipe, Pipe)>) -> Pipe {
     let mut all = |ps: &[Pipe]| ps.iter().map(|q| fill_in(q, params, done)).collect::<Vec<_>>();
     match p {
         Pipe::Tuple(ps, cell) => Pipe::Tuple(
@@ -307,13 +317,8 @@ fn fill_in(p: &Pipe, params: &[crate::sema::infer::ParamUse], done: &mut crate::
         Pipe::FnValue(q) => Pipe::FnValue(Arc::new(fill_in(q, params, done))),
         Pipe::Apply(a) => Pipe::Apply(Arc::new(a.map(|q| Ok::<_, ()>(fill_in(q, params, done))).unwrap())),
         Pipe::Choice(c) => {
-            if let Some((_, q)) = done.get(&(Arc::as_ptr(c) as usize)) {
-                return q.clone();
-            }
             let readings = c.readings.iter().map(|r| r.as_ref().map(|q| fill_in(q, params, done)).map_err(String::clone)).collect();
-            let q = Pipe::Choice(Arc::new(Choice { readings, on: c.on, picked: c.picked.clone() }));
-            done.insert(Arc::as_ptr(c) as usize, (c.clone(), q.clone()));
-            q
+            Pipe::Choice(Arc::new(Choice { readings, on: c.on, picked: c.picked.clone() }))
         }
         Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) => p.clone(),
     }

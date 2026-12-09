@@ -1269,12 +1269,12 @@ pub(crate) struct Subst<'s> {
     choices: Choices,
 }
 
-/// What `Subst::touches` and `Subst::pipe` found of each choice, by address: readings share
-/// them, so each is found once. Each holds its choice, so no other takes its address meanwhile.
+/// What `Subst::touches` and `Subst::pipe` found of each node readings share (`Pipe::shared`),
+/// found once. Each holds its node, so no other takes its address meanwhile.
 #[derive(Default)]
 struct Choices {
-    touches: std::cell::RefCell<crate::hash::FastMap<usize, (Arc<super::ast::Choice>, bool)>>,
-    copies: std::cell::RefCell<crate::hash::FastMap<usize, (Arc<super::ast::Choice>, Pipe)>>,
+    touches: std::cell::RefCell<crate::hash::FastMap<usize, (Pipe, bool)>>,
+    copies: std::cell::RefCell<crate::hash::FastMap<usize, (Pipe, Pipe)>>,
 }
 
 impl<'s> Subst<'s> {
@@ -1330,8 +1330,18 @@ impl<'s> Subst<'s> {
 
     /// Whether the copy of `p` puts anything in place.
     fn touches(&self, p: &Pipe) -> bool {
+        let Some(k) = p.shared() else { return self.touches_node(p) };
+        if let Some((_, b)) = self.choices.touches.borrow().get(&k) {
+            return *b;
+        }
+        let b = self.touches_node(p);
+        self.choices.touches.borrow_mut().insert(k, (p.clone(), b));
+        b
+    }
+
+    fn touches_node(&self, p: &Pipe) -> bool {
         if crate::interp::eval::stack_low() {
-            return crate::interp::eval::on_new_stack(|| self.touches(p));
+            return crate::interp::eval::on_new_stack(|| self.touches_node(p));
         }
         let one = |q: &Pipe| self.touches(q);
         match p {
@@ -1353,14 +1363,7 @@ impl<'s> Subst<'s> {
                 super::ast::Head::Call { call, written, .. } => one(call) || one(written),
                 super::ast::Head::Value(h, args) => one(h) || args.iter().any(|(q, _)| one(q)),
             },
-            Pipe::Choice(c) => {
-                if let Some((_, b)) = self.choices.touches.borrow().get(&(Arc::as_ptr(c) as usize)) {
-                    return *b;
-                }
-                let b = c.readings.iter().flatten().any(one);
-                self.choices.touches.borrow_mut().insert(Arc::as_ptr(c) as usize, (c.clone(), b));
-                b
-            }
+            Pipe::Choice(c) => c.readings.iter().flatten().any(one),
             Pipe::Lit(_) | Pipe::Var(_) => false,
         }
     }
@@ -1379,8 +1382,18 @@ impl<'s> Subst<'s> {
     }
 
     pub(crate) fn pipe(&self, p: &Pipe) -> Result<Pipe, String> {
+        let Some(k) = p.shared() else { return self.pipe_node(p) };
+        if let Some((_, q)) = self.choices.copies.borrow().get(&k) {
+            return Ok(q.clone());
+        }
+        let q = self.pipe_node(p)?;
+        self.choices.copies.borrow_mut().insert(k, (p.clone(), q.clone()));
+        Ok(q)
+    }
+
+    fn pipe_node(&self, p: &Pipe) -> Result<Pipe, String> {
         if crate::interp::eval::stack_low() {
-            return crate::interp::eval::on_new_stack(|| self.pipe(p));
+            return crate::interp::eval::on_new_stack(|| self.pipe_node(p));
         }
         if !self.runs && !self.touches(p) {
             return Ok(p.clone());
@@ -1412,23 +1425,16 @@ impl<'s> Subst<'s> {
                 Pipe::Var(Slot::Local(self.name(*n), self.holds(h)))
             }
             Pipe::FnValue(q) => Pipe::FnValue(Arc::new(self.pipe(q)?)),
-            Pipe::Choice(c) => {
-                if let Some((_, q)) = self.choices.copies.borrow().get(&(Arc::as_ptr(c) as usize)) {
-                    return Ok(q.clone());
+            Pipe::Choice(c) => match c.pick().filter(|_| !self.fresh) {
+                Some(k) => self.pipe(&c.steps(k)?)?,
+                None => {
+                    let readings = c.readings.iter().map(|r| match r {
+                        Ok(q) => self.pipe(q).map(Ok),
+                        Err(e) => Ok(Err(e.clone())),
+                    });
+                    Pipe::Choice(Arc::new(super::ast::Choice { on: c.on, readings: readings.collect::<Result<_, String>>()?, picked: self.cell(&c.picked) }))
                 }
-                let q = match c.pick().filter(|_| !self.fresh) {
-                    Some(k) => self.pipe(c.reading(k)?)?,
-                    None => {
-                        let readings = c.readings.iter().map(|r| match r {
-                            Ok(q) => self.pipe(q).map(Ok),
-                            Err(e) => Ok(Err(e.clone())),
-                        });
-                        Pipe::Choice(Arc::new(super::ast::Choice { on: c.on, readings: readings.collect::<Result<_, String>>()?, picked: self.cell(&c.picked) }))
-                    }
-                };
-                self.choices.copies.borrow_mut().insert(Arc::as_ptr(c) as usize, (c.clone(), q.clone()));
-                q
-            }
+            },
             Pipe::Apply(a) => {
                 let mut b = a.map(|q| self.pipe(q))?;
                 if self.fresh {
@@ -1515,7 +1521,7 @@ impl Settled<'_> {
         }
         let all = |ps: &[Pipe]| ps.iter().map(|q| self.pipe(q)).collect::<Result<Vec<_>, String>>();
         Ok(Some(match p {
-            Pipe::Choice(c) => self.pipe(c.reading(c.pick().unwrap_or(c.default()))?)?,
+            Pipe::Choice(c) => self.pipe(&c.steps(c.pick().unwrap_or(c.default()))?)?,
             Pipe::Seq(ps) => return Ok(self.list(ps, true)?.map(|v| Pipe::Seq(ps.with_value(v)))),
             Pipe::App(Fun::Def(c), args) => {
                 let real = self.def(&c.def);
@@ -1719,14 +1725,12 @@ pub(crate) fn any(p: &Pipe, bodies: bool, f: &mut dyn FnMut(&Pipe) -> bool) -> b
     any_in(p, bodies, f, &mut Default::default())
 }
 
-/// `any`, `seen` the choices walked: readings share them, and one walked found nothing.
+/// `any`, `seen` the shared nodes walked (`Pipe::shared`): one walked found nothing.
 fn any_in(p: &Pipe, bodies: bool, f: &mut dyn FnMut(&Pipe) -> bool, seen: &mut rustc_hash::FxHashSet<usize>) -> bool {
     if crate::interp::eval::stack_low() {
         return crate::interp::eval::on_new_stack(|| any_in(p, bodies, f, seen));
     }
-    if let Pipe::Choice(c) = p
-        && !seen.insert(Arc::as_ptr(c) as usize)
-    {
+    if p.shared().is_some_and(|k| !seen.insert(k)) {
         return false;
     }
     if f(p) {

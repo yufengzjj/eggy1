@@ -331,10 +331,13 @@ fn instances(p: &Pipe, out: &mut Vec<(Sym, Vec<Name>, std::sync::Arc<Pipe>, Vec<
 }
 
 /// The global variables `p` reads into `read` and binds into `bound`, also in the bodies of the
-/// functions it calls (`seen`, each once, and each choice once: readings share them).
+/// functions it calls (`seen`, each once, and each shared node once: `Pipe::shared`).
 fn globals_read(p: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], read: &mut Vec<usize>, bound: &mut Vec<usize>, seen: &mut Seen) {
     if crate::interp::eval::stack_low() {
         return crate::interp::eval::on_new_stack(|| globals_read(p, defs, read, bound, seen));
+    }
+    if p.shared().is_some_and(|k| !seen.shared.insert(k)) {
+        return;
     }
     let all = |ps: &[Pipe], read: &mut Vec<usize>, bound: &mut Vec<usize>, seen: &mut Seen| ps.iter().for_each(|q| globals_read(q, defs, read, bound, seen));
     match p {
@@ -366,17 +369,16 @@ fn globals_read(p: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], read: &mut 
                 args.iter().for_each(|(q, _)| globals_read(q, defs, read, bound, seen));
             }
         },
-        Pipe::Choice(c) if seen.choices.insert(std::sync::Arc::as_ptr(c) as usize) => c.readings.iter().flatten().for_each(|q| globals_read(q, defs, read, bound, seen)),
-        Pipe::Choice(_) => {}
+        Pipe::Choice(c) => c.readings.iter().flatten().for_each(|q| globals_read(q, defs, read, bound, seen)),
         Pipe::Lit(_) | Pipe::Name(_) | Pipe::Var(_) => {}
     }
 }
 
-/// The functions and the choices `globals_read` walked.
+/// The functions and the shared nodes `globals_read` walked.
 #[derive(Default)]
 struct Seen {
     names: rustc_hash::FxHashSet<Sym>,
-    choices: rustc_hash::FxHashSet<usize>,
+    shared: rustc_hash::FxHashSet<usize>,
 }
 
 /// How to bind `r` before its read: outside the arguments of calls, which may not run.
