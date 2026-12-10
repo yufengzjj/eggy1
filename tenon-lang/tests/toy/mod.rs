@@ -376,38 +376,14 @@ fn start(s: &Start) {
 }
 
 /// The library `toy`: the sources `sym`, which every program opens, and `toy`.
+include!("registered.rs");
+
 pub fn library() -> Library {
     let mut l = Library::new("toy");
     l.source("sym", include_str!("sym.tn"), "the toy host's element type");
     l.source("toy", include_str!("toy.tn"), "the toy host's library");
     l.opens("sym");
-    l.foreign::<Sym>(tenon_lang::rust_path!(Sym)).foreign::<Tally>(tenon_lang::rust_path!(Tally));
-    l.typed("sym.sym", typed!(sym));
-    l.typed("toy.sym_of", typed!(sym_of));
-    l.typed("sym.size", typed!(size));
-    l.typed("sym.vowels", typed!(vowels));
-    l.typed("sym.(eq sym).==", typed!(eq));
-    l.typed("sym.(show sym).show", typed!(show_sym));
-    l.typed("toy.(show tally).show", typed!(show_tally));
-    l.typed("toy.shorter", typed!(shorter));
-    l.typed("toy.low32", typed!(low32));
-    l.typed("toy.byte_at", typed!(byte_at));
-    l.typed("toy.total", typed!(total));
-    l.typed("toy.scaled", typed!(scaled));
-    l.typed("toy.upper", typed!(upper));
-    l.typed("toy.caps", typed!(caps));
-    l.typed("toy.trim", typed!(trim));
-    l.typed("toy.clip", typed!(clip));
-    l.typed("toy.drop_first", typed!(drop_first));
-    l.typed("toy.chars", typed!(chars));
-    l.typed("toy.new_tally", typed!(new_tally));
-    l.typed("toy.tally", typed!(tally));
-    l.typed("toy.left", typed!(left));
-    l.typed("toy.fast_calls", typed!(fast_calls));
-    l.typed("toy.memo_hits", typed!(memo_hits));
-    l.typed("toy.mode_seen", typed!(mode_seen));
-    l.typed("toy.budget_seen", typed!(budget_seen));
-    l.typed("toy.scopes", typed!(scopes));
+    register(&mut l);
     l.typed("toy.on_chars", typed!(on_chars::<Syms>));
     l.typed("toy.best", typed!(best::<Syms>));
     l.typed("toy.retry", typed!(retry::<RunCond<Vec<Sym>>, Syms, Syms>));

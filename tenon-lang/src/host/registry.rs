@@ -133,6 +133,17 @@ impl Library {
         self
     }
 
+    /// Whether the code of the `extern` item of full name `full` (`M.NAME`) is registered:
+    /// code `tenon_rust` generates registers what the host has not.
+    pub fn has_code(&self, full: &str) -> bool {
+        self.defs.iter().any(|(f, _)| f.to_string() == full)
+    }
+
+    /// Whether a Rust type holds the values of the foreign type `name`.
+    pub fn has_type(&self, name: &str) -> bool {
+        self.types.iter().any(|t| t.name == name)
+    }
+
     /// The code of the `extern` item of full name `full` (`@prefix M.SYM` for an operator
     /// written before its operand): the typed host function `f` (`typed!`), whose path the item
     /// declares.

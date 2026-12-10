@@ -28,7 +28,7 @@ use body::Fc;
 use calls::back_expr;
 use uses::{cycles, gives_new};
 
-pub use register::{Source, registration};
+pub use register::{Source, host_registration, registration};
 
 type R<T> = Result<T, String>;
 

@@ -25,14 +25,13 @@ type SemiSwitches = (u64, u64, u64, u64, u64, u64, u64, u64, u64);
 
 /// The sources `term.tn` and `mba.tn`, the Rust code of their built-in functions, the Rust
 /// types of their foreign types and what a program start means to them. Every program opens
-/// `term`; `(import "mba")` reads `mba`.
+/// `term`; `(import "mba")` reads `mba`. The functions generic in Rust are registered here at
+/// their types, the others by the code `build.rs` generates from the sources (`register`).
 pub fn library() -> Library {
     let mut l = Library::new("mba");
     l.source("term", include_str!("term.tn"), "the host's element type");
     l.source("mba", include_str!("mba.tn"), "the library of the simplification");
     l.opens("term");
-    l.foreign::<Cand>(tenon_lang::rust_path!(crate::cand::Cand)).foreign::<Counter>(tenon_lang::rust_path!(crate::counter::Counter));
-    crate::lims::register(&mut l);
     register_passes(&mut l);
     l.typed("mba.scope", typed!(scope::<Terms>));
     l.typed("mba.best", typed!(best::<Terms>));
@@ -42,41 +41,15 @@ pub fn library() -> Library {
     l.typed("mba.again", typed!(again::<Terms, Terms>));
     l.typed("mba.tag", typed!(tag::<Terms>));
     l.typed("mba.origin", typed!(origin::<Terms>));
-    l.typed("mba.label", typed!(label));
     l.typed("mba.prepass", typed!(prepass::<Terms>));
-    l.typed("mba.egglog", typed!(egglog));
-    l.typed("mba.take_minimal", typed!(take_minimal));
     l.typed("mba.polish", typed!(polish::<Terms>));
-    l.typed("mba.reprint", typed!(reprint));
-    l.typed("mba.settle", typed!(settle));
     l.typed("mba.skip", typed!(skip::<Value>));
-    l.typed("term.parse", typed!(parse_text));
-    l.typed("term.(eq term).==", typed!(eq));
-    l.typed("term.(show term).show", typed!(show::<Cand>));
-    l.typed("mba.(show counter).show", typed!(show::<Counter>));
-    l.typed("mba.new_counter", typed!(crate::counter::Counter::new));
-    l.typed("mba.counter", typed!(crate::counter::Counter::within));
-    l.typed("mba.left", typed!(crate::counter::Counter::left));
-    l.typed("mba.pre_done", typed!(pre_done));
-    l.typed("term.size", typed!(crate::cand::Cand::size));
-    l.typed("term.vars", typed!(vars));
-    l.typed("term.depth", typed!(depth));
-    l.typed("term.mul", typed!(mul));
-    l.typed("term.bitconst", typed!(bitconst));
-    l.typed("term.arith_in_bit", typed!(arith_in_bit));
-    l.typed("term.shift", typed!(shift));
-    l.typed("term.div", typed!(div));
-    l.typed("mba.opaque", typed!(opaque_term));
-    l.typed("mba.minimal", typed!(minimal));
-    l.typed("mba.mixed", typed!(mixed));
-    l.typed("mba.selects", typed!(selects));
-    l.typed("mba.replaceable", typed!(replaceable));
-    l.typed("mba.no_leaves", typed!(no_leaves));
-    l.typed("mba.wide", typed!(wide));
-    l.typed("mba.const_bitwise", typed!(const_bitwise));
+    register(&mut l);
     l.on_start(start);
     l
 }
+
+include!(concat!(env!("OUT_DIR"), "/registered.rs"));
 
 /// A foreign value as its type writes it.
 pub fn show<T: Foreign>(x: &T) -> String {

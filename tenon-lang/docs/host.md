@@ -60,6 +60,7 @@ pub fn library() -> Library {
 
 每个 `extern` 项（`impl` 的 `extern` 方法也是）的代码按**全名**登记：`"sym.size"`、`"toy.memo"`、方法写 `"sym.(show sym).show"`、`"toy.(show tally).show"`（模块、`.`、`(TRAIT 类型)`、`.`、方法名）。短名不认：登记 `"f"` 而源声明的是 `t1.f` 时报 `the code of f is registered, and its sources declare no extern f`。写在操作数前的运算符（`@prefix`，《[函数定义](functions.md#def)》 第 1 节）登记为 `"@prefix num.!"`，同一个模块可以另有同名的中缀运算符 `"num.!"`；运算符的 `extern` 必须写 `@rust PATH`。
 
+- `has_code(full)`、`has_type(name)`：这个库是否已登记了全名 `full` 的项的代码、外部类型 `name` 的 Rust 类型；生成的登记代码只登记宿主还没登记的（第 10.2 节）。
 - `typed(full, typed!(f))`：有类型的宿主函数 `f`（第 3 节）；`full` 是 `&'static str`（字面量或 `concat!`），驻留时不复制；`f` 的路径要是它的项声明的 Rust 路径（第 5 节）。这是登记代码的唯一方法，std 也用它，运算符的代码也是（`num` 的 `eq`、`ord`、`arith` 的实现和 `!`）。
 
 时限不归语言管：要限时的宿主在自己的函数里查（玩具宿主的 `upper`、`best`、`memo`……、mba 的 pass 和组合子开头 `if past() { return ...; }`，把最后一个参数的值作成结果类型的值给出：原样、它的 `some` 或只有它的列表）。
@@ -366,7 +367,7 @@ fn past() -> bool {
 <a id="build-rs"></a>
 ### 10.2 `build.rs` 的写法和生成的模块
 
-宿主在 `build.rs` 里调 `tenon_rust::build(Build { libraries, programs, out })`：
+宿主在 `build.rs` 里调 `tenon_rust::build(Build { libraries, programs, out, registration })`：
 
 ```rust
 let toy = tenon_rust::declared("toy", &[("sym", "../../tests/toy/sym.tn"), ("toy", "../../tests/toy/toy.tn")], &["sym"]);
@@ -375,6 +376,7 @@ toy.and_then(|toy| {
         libraries: vec![tenon_lang::std::library(), toy],
         programs: &[("memo", "programs/memo.tn"), ("steps", "programs/steps.tn")],
         out: "programs.rs",
+        registration: None,
     })
 })
 .unwrap_or_else(|e| panic!("{e}"));
@@ -383,7 +385,8 @@ toy.and_then(|toy| {
 - `tenon_rust::declared(name, sources, opens)` 是宿主的库，只登记源：`Library::declared(name)` 登记 `sources`（模块和文件的路径，相对包的根）和 `opens`（第 2.3 节），`build.rs` 里不运行宿主的代码，宿主的 crate 也不是 build-dependency；
 - 按次序装上 `libraries`（`install`，第 5 节；程序用 std 时 `tenon_lang::std::library()` 放在第一个，它的代码就在 `tenon-lang` 里）；
 - 读、查 `programs` 的每个文件（Rust 模块的名字和文件的路径），出错时给出 `PATH: 消息`，`build.rs` 就此失败；
-- 把每个程序写成 `#[allow(ALLOW)] pub mod NAME { ... }`，一起写到 `OUT_DIR/out`；读过的每个文件（`declared` 的源和程序）发出 `cargo:rerun-if-changed`。
+- 把每个程序写成 `#[allow(ALLOW)] pub mod NAME { ... }`，一起写到 `OUT_DIR/out`；读过的每个文件（`declared` 的源和程序）发出 `cargo:rerun-if-changed`；
+- `registration: Some((modules, file))` 时再把宿主的库（模块 `modules`，已装上）的登记代码写到 `OUT_DIR/file`（`tenon_rust::host_registration(modules)`）：一个 `pub(crate) fn register(l: &mut Library)`，对每个外部类型和每个 `extern` 项（`impl` 的方法也是），宿主还没登记的（`Library::has_type`、`has_code`）按它声明的 Rust 路径登记：`obj` 的 `l.foreign::<PATH>(PATH)`、`word` 的 `l.word::<PATH>(NAME, PATH)`、别的载体 `l.carried`，项 `l.typed(FULL, Named { f: PATH, path: PATH })`。项的函数要是按语言的类型写的宿主函数（第 3 节）。收函数的、类型里有类型变量的、有约束的项在 Rust 里是泛型，实例化的类型只有宿主知道（`best::<RunStep<..>>`、`skip::<Value>`），生成的代码不登记，宿主在调 `register` 之前自己登记；带类型参数的外部类型也是。只在类型上泛型的函数可以在声明的路径上写出实例化（`@rust eggy1::builtin_passes::show::<eggy1::cand::Cand>`），编译后的代码也照这个路径调用。宿主在登记库的模块里 `include!(concat!(env!("OUT_DIR"), "/FILE"))`，`library()` 里先登记源、`opens`、泛型的项，再 `register(&mut l)`、`on_start`。eggy1 的 mba 这样做（`build.rs`、`builtin_passes::library`）；玩具宿主没有 `build.rs`（它编进 `tenon-lang` 自己的测试，`tenon-lang` 不能依赖 `tenon-rust`），生成的 `tests/toy/registered.rs` 放在仓库里，`tenon-rust` 的测试 `registered` 核对它是生成的那份（`UPDATE_GOLDEN=1` 重写）。
 
 宿主的 crate 依赖 `tenon-lang`，build-dependency 是 `tenon-rust` 和 `tenon-lang`（`std::library()`），在要放模块的地方写 `include!(concat!(env!("OUT_DIR"), "/OUT"))`。`tenon-lang/tenon-rust/toy-build`（包 `tenon-rust-toy`）是玩具宿主的例子：`build.rs` 编 `programs/*.tn`，`src/lib.rs` 是玩具宿主的代码（`#[path] pub mod toy`）和 `include!`；eggy1 的 `build.rs` 把 `src/command.tn` 编成 `compiled::command`（《[eggy1 的程序](../../docs/mba/program.md#command-line)》 第 3 节）。
 

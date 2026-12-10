@@ -4,7 +4,7 @@
 //! parameter. The key, a hash of the fields made once, tells values apart and keys the memos of
 //! the passes that read them.
 
-use tenon_lang::{Foreign, Library, typed};
+use tenon_lang::Foreign;
 use std::cell::Cell;
 use std::hash::{Hash, Hasher};
 
@@ -131,15 +131,6 @@ macro_rules! lims {
         /// The names of the limits types, in the order of their constructors.
         #[cfg(test)]
         pub(crate) const NAMES: [&str; [$($name),*].len()] = [$($name),*];
-
-        /// Registers the limits types, their constructors `mba.new_NAME` and their `show`.
-        pub(crate) fn register(l: &mut Library) {
-            $(
-                l.foreign::<$ty>(tenon_lang::rust_path!($ty));
-                l.typed(concat!("mba.", stringify!($new)), typed!($new));
-                l.typed(concat!("mba.(show ", $name, ").show"), typed!(crate::builtin_passes::show::<$ty>));
-            )*
-        }
     };
 }
 

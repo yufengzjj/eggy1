@@ -8,6 +8,7 @@ use tenon_lang::{Carrier, Full, Sym};
 use tenon_lang::ir::*;
 use super::R;
 use super::calls::{back_expr, given, pass_expr};
+use super::types::has_vars;
 
 /// A source of a library: its module, the canonical path of its file and its text.
 pub struct Source<'a> {
@@ -21,8 +22,8 @@ pub struct Source<'a> {
 /// `pub fn library_MODULE() -> tenon_lang::Library` and its functions, after the `use` items they
 /// need, for a module or crate root of their own.
 pub fn registration(sources: &[Source]) -> R<String> {
-    let imports: String = sources.iter().map(|s| format!("(import @qualified {:?})\n", s.module)).collect();
-    crate::read(imports).map_err(|e| format!("the methods of the libraries' implementations: {e}"))?;
+    let modules: Vec<&str> = sources.iter().map(|s| s.module).collect();
+    read_impls(&modules)?;
     let mut out = String::from("use tenon_lang::rt::{self, Fallible, Plain};\n\n");
     let mut n = 0;
     for s in sources {
@@ -118,4 +119,49 @@ fn rust_type(t: &Ty) -> R<String> {
         }
         t => Err(format!("a value of type {} does not run in process", ty_text(t))),
     }
+}
+
+/// The Rust function `pub(crate) fn register(l: &mut tenon_lang::Library)` registering the code
+/// of the library of `modules`, installed, whose functions and types are a host's own, written
+/// for the language (`typed!`, `Foreign`) at the paths its sources declare: each foreign type
+/// and `extern` item the host has not registered yet (`Library::has_type`, `has_code`) at its
+/// declared path. An item taking a function, with a type variable or a constraint is generic in
+/// Rust, at types only the host knows, so it is left to the host, as is a foreign type with
+/// parameters.
+pub fn host_registration(modules: &[&str]) -> R<String> {
+    read_impls(modules)?;
+    let mut out = String::from("/// Registers the code of the library's items the host has not registered (`tenon_rust::host_registration`).\npub(crate) fn register(l: &mut tenon_lang::Library) {\n");
+    for m in modules {
+        let module = Sym::of(m);
+        for (name, carrier, _, path) in module_types(module) {
+            let Some(path) = path.filter(|p| !p.contains('<')) else { continue };
+            let line = match carrier {
+                Carrier::Obj => format!("l.foreign::<{path}>({path:?})"),
+                Carrier::Word => format!("l.word::<{path}>({:?}, {path:?})", name.as_str()),
+                c => format!("l.carried::<{path}>({:?}, {path:?}, tenon_lang::Carrier::{c:?})", name.as_str()),
+            };
+            writeln!(out, "    if !l.has_type({:?}) {{\n        {line};\n    }}", name.as_str()).unwrap();
+        }
+        for (full, sig, path) in module_externs(module) {
+            let generic = !sig.wheres.is_empty()
+                || has_vars(&sig.result)
+                || sig.params.iter().chain(&sig.last).any(|p| p.tail || matches!(p.ty, Ty::Fn(..)) || has_vars(&p.ty));
+            if generic {
+                continue;
+            }
+            let path = path.ok_or_else(|| format!("{full} declares no Rust path"))?;
+            let full = full.to_string();
+            writeln!(out, "    if !l.has_code({full:?}) {{\n        l.typed({full:?}, tenon_lang::Named {{ f: {path}, path: {:?} }});\n    }}", path.as_str()).unwrap();
+        }
+    }
+    out += "}\n";
+    Ok(out)
+}
+
+/// Reads a program importing `modules` (those no library opens, which every program reads), so
+/// the `extern` methods of their implementations are known (`ir::module_externs`).
+fn read_impls(modules: &[&str]) -> R<()> {
+    let opened: Vec<&str> = tenon_lang::installed().modules().into_iter().filter(|m| m.opened).map(|m| m.name).collect();
+    let imports: String = modules.iter().filter(|m| !opened.contains(m)).map(|m| format!("(import @qualified {m:?})\n")).collect();
+    crate::read(imports).map(|_| ()).map_err(|e| format!("the methods of the implementations of {}: {e}", modules.join(", ")))
 }

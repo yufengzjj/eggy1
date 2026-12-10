@@ -761,7 +761,7 @@ minimal_max_size_8bit = 5
 (foreign @clone @rust eggy1::counter::Counter counter obj)
 
 # A budget as counter(N), N the count it has left.
-(impl @structural (show counter) (extern @pure (show c:counter) text))
+(impl @structural (show counter) (extern @rust eggy1::builtin_passes::show::<eggy1::counter::Counter> @pure (show c:counter) text))
 
 # A counter of n, a budget: what the passes given it may take.
 (extern @rust eggy1::counter::Counter::new (new_counter n:num) counter)
@@ -932,7 +932,7 @@ minimal_max_size_8bit = 5
 (foreign @clone @rust eggy1::lims::ProofLims proof_lims obj)
 
 # Written as proof_lims(...), its fields in order.
-(impl @structural (show proof_lims) (extern @pure (show l:proof_lims) text))
+(impl @structural (show proof_lims) (extern @rust eggy1::builtin_passes::show::<eggy1::lims::ProofLims> @pure (show l:proof_lims) text))
 
 # The limits of the T-function proofs (`tfunc`, `lowbits`).
 (extern @rust eggy1::lims::new_proof_lims @pure (new_proof_lims tfunc_max_carries:num tfunc_max_states:num tfunc_max_factor:num) proof_lims)
@@ -941,7 +941,7 @@ minimal_max_size_8bit = 5
 (foreign @clone @rust eggy1::lims::TfuncLims tfunc_lims obj)
 
 # Written as tfunc_lims(...), its fields in order.
-(impl @structural (show tfunc_lims) (extern @pure (show l:tfunc_lims) text))
+(impl @structural (show tfunc_lims) (extern @rust eggy1::builtin_passes::show::<eggy1::lims::TfuncLims> @pure (show l:tfunc_lims) text))
 
 # The limits of `tfunc`, `tfunc_whole` and `replaceable`.
 (extern @rust eggy1::lims::new_tfunc_lims @pure (new_tfunc_lims tfunc_max_vars:num tfunc_max_size:num tfunc_points:num tfunc_max_try:num proof:proof_lims) tfunc_lims)
@@ -950,7 +950,7 @@ minimal_max_size_8bit = 5
 (foreign @clone @rust eggy1::lims::LowbitsLims lowbits_lims obj)
 
 # Written as lowbits_lims(...), its fields in order.
-(impl @structural (show lowbits_lims) (extern @pure (show l:lowbits_lims) text))
+(impl @structural (show lowbits_lims) (extern @rust eggy1::builtin_passes::show::<eggy1::lims::LowbitsLims> @pure (show l:lowbits_lims) text))
 
 # The limits of `lowbits` and the passes that follow known bits.
 (extern @rust eggy1::lims::new_lowbits_lims @pure (new_lowbits_lims lowbits_max_bits:num lowbits_max_context_bits:num lowbits_narrow_context_bits:num lowbits_max_try:num lowbits_max_values:num lowbits_max_product_bits:num lowbits_budget:num lowbits_wide_budget:num lowbits_max_low_rebuild:num lowbits_refine_bits:num lowbits_max_refine_bits:num lowbits_refine_budget:num lowbits_max_factor_terms:num proof:proof_lims) lowbits_lims)
@@ -959,7 +959,7 @@ minimal_max_size_8bit = 5
 (foreign @clone @rust eggy1::lims::SplitLims split_lims obj)
 
 # Written as split_lims(...), its fields in order.
-(impl @structural (show split_lims) (extern @pure (show l:split_lims) text))
+(impl @structural (show split_lims) (extern @rust eggy1::builtin_passes::show::<eggy1::lims::SplitLims> @pure (show l:split_lims) text))
 
 # The limits of `split_bits`.
 (extern @rust eggy1::lims::new_split_lims @pure (new_split_lims splits:num split_depth:num split_runs:num split_max_unknown_bits:num lowbits:lowbits_lims) split_lims)
@@ -968,7 +968,7 @@ minimal_max_size_8bit = 5
 (foreign @clone @rust eggy1::lims::DecLims dec_lims obj)
 
 # Written as dec_lims(...), its fields in order.
-(impl @structural (show dec_lims) (extern @pure (show l:dec_lims) text))
+(impl @structural (show dec_lims) (extern @rust eggy1::builtin_passes::show::<eggy1::lims::DecLims> @pure (show l:dec_lims) text))
 
 # The limits of the search of the shortest bitwise expressions (`decompose`).
 (extern @rust eggy1::lims::new_dec_lims @pure (new_dec_lims decompose_max_vars:num decompose_min_free_size:num decompose_max_free_classes:num decompose_fill_max_vars:num decompose_xor_max_shared:num) dec_lims)
@@ -977,7 +977,7 @@ minimal_max_size_8bit = 5
 (foreign @clone @rust eggy1::lims::RegionLims region_lims obj)
 
 # Written as region_lims(...), its fields in order.
-(impl @structural (show region_lims) (extern @pure (show l:region_lims) text))
+(impl @structural (show region_lims) (extern @rust eggy1::builtin_passes::show::<eggy1::lims::RegionLims> @pure (show l:region_lims) text))
 
 # The sizes of the linear regions rebuilt and evaluated whole, and the results the memos of their rebuilds keep.
 (extern @rust eggy1::lims::new_region_lims @pure (new_region_lims max_leaves:num max_wide_leaves:num used_leaves_budget:num memo_contexts:num) region_lims)
@@ -986,7 +986,7 @@ minimal_max_size_8bit = 5
 (foreign @clone @rust eggy1::lims::LinearLims linear_lims obj)
 
 # Written as linear_lims(...), its fields in order.
-(impl @structural (show linear_lims) (extern @pure (show l:linear_lims) text))
+(impl @structural (show linear_lims) (extern @rust eggy1::builtin_passes::show::<eggy1::lims::LinearLims> @pure (show l:linear_lims) text))
 
 # The limits of the rebuilds of a linear region from its values.
 (extern @rust eggy1::lims::new_linear_lims @pure (new_linear_lims common_multiple_min:num common_multiple_tries:num overlap_max_values:num overlap_max_choices:num overlap_max_terms:num related_rebuilds:num related_leaves_max_arith:num region:region_lims dec:dec_lims) linear_lims)
@@ -995,7 +995,7 @@ minimal_max_size_8bit = 5
 (foreign @clone @rust eggy1::lims::SemiLims semi_lims obj)
 
 # Written as semi_lims(...), its fields in order.
-(impl @structural (show semi_lims) (extern @pure (show l:semi_lims) text))
+(impl @structural (show semi_lims) (extern @rust eggy1::builtin_passes::show::<eggy1::lims::SemiLims> @pure (show l:semi_lims) text))
 
 # The limits of `semi_linear`.
 (extern @rust eggy1::lims::new_semi_lims @pure (new_semi_lims bit_splits:num semi_split_max_combos:num semi_half_flips:num semi_max_merges:num semi_max_code_groups:num shapes_max_size:num pairs_max_groups:num pairs_budget:num pairs_max_size:num pairs_max_scales:num pairs_max_carries:num linear:linear_lims) semi_lims)
@@ -1004,7 +1004,7 @@ minimal_max_size_8bit = 5
 (foreign @clone @rust eggy1::lims::BlockLims block_lims obj)
 
 # Written as block_lims(...), its fields in order.
-(impl @structural (show block_lims) (extern @pure (show l:block_lims) text))
+(impl @structural (show block_lims) (extern @rust eggy1::builtin_passes::show::<eggy1::lims::BlockLims> @pure (show l:block_lims) text))
 
 # The limits of the block rebuilds, `small_blocks` and `wide_blocks`.
 (extern @rust eggy1::lims::new_block_lims @pure (new_block_lims block_leaves:num block_combos:num block_max_block:num block_descent_rounds:num block_spread_points:num wide_blocks_max_term_leaves:num wide_blocks_max_block:num wide_blocks_steps:num wide_blocks_max_tables:num wide_blocks_max_wide_tables:num wide_blocks_max_functions:num wide_blocks_cache_size:num wide_blocks_descent_rounds:num wide_blocks_min_ratio:num region:region_lims dec:dec_lims) block_lims)
@@ -1013,7 +1013,7 @@ minimal_max_size_8bit = 5
 (foreign @clone @rust eggy1::lims::WideLims wide_lims obj)
 
 # Written as wide_lims(...), its fields in order.
-(impl @structural (show wide_lims) (extern @pure (show l:wide_lims) text))
+(impl @structural (show wide_lims) (extern @rust eggy1::builtin_passes::show::<eggy1::lims::WideLims> @pure (show l:wide_lims) text))
 
 # The limits of `clustered`, `cluster_regions` and `peel`.
 (extern @rust eggy1::lims::new_wide_lims @pure (new_wide_lims cluster_depth:num peel_min_size:num peel_spread_points:num region:region_lims) wide_lims)
@@ -1022,7 +1022,7 @@ minimal_max_size_8bit = 5
 (foreign @clone @rust eggy1::lims::PolyLims poly_lims obj)
 
 # Written as poly_lims(...), its fields in order.
-(impl @structural (show poly_lims) (extern @pure (show l:poly_lims) text))
+(impl @structural (show poly_lims) (extern @rust eggy1::builtin_passes::show::<eggy1::lims::PolyLims> @pure (show l:poly_lims) text))
 
 # The limits of `poly_mba`.
 (extern @rust eggy1::lims::new_poly_lims @pure (new_poly_lims poly_max_monos:num poly_monos_per_node:num poly_factor_tries:num poly_max_factor_monos:num poly_max_factor_vars:num poly_max_pivots:num poly_max_roots:num poly_max_factor_steps:num poly_max_solutions:num poly_max_shifted:num poly_max_shifted_monos:num poly_shifted_rest_ratio:num poly_max_atoms:num poly_max_masked_monos:num poly_masked_monos_ratio:num poly_max_masked_size:num poly_builds:num poly_branch_monos:num region:region_lims) poly_lims)
@@ -1031,7 +1031,7 @@ minimal_max_size_8bit = 5
 (foreign @clone @rust eggy1::lims::RelateLims relate_lims obj)
 
 # Written as relate_lims(...), its fields in order.
-(impl @structural (show relate_lims) (extern @pure (show l:relate_lims) text))
+(impl @structural (show relate_lims) (extern @rust eggy1::builtin_passes::show::<eggy1::lims::RelateLims> @pure (show l:relate_lims) text))
 
 # The limits of `relate` and `unify_operands`.
 (extern @rust eggy1::lims::new_relate_lims @pure (new_relate_lims related:num relate_max_written_out:num relate_max_free_product:num relate_max_parts:num relate_wide_max_percent:num unify_operands_max_leaves:num region:region_lims poly:poly_lims) relate_lims)
@@ -1040,7 +1040,7 @@ minimal_max_size_8bit = 5
 (foreign @clone @rust eggy1::lims::PolishLims polish_lims obj)
 
 # Written as polish_lims(...), its fields in order.
-(impl @structural (show polish_lims) (extern @pure (show l:polish_lims) text))
+(impl @structural (show polish_lims) (extern @rust eggy1::builtin_passes::show::<eggy1::lims::PolishLims> @pure (show l:polish_lims) text))
 
 # The limits of the polish passes `join_constants`, `join_linear` and `shift_cases`.
 (extern @rust eggy1::lims::new_polish_lims @pure (new_polish_lims join_constants_max_leaves:num join_constants_max_sets:num join_linear_max_groups:num join_linear_near_slack:num join_linear_near_moves:num join_linear_max_near_groups:num shift_cases_depth:num shift_cases_max_size:num shift_cases_amounts:num region:region_lims) polish_lims)
@@ -1049,7 +1049,7 @@ minimal_max_size_8bit = 5
 (foreign @clone @rust eggy1::lims::MinimalLims minimal_lims obj)
 
 # Written as minimal_lims(...), its fields in order.
-(impl @structural (show minimal_lims) (extern @pure (show l:minimal_lims) text))
+(impl @structural (show minimal_lims) (extern @rust eggy1::builtin_passes::show::<eggy1::lims::MinimalLims> @pure (show l:minimal_lims) text))
 
 # The limits of the minimality proofs.
 (extern @rust eggy1::lims::new_minimal_lims @pure (new_minimal_lims minimal_points:num minimal_lanes:num minimal_budget:num minimal_max_vars:num minimal_max_size_4bit:num minimal_max_size_8bit:num) minimal_lims)

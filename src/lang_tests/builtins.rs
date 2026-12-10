@@ -26,7 +26,7 @@ fn declarations() {
 fn every_pass_over_one_term_takes_a_term() {
     let alternative = |n: &str| crate::linear_mba::ALTERNATIVES.iter().any(|(a, _)| *a == n);
     for n in crate::builtin_passes::PASSES {
-        let s = builtin(&format!("mba.{n}")).sig;
+        let s = &builtin(&format!("mba.{n}")).sig;
         assert!(s.last.as_ref().is_some_and(|i| i.ty.to_string() == "term"), "{s}: a pass over one term takes a term");
         assert_eq!(s.result.to_string(), if alternative(n) { "term?" } else { "term" }, "{s}: an alternative gives term?, any other pass term");
     }

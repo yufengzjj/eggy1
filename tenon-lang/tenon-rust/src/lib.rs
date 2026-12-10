@@ -11,7 +11,7 @@
 
 mod generate;
 
-pub use generate::{Source, generate, registration};
+pub use generate::{Source, generate, host_registration, registration};
 
 use tenon_lang::{Compiled, Error, Library, Program, Text};
 
@@ -51,6 +51,10 @@ pub struct Build<'a> {
     pub programs: &'a [(&'a str, &'a str)],
     /// The file of `OUT_DIR` the modules are written to, which the crate `include!`s.
     pub out: &'a str,
+    /// The modules of a library of the host's own and the file of `OUT_DIR` its registration
+    /// (`host_registration`) is written to, which the crate `include!`s where it builds the
+    /// library.
+    pub registration: Option<(&'a [&'a str], &'a str)>,
 }
 
 /// The library `name` declared by its sources alone (`Library::declared`): each module and the
@@ -99,8 +103,9 @@ fn read_file(path: &str) -> Result<String, Error> {
 }
 
 /// Reads and checks each program of `b` with its libraries installed, and writes its Rust module
-/// (`pub mod NAME`, with `run`) to `OUT_DIR/OUT`; the generated code calls the libraries' Rust
-/// functions by the paths their sources declare, `crate::` the crate built.
+/// (`pub mod NAME`, with `run`) to `OUT_DIR/OUT`, and the registration of the host's library where
+/// `b` asks for it; the generated code calls the libraries' Rust functions by the paths their
+/// sources declare, `crate::` the crate built.
 pub fn build(b: Build) -> Result<(), Error> {
     tenon_lang::install(b.libraries)?;
     let mut out = String::new();
@@ -110,6 +115,12 @@ pub fn build(b: Build) -> Result<(), Error> {
         out += &format!("#[allow({ALLOW})]\npub mod {name} {{\n{module}\n}}\n\n");
     }
     let dir = std::env::var("OUT_DIR").map_err(|_| Error::new("OUT_DIR is not set: build runs in a build script"))?;
-    let file = std::path::Path::new(&dir).join(b.out);
-    std::fs::write(&file, out).map_err(|e| Error::new(format!("cannot write {}: {}", file.display(), e.kind())))
+    let write = |name: &str, text: String| {
+        let file = std::path::Path::new(&dir).join(name);
+        std::fs::write(&file, text).map_err(|e| Error::new(format!("cannot write {}: {}", file.display(), e.kind())))
+    };
+    if let Some((modules, file)) = b.registration {
+        write(file, host_registration(modules).map_err(Error::new)?)?;
+    }
+    write(b.out, out)
 }
