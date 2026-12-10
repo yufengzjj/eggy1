@@ -562,6 +562,50 @@ impl<'a, T> Pass<'a, Option<T>> for Option<&'a T> {
     }
 }
 
+/// A value parameter of a host function made of the compiled value `x` of a foreign type held
+/// in an `Rc` (`ir::in_rc`): `&T` borrowed, or `T` taken out where `x` holds the only `Rc`, the
+/// error `NAME takes ...` where it is shared. `x` is the `Rc` the call is given, in a temporary
+/// of the call's statement that a `&T` borrows from.
+pub trait Given<'a, T>: Sized {
+    fn given(x: &'a mut Option<Rc<T>>, name: &str) -> Result<Self, Error>;
+}
+
+impl<'a, T> Given<'a, T> for &'a T {
+    #[inline(always)]
+    fn given(x: &'a mut Option<Rc<T>>, _: &str) -> Result<&'a T, Error> {
+        Ok(x.as_deref().unwrap())
+    }
+}
+
+impl<'a, T> Given<'a, T> for T {
+    #[inline(always)]
+    fn given(x: &'a mut Option<Rc<T>>, name: &str) -> Result<T, Error> {
+        Rc::try_unwrap(x.take().unwrap()).map_err(|_| shared(name))
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn shared(name: &str) -> Error {
+    Error::new(format!("{name} takes its argument, which the program still holds: a value of a type held in an Rc is taken only at its last use"))
+}
+
+/// `x == y` by Rust's `PartialEq`: an implementation of `eq` a library declares without code of
+/// its own, `(extern @rust tenon_lang::rt::eq (== x:T y:T) num)`.
+pub fn eq<T: PartialEq + ?Sized>(x: &T, y: &T) -> bool {
+    x == y
+}
+
+/// `x` written by Rust's `Display`: an implementation of `show` without code of its own.
+pub fn display<T: std::fmt::Display + ?Sized>(x: &T) -> String {
+    x.to_string()
+}
+
+/// `x` written by Rust's `Debug`: an implementation of `show` without code of its own.
+pub fn debug<T: std::fmt::Debug + ?Sized>(x: &T) -> String {
+    format!("{x:?}")
+}
+
 /// The compiled value of type `T` a host function's result `self` stands for.
 pub trait Back<T> {
     fn back(self) -> T;
@@ -598,6 +642,27 @@ macro_rules! back_words {
 }
 
 back_words!(usize, isize, u32, bool);
+
+impl<T> Back<Rc<T>> for T {
+    #[inline(always)]
+    fn back(self) -> Rc<T> {
+        Rc::new(self)
+    }
+}
+
+impl<T> Back<Option<Rc<T>>> for Option<T> {
+    #[inline(always)]
+    fn back(self) -> Option<Rc<T>> {
+        self.map(Rc::new)
+    }
+}
+
+impl<T> Back<Vec<Rc<T>>> for Vec<T> {
+    #[inline(always)]
+    fn back(self) -> Vec<Rc<T>> {
+        self.into_iter().map(Rc::new).collect()
+    }
+}
 
 impl Back<Arc<str>> for String {
     #[inline(always)]

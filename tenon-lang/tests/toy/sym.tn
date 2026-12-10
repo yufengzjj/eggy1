@@ -3,7 +3,7 @@
 (rust crate::toy)
 
 # A symbol: a piece of text that is a value of its own type.
-(foreign @rust crate::toy::Sym sym obj)
+(foreign @clone @rust crate::toy::Sym sym obj)
 
 # The symbol of the text s.
 (extern @pure (sym s:text) sym)

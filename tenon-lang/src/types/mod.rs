@@ -22,6 +22,9 @@ pub struct ForeignType {
     pub doc: String,
     /// The spelling it has: `[X]` (`@brackets`).
     pub spelling: Option<Spelling>,
+    /// `@clone`: compiled code holds a value of this `obj` type as its Rust type, cloned (a
+    /// host's `Foreign + Clone`), not in an `Rc`.
+    pub cloned: bool,
 }
 
 /// A spelling of the language a foreign type declares its own by an attribute: `[X]`
@@ -182,7 +185,7 @@ fn mix(h: u64, x: u64) -> u64 {
 }
 
 impl ForeignType {
-    /// The item that declares it.
+    /// The item that declares it, without its Rust details (`@rust`, `@clone`).
     pub fn decl(&self) -> String {
         let attr = self.spelling.map_or_else(String::new, |l| format!("@{} ", l.name()));
         format!("(foreign {attr}{} {})", self.written(), self.carrier.name())
@@ -238,8 +241,16 @@ pub(crate) fn foreign_type(item: &str, module: Sym, doc: Option<String>, before:
         None => return Err(format!("{name}: unknown carrier {carrier}; carriers: word float str seq obj")),
     };
     let mut spelling = None;
+    let mut cloned = false;
     for a in &attrs {
-        let Some(l) = Spelling::named(a) else { return Err(format!("{name}: unknown attribute @{a}; known: @brackets")) };
+        if *a == "clone" {
+            if carrier != Carrier::Obj {
+                return Err(format!("{name}: @clone is for a type carried as obj; found {}", carrier.name()));
+            }
+            cloned = true;
+            continue;
+        }
+        let Some(l) = Spelling::named(a) else { return Err(format!("{name}: unknown attribute @{a}; known: @brackets @clone")) };
         if let Some(k) = spelling {
             return Err(format!("{name}: a type has one spelling; found @{} and @{a}", Spelling::name(k)));
         }
@@ -251,7 +262,7 @@ pub(crate) fn foreign_type(item: &str, module: Sym, doc: Option<String>, before:
         }
         spelling = Some(l);
     }
-    Ok(ForeignType { name, params, carrier, module, doc, spelling })
+    Ok(ForeignType { name, params, carrier, module, doc, spelling, cloned })
 }
 
 /// A foreign type, by its place in `foreign_types`.

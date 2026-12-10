@@ -155,9 +155,15 @@ impl<'p> Gen<'p> {
                 let at = vars.get(v).ok_or_else(|| format!("{full} without the type of its constraint"))?;
                 args.push(format!("&{}", self.dict_type(w.full_name(), at)?));
             }
-            match m {
-                Dm::Show => args.push("rt::Pass::pass(x)".into()),
-                _ => args.extend(["rt::Pass::pass(a)".to_string(), "rt::Pass::pass(b)".to_string()]),
+            let xs: &[&str] = match m {
+                Dm::Show => &["x"],
+                _ => &["a", "b"],
+            };
+            for x in xs {
+                args.push(match in_rc(t) {
+                    true => super::calls::given(&format!("Rc::clone({x})"), full),
+                    false => format!("rt::Pass::pass({x})"),
+                });
             }
             let call = format!("rt::wrap(rt::host(cx, {path}, ({},))).ok({:?})?", args.join(", "), full.to_string());
             return Ok(match m {

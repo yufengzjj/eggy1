@@ -617,7 +617,7 @@ fn f10 program.measured(acc%0: num borrow, l%1: [program.shape] take, i%2: num b
           let %9: num = i%2
           let %10: num = method num.arith.+#0[num] by i0(%9) on 1  # (i + 1)
           let %11: num = acc%0
-          let %12: program.shape = v%8
+          let %12: program.shape = v%8  ; moves v%8
           let %13: num = call f4 (program.measure program.shape).measure() on %12 depth 1  ; moves %12  # (measure v)
           let %14: num = method num.arith.+#0[num] by i0(%11) on %13  # (acc + (measure v))
           let %16: [program.shape] = scope

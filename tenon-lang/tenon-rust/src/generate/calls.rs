@@ -226,6 +226,9 @@ impl<'f> Fc<'f> {
         if let Ty::Var(_) = p.ty {
             return self.read(g, a);
         }
+        if in_rc(&p.ty) {
+            return Ok(given(&self.read(g, a)?, b.callee.name));
+        }
         let moved = matches!(a, Atom::Local(l) if self.moves.contains(l) && self.repr[*l as usize] == Repr::Plain && self.uses.get(l).copied().unwrap_or(0) <= 1);
         let owned = b.host_param(k).is_some_and(|h| !h.borrowed && matches!(h.shape, Shape::Seq(_) | Shape::Any));
         if moved && owned {
@@ -284,7 +287,11 @@ impl<'f> Fc<'f> {
             let path = tenon_lang::ir::extern_path(*full).ok_or_else(|| format!("the method {full} without a Rust path"))?;
             let mut args = Vec::new();
             for a in &given {
-                args.push(pass_expr(&self.atom_ty(a), &self.refer(g, a)?));
+                let t = self.atom_ty(a);
+                args.push(match in_rc(&t) {
+                    true => self::given(&self.read(g, a)?, *full),
+                    false => pass_expr(&t, &self.refer(g, a)?),
+                });
             }
             let call = self.host_expr(&path, *full, tenon_lang::ir::extern_sig(*full).as_ref(), &args);
             return Ok(match *ty == Ty::Nothing {
@@ -324,6 +331,12 @@ fn pass_expr(t: &Ty, r: &str) -> String {
         Ty::Returned(x) => pass_expr(x, r),
         _ => format!("rt::Pass::pass({r})"),
     }
+}
+
+/// A host function's argument of a type held in an `Rc` (`rt::Given`), `x` the `Rc` it is given,
+/// `name` the function's full name.
+pub(super) fn given(x: &str, name: Full) -> String {
+    format!("rt::Given::given(&mut Some({x}), {:?})?", name.to_string())
 }
 
 /// The compiled value of type `t` of the host function's result `e`: a tuple's positions each

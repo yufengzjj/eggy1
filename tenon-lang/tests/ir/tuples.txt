@@ -137,7 +137,7 @@ fn f1 program.mix(k%0: num borrow) -> num
     ret %9
   end  # next
   let x%11: (num, num) = %2  ; moves %2  # x = 
-  let %12: (num, num) = x%11
+  let %12: (num, num) = x%11  ; moves x%11
   let %13: (num, num) = apply %10() on %12  ; moves %12
   let %14: (num, num) = apply %10() on %13  ; moves %13
   unpack (a%15, b%16) = %14  ; moves %14  # (a, b) = ((k, 1) |> (twice next))

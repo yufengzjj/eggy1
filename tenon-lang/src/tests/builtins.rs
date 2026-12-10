@@ -263,8 +263,9 @@ fn foreign_declarations_and_literals() {
     for (item, msg) in [
         ("(foreign @brackets (w a) obj)", "w: @brackets needs the carrier seq; found obj"),
         ("(foreign @brackets (w a b) seq)", "w: seq carries the values of the one parameter of a type, as in (array a)"),
-        ("(foreign @integers int word)", "int: unknown attribute @integers; known: @brackets"),
-        ("(foreign @floats f word)", "f: unknown attribute @floats; known: @brackets"),
+        ("(foreign @integers int word)", "int: unknown attribute @integers; known: @brackets @clone"),
+        ("(foreign @floats f word)", "f: unknown attribute @floats; known: @brackets @clone"),
+        ("(foreign @clone int word)", "int: @clone is for a type carried as obj; found word"),
         ("(foreign w seq)", "w: seq carries the values of the one parameter of a type, as in (array a)"),
         ("(foreign w words)", "w: unknown carrier words; carriers: word float str seq obj"),
     ] {
@@ -272,6 +273,7 @@ fn foreign_declarations_and_literals() {
     }
     assert_eq!(Spelling::Brackets.elem().map(|e| e.name().as_str()), Some("array"));
     assert_eq!(read("(foreign @brackets (vec a) seq)", &[]).unwrap().decl(), "(foreign @brackets (vec a) seq)");
+    assert!(read("(foreign @clone t obj)", &[]).unwrap().cloned);
     assert_eq!(read("(foreign (set a) seq)", foreign_types()).unwrap().spelling, None);
     assert_eq!((Ty::parse("[num]").unwrap(), Ty::parse("[num]").unwrap().to_string()), (Ty::parse("(array num)").unwrap(), "[num]".to_string()));
     assert_eq!(get("inf").unwrap().decl(), "(extern @pure (inf) f64)");

@@ -108,10 +108,15 @@ fn taken_in(b: &Block, takes: &[Vec<bool>], out: &mut BTreeSet<LocalId>, top: bo
 }
 
 /// `f` on each atom `r` keeps or passes on: given to a parameter the callee takes (a host
-/// function's as its `Typed` says, borrowed where it says nothing), put in a value, returned.
+/// function's as its `Typed` says; where it has none, taken where the declared type is held in
+/// an `Rc`, so the last use can give it up to a function taking `T`, else borrowed), put in a
+/// value, returned.
 fn consumed(r: &Rhs, takes: &[Vec<bool>], f: &mut dyn FnMut(&Atom)) {
     let host = |c: &Callee, k: usize| c.host.as_ref().and_then(|h| h.sig.as_ref()?.args().get(k)).is_some_and(|p| !p.borrowed);
-    let host_arg = |c: &BuiltinCall, k: usize| c.host_param(k).is_some_and(|p| !p.borrowed);
+    let host_arg = |c: &BuiltinCall, k: usize| match c.callee.host.as_ref().and_then(|h| h.sig.as_ref()) {
+        Some(_) => c.host_param(k).is_some_and(|p| !p.borrowed),
+        None => declared_param(c, k).is_some_and(super::in_rc),
+    };
     match r {
         Rhs::Atom(a) | Rhs::Freeze(a) | Rhs::Then(a, _) => f(a),
         Rhs::Convert(c, a) => match c {
@@ -143,16 +148,22 @@ fn moves(f: &mut FnDef, borrowed: &BTreeSet<LocalId>, takes: &[Vec<bool>]) {
 }
 
 /// `put` on each statement of `f` and the locals read there for the last time that it may move:
-/// not one borrowed, shared with a function argument, read inside a closure, or of a type
-/// copied as a word; the statements of a block last first, each after the blocks inside it.
+/// not one borrowed, shared with a function argument, read inside a closure, of a type copied as
+/// a word, or a variable bound more than once; the statements of a block last first, each after the blocks inside it.
 pub(crate) fn last_reads(f: &FnDef, borrowed: &BTreeSet<LocalId>, takes: &[Vec<bool>], put: &mut dyn FnMut(&Stmt, Vec<LocalId>)) {
     let n = f.locals.len();
+    let mut bound = vec![0u32; n];
+    count_binds(&f.body, &mut bound);
     let movable: Vec<bool> = f
         .locals
         .iter()
         .enumerate()
         .map(|(i, l)| {
-            let kind = matches!(l.kind, LocalKind::Temp | LocalKind::Param | LocalKind::Input | LocalKind::ClosureParam);
+            let kind = match l.kind {
+                LocalKind::Temp | LocalKind::Param | LocalKind::Input | LocalKind::ClosureParam => true,
+                LocalKind::Var => bound[i] == 1,
+                LocalKind::Capture => false,
+            };
             kind && !l.shared && !borrowed.contains(&(i as LocalId)) && !is_word(&l.ty) && !matches!(l.ty, Ty::Fn(..) | Ty::Nothing)
         })
         .collect();
@@ -161,6 +172,24 @@ pub(crate) fn last_reads(f: &FnDef, borrowed: &BTreeSet<LocalId>, takes: &[Vec<b
     let live = Live { on: vec![0; n], epoch: 1, log: Vec::new() };
     let mut w = Moves { movable, refs, free, takes, live, epochs: 1, mark: vec![0; n], stamp: 0, held: Vec::new(), direct: Vec::new(), put };
     w.block(&f.body);
+}
+
+/// Adds to `bound` the bindings of each local in `b`, inside its blocks and closures too.
+fn count_binds(b: &Block, bound: &mut [u32]) {
+    if crate::interp::eval::stack_low() {
+        return crate::interp::eval::on_new_stack(|| count_binds(b, bound));
+    }
+    for s in &b.stmts {
+        walk::defines(s).for_each(|l| bound[l as usize] += 1);
+        if let StmtKind::Let(_, r) | StmtKind::Do(r) = &s.kind {
+            match r {
+                Rhs::Case(c) => c.arms.iter().filter_map(|a| a.bind).for_each(|l| bound[l as usize] += 1),
+                Rhs::Closure(c) => walk::closure_binds(c).for_each(|l| bound[l as usize] += 1),
+                _ => {}
+            }
+            walk::blocks(r).for_each(|b| count_binds(b, bound));
+        }
+    }
 }
 
 /// The moves `last_reads` found, put on the statements of `b` in the order it gives them.
@@ -554,4 +583,15 @@ impl Moves<'_> {
         self.live.undo(to);
         self.live.epoch = outer;
     }
+}
+
+/// The declared type of argument `k` of the built-in call `c`, the last one's where `k` is past
+/// the others.
+fn declared_param(c: &BuiltinCall, k: usize) -> Option<&'static Ty> {
+    let sig = &crate::host::registry::installed().builtins().get(c.callee.id?)?.sig;
+    let p = match (k >= c.args.len(), &sig.last) {
+        (true, Some(l)) => l,
+        _ => sig.param(k)?,
+    };
+    Some(&p.ty)
 }

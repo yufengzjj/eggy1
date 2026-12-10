@@ -2613,6 +2613,12 @@ pub fn foreign_path(t: &Ty, args: &[String]) -> Option<String> {
     Some(out)
 }
 
+/// Whether compiled code holds the values of the foreign type `t` in an `Rc`: carried as `obj`
+/// and not declared `@clone`.
+pub fn in_rc(t: &Ty) -> bool {
+    matches!(t, Ty::Foreign(e, _) if e.ty().carrier == crate::host::rep::Carrier::Obj && !e.ty().cloned)
+}
+
 /// The Rust path the `extern` item of full name `full` declares, a method of an implementation
 /// too.
 pub fn extern_path(full: Full) -> Option<Sym> {

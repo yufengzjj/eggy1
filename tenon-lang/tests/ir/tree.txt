@@ -141,11 +141,11 @@ fn f2 program.total() on t%0: (program.tree num) -> num
       ret 0
     node node%2 =>
       unpack (l%3, v%4, r%5) = node%2  ; moves node%2  # (l, v, r) = 
-      let %6: (program.tree num) = l%3
+      let %6: (program.tree num) = l%3  ; moves l%3
       let %7: num = call f2 program.total() on %6 depth 1  ; moves %6  # (total l)
       let %8: num = v%4
       let %9: num = method num.arith.+#0[num] by i1(%7) on %8  # (total l) + v
-      let %10: (program.tree num) = r%5
+      let %10: (program.tree num) = r%5  ; moves r%5
       let %11: num = call f2 program.total() on %10 depth 1  ; moves %10  # (total r)
       let %12: num = method num.arith.+#0[num] by i1(%9) on %11  # (total l) + v + (total r)
       ret %12

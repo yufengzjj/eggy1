@@ -15,7 +15,7 @@ pub(super) struct Types {
     of: FxHashMap<Place, (Ty, Option<usize>)>,
     /// The Rust type of each node and the depth of the type arguments it writes.
     text: Vec<Option<Text>>,
-    has_fn: Vec<Option<bool>>,
+    valueless_memo: Vec<Option<bool>>,
     /// The name of each type written by a `type` item, by the text it names.
     aliases: FxHashMap<String, String>,
 }
@@ -108,7 +108,7 @@ impl Types {
         let i = self.nodes.len();
         self.nodes.push(n);
         self.text.push(None);
-        self.has_fn.push(None);
+        self.valueless_memo.push(None);
         self.ids.insert(k, i);
         i
     }
@@ -123,16 +123,17 @@ impl Types {
         }
     }
 
-    /// Whether a value of node `n` can hold a function value.
-    fn holds_fn(&mut self, n: usize) -> bool {
-        if let Some(b) = self.has_fn[n] {
+    /// Whether a value of node `n` can hold one that has no `Value` (`rt::Conv`): a function value
+    /// or a foreign value held in an `Rc`.
+    fn valueless(&mut self, n: usize) -> bool {
+        if let Some(b) = self.valueless_memo[n] {
             return b;
         }
         if tenon_lang::rt::stack_low() {
-            return tenon_lang::rt::on_new_stack(|| self.holds_fn(n));
+            return tenon_lang::rt::on_new_stack(|| self.valueless(n));
         }
-        let b = matches!(self.nodes[n], Node::Fn(..)) || self.kids(n).into_iter().any(|k| self.holds_fn(k));
-        self.has_fn[n] = Some(b);
+        let b = matches!(&self.nodes[n], Node::Fn(..)) || matches!(&self.nodes[n], Node::Foreign(t, _) if in_rc(t)) || self.kids(n).into_iter().any(|k| self.valueless(k));
+        self.valueless_memo[n] = Some(b);
         b
     }
 }
@@ -180,14 +181,15 @@ impl<'p> Gen<'p> {
         Ok(r)
     }
 
-    /// Whether a value of `t` can hold a function value.
-    pub(super) fn holds_fn(&mut self, t: &Ty) -> R<bool> {
+    /// Whether a value of `t` can hold one that has no `Value`: a function value or a foreign
+    /// value held in an `Rc`.
+    pub(super) fn valueless(&mut self, t: &Ty) -> R<bool> {
         if let Some(n) = self.types.node(t)? {
-            return Ok(self.types.holds_fn(n));
+            return Ok(self.types.valueless(n));
         }
         let mut g = Shapes::default();
         let root = g.build(&mut self.types, t, &mut Vec::new())?;
-        Ok(g.has_fn(&mut self.types, root))
+        Ok(g.valueless_at(&mut self.types, root))
     }
 
     /// The parameter and result types of a function type: one parameter as it is, several as a tuple.
@@ -239,8 +241,8 @@ impl<'p> Gen<'p> {
         let r = match &node {
             Node::Sum(tags) if !is_opt(tags) => {
                 let key = format!("g{n}");
-                let holds_fn = self.types.holds_fn(n);
-                self.sum_enum(key, tags, holds_fn, &mut |g, c| g.node_text(c))?
+                let valueless = self.types.valueless(n);
+                self.sum_enum(key, tags, valueless, &mut |g, c| g.node_text(c))?
             }
             _ => {
                 for k in self.types.kids(n) {
@@ -266,8 +268,8 @@ impl<'p> Gen<'p> {
             }
             Node::Sum(tags) if !is_opt(tags) => {
                 let key = g.key(n);
-                let holds_fn = g.has_fn(&mut self.types, n);
-                self.sum_enum(key, tags, holds_fn, &mut |me, c| me.render(g, c))
+                let valueless = g.valueless_at(&mut self.types, n);
+                self.sum_enum(key, tags, valueless, &mut |me, c| me.render(g, c))
             }
             node => {
                 let mut kids = Vec::new();
@@ -281,7 +283,7 @@ impl<'p> Gen<'p> {
     }
 
     /// The `enum` of a sum of the tags `tags` by the text `key` that names its shape.
-    fn sum_enum(&mut self, key: String, tags: &[(Sym, Option<usize>)], holds_fn: bool, text: &mut dyn FnMut(&mut Gen<'p>, usize) -> R<Text>) -> R<Text> {
+    fn sum_enum(&mut self, key: String, tags: &[(Sym, Option<usize>)], valueless: bool, text: &mut dyn FnMut(&mut Gen<'p>, usize) -> R<Text>) -> R<Text> {
         if let Some(i) = self.enum_keys.get(&key) {
             return Ok((format!("S{i}"), 0));
         }
@@ -307,7 +309,7 @@ impl<'p> Gen<'p> {
         }
         def += "}\n\n";
         write!(def, "impl rt::Same for {name} {{\n    fn same(&self, o: &{name}) -> bool {{\n        match (self, o) {{\n{same}            _ => false,\n        }}\n    }}\n}}\n\n").unwrap();
-        if !holds_fn {
+        if !valueless {
             let (mut value, mut of) = (String::new(), String::new());
             for (k, (_, c)) in tags.iter().enumerate() {
                 match c {
@@ -373,7 +375,11 @@ fn shaped(node: &Node, kids: Vec<Text>) -> R<Text> {
         Node::Foreign(t, _) => {
             let depth = if kids.is_empty() { 0 } else { depth };
             let args: Vec<String> = kids.into_iter().map(|k| k.0).collect();
-            (foreign_path(t, &args).ok_or_else(|| format!("the foreign type {} without a Rust path", ty_text(t)))?, depth)
+            let path = foreign_path(t, &args).ok_or_else(|| format!("the foreign type {} without a Rust path", ty_text(t)))?;
+            match in_rc(t) {
+                true => (format!("Rc<{path}>"), depth),
+                false => (path, depth),
+            }
         }
         Node::Tuple(_) => {
             if kids.len() > 12 {
@@ -563,8 +569,9 @@ impl Shapes {
         }
     }
 
-    /// Whether a value of node `n` can hold a function value.
-    fn has_fn(&self, types: &mut Types, n: usize) -> bool {
+    /// Whether a value of node `n` can hold one that has no `Value` (`rt::Conv`): a function value
+    /// or a foreign value held in an `Rc`.
+    fn valueless_at(&self, types: &mut Types, n: usize) -> bool {
         let mut seen = vec![false; self.nodes.len()];
         let mut todo = vec![n];
         while let Some(n) = todo.pop() {
@@ -573,7 +580,8 @@ impl Shapes {
             }
             match self.nodes[n] {
                 Node::Fn(..) => return true,
-                Node::Global(k) if types.holds_fn(k) => return true,
+                Node::Foreign(ref t, _) if in_rc(t) => return true,
+                Node::Global(k) if types.valueless(k) => return true,
                 _ => todo.extend(self.kids(n)),
             }
         }

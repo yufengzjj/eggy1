@@ -4,7 +4,7 @@
 (rust crate::tests::table)
 
 # A table from keys of type k to values of type v.
-(foreign @rust crate::tests::table::Table (table k v) obj)
+(foreign @clone @rust crate::tests::table::Table (table k v) obj)
 
 # A table without entries.
 (extern @pure (new_table) (table a b))

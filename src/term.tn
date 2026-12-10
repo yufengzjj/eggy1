@@ -4,7 +4,7 @@
 (rust eggy1::builtin_passes)
 
 # A term: an expression in the numeric type it is read in.
-(foreign @rust eggy1::cand::Cand term obj)
+(foreign @clone @rust eggy1::cand::Cand term obj)
 
 # The node count; (size (main r)) of the first element of the list variable r.
 (extern @rust eggy1::cand::Cand::size @pure (size t:term) num)

@@ -1,0 +1,4 @@
+(import "plain.tn")
+
+t = (tally 1)
+(print (count (bump t)))

@@ -53,5 +53,34 @@
 # The words of s.
 (extern @rust plain_lib::words::count (words s:text) num)
 
+# A count, neither cloned nor compared.
+(foreign @rust plain_lib::Tally tally obj)
+# A tally of n.
+(extern (tally n:num) tally)
+# The count of t.
+(extern (count t:tally) num)
+# A tally of one more, taking t.
+(extern (bump t:tally) tally)
+
+# A point, compared by PartialEq and written by Display.
+(foreign @rust plain_lib::Point point obj)
+# eq by Rust's PartialEq.
+(impl (eq point) (extern @rust tenon_lang::rt::eq @pure (== p:point q:point) num))
+# show by Rust's Display.
+(impl (show point) (extern @rust tenon_lang::rt::display @pure (show p:point) text))
+# The point (x, y).
+(extern (point x:i64 y:i64) point)
+# The points (k, k) for k below n.
+(extern (diagonal n:i64) [point])
+# The point left of p, none at x = 0.
+(extern (left p:point) point?)
+
+# A shape, written by Debug.
+(foreign @rust plain_lib::Shape shape obj)
+# show by Rust's Debug.
+(impl (show shape) (extern @rust tenon_lang::rt::debug @pure (show s:shape) text))
+# A dot for 0, else a line of length n.
+(extern (shape n:num) shape)
+
 # A def of the library's own beside its externs.
 (def (twice n) (add n n))

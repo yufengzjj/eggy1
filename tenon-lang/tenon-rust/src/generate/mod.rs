@@ -211,7 +211,7 @@ impl<'p> Gen<'p> {
                 read.push(format!("({:?}, {:?}, rt::global({i}, &G{i}))", g.name.module().as_str(), g.name.name().as_str()));
                 continue;
             }
-            if self.holds_fn(&g.ty)? {
+            if self.valueless(&g.ty)? {
                 continue;
             }
             let t = self.rty(&g.ty)?;

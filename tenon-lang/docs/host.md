@@ -286,7 +286,7 @@ fn run_fast<S: Step<Vec<Sym>, Vec<Sym>>>(cx: &Cx, p: &S, g: Vec<Sym>) -> Result<
 
 1. 实现 **`Foreign`**：`const NAME`（登记的名字，`"sym"`）、`same(&self, o)`（相等，`distinct`、`first`、`same` 用）、`show(&self)`（写法）。
 2. 实现 `Clone`（值是共享的，克隆应当便宜：`Sym`、`Tally` 里是 `Rc`）。于是 `T` 有 **`Rep`**（载体 `obj`：`from_value`、`into_value`），能按值作参数和结果；**`RepRef`**（`&T` 借用读出）对每个 `Foreign` 都有。
-3. 在源里写 `(foreign NAME obj)`，在 `Library` 里 `foreign::<T>(path)`；要比较、写出时在源里写 `(impl @structural (eq NAME) (extern @pure (== x:NAME y:NAME) num))`、`(impl @structural (show NAME) (extern @pure (show t:NAME) text))`，代码调用 `Foreign::same`、`Foreign::show`；`@structural` 说代码就是它们，运行时于是直接调 `Value::same`、`Foreign::show`，不经代码（`distinct` 的快路，《[trait 和实现](traits.md)》 第 2、7 节）。比较、写出有别的规则的不标。
+3. 在源里写 `(foreign @clone NAME obj)`（`@clone`：编译成 Rust 的代码也直接存 `T`、按 `Clone` 复制，宿主函数可以收 `Vec<T>`、`&[T]`；不写时存 `Rc<T>`，《[语言的模块](std.md#foreign-declarations)》 第 1.1 节），在 `Library` 里 `foreign::<T>(path)`；要比较、写出时在源里写 `(impl @structural (eq NAME) (extern @pure (== x:NAME y:NAME) num))`、`(impl @structural (show NAME) (extern @pure (show t:NAME) text))`，代码调用 `Foreign::same`、`Foreign::show`；`@structural` 说代码就是它们，运行时于是直接调 `Value::same`、`Foreign::show`，不经代码（`distinct` 的快路，《[trait 和实现](traits.md)》 第 2、7 节）。比较、写出有别的规则的不标。
 
 `Obj` 是共享的外部值：`Obj::new(v)`、`get::<T>()`、`same(o)`、`show()`、`type_name()`。
 
@@ -397,7 +397,7 @@ toy.and_then(|toy| {
 
 | Tenon | Rust |
 |---|---|
-| 外部类型 | 它的 `foreign` 项声明的 Rust 路径（`@rust`），类型参数换成实参的 Rust 类型：std 的 `num` 是 `u64`，`f64` 是 `f64`，`u8`……`i64`、`f32` 是同名的 Rust 类型，`text` 是 `std::sync::Arc<str>`，`[X]` 是 `std::vec::Vec<X>`；宿主的同样（`crate::` 是登记它的 crate） |
+| 外部类型 | 它的 `foreign` 项声明的 Rust 路径（`@rust`），类型参数换成实参的 Rust 类型：std 的 `num` 是 `u64`，`f64` 是 `f64`，`u8`……`i64`、`f32` 是同名的 Rust 类型，`text` 是 `std::sync::Arc<str>`，`[X]` 是 `std::vec::Vec<X>`；宿主的同样（`crate::` 是登记它的 crate）；载体是 `obj`、没有 `@clone` 的是 `Rc<PATH>`（`ir::in_rc`） |
 | 不带后缀的浮点字面量 | 它的值的最短的 Rust 字面量（`1.5f64`、`1e20f64`），别的 `float` 类型经 `rt::Float::from_float`；整数字面量是 `3u64`，别的 `word` 类型经 `rt::Word::from_word`；带后缀的字面量（`200u8`、`1.5_f32`）由转换函数在程序开始时算出，存在线程局部的格子里 |
 | `X?` | `Option<X>` |
 | 元组（至多 12 个位置） | Rust 的元组 |
@@ -443,7 +443,8 @@ toy.and_then(|toy| {
 
   嵌套的约束（`eq [a]` 要 `a: eq`）在字典函数里交内层的类型：`tenon_lang::std::num::eq_list(cx, &D4, a, b)`。生成器只要 `trait` 项的 `@rust` 路径、方法的 Rust 名字和签名的约定（`ir::rust_trait`），不按名字认 std 的函数。
 - **每个实参各有类型的 `x:a...`**（`print`）：每个实参一个 `&P1(&x) as &dyn tenon_lang::Apply<R>`，`P1` 是生成的类型（每个（trait，Rust 类型）一个），包着实参的引用，`apply(cx, k)` 调用 `D3` 的第 `k` 个方法；没写实参时是收到的值；
-- 结果经 `rt::Back::back` 换回（`u64` 从 `usize`、`isize`、`u32`、`bool` 及其 `Option`、`Vec`，`Arc<str>` 从 `String`，元组按位置），结果的类型带类型变量或不读时不换。
+- 存在 `Rc` 里的外部类型（`obj`、没有 `@clone`）的实参交 `rt::Given::given(&mut Some(rc), "M.NAME")?`：`rc` 在调用的语句的临时值里，函数收 `&T` 时借它，收 `T` 时 `Rc::try_unwrap`，共享着时是运行时错误 `M.NAME takes its argument, which the program still holds: ...`。所有权那一遍把签名未知（只有声明的库）的内置函数的这种参数当作拿走，所以变量最后一次用到时移进去，不共享；
+- 结果经 `rt::Back::back` 换回（`Rc<T>` 从 `T`、`Option<T>`、`Vec<T>`；`u64` 从 `usize`、`isize`、`u32`、`bool` 及其 `Option`、`Vec`，`Arc<str>` 从 `String`，元组按位置），结果的类型带类型变量或不读时不换。
 
 没有结果的内置函数（`print`、`assert`）没有声明的最后一个参数：少写参数时 IR 的 `last` 是上一步的输出，填下一个参数（`x |> print` 的 `x`）；写全时最后一个参数是写一次的，`last` 是它的实参（`(assert c m)` 的 `m`），是 `x:a...` 的没有 `last`。生成的代码把 `last` 和写出的实参一样交给它的参数。std 的函数是 `tenon_lang::std` 的泛型函数（《[语言的模块](std.md#rt)》 第 1.2 节）。
 

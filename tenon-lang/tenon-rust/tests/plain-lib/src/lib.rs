@@ -111,3 +111,57 @@ pub mod nums {
         xs.get(i).copied()
     }
 }
+
+/// A count that is neither `Clone` nor comparable.
+pub struct Tally {
+    n: u64,
+}
+
+pub fn tally(n: u64) -> Tally {
+    Tally { n }
+}
+
+pub fn count(t: &Tally) -> u64 {
+    t.n
+}
+
+pub fn bump(t: Tally) -> Tally {
+    Tally { n: t.n + 1 }
+}
+
+#[derive(PartialEq, Debug)]
+pub struct Point {
+    pub x: i64,
+    pub y: i64,
+}
+
+impl std::fmt::Display for Point {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "<{} {}>", self.x, self.y)
+    }
+}
+
+pub fn point(x: i64, y: i64) -> Point {
+    Point { x, y }
+}
+
+pub fn diagonal(n: i64) -> Vec<Point> {
+    (0..n).map(|k| Point { x: k, y: k }).collect()
+}
+
+pub fn left(p: &Point) -> Option<Point> {
+    (p.x > 0).then(|| Point { x: p.x - 1, y: p.y })
+}
+
+#[derive(Debug)]
+pub enum Shape {
+    Dot,
+    Line(u64),
+}
+
+pub fn shape(n: u64) -> Shape {
+    match n {
+        0 => Shape::Dot,
+        n => Shape::Line(n),
+    }
+}
