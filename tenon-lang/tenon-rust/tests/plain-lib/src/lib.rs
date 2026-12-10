@@ -165,3 +165,107 @@ pub fn shape(n: u64) -> Shape {
         n => Shape::Line(n),
     }
 }
+
+impl Point {
+    pub fn new(x: i64, y: i64) -> Point {
+        Point { x, y }
+    }
+
+    pub fn norm(&self) -> i64 {
+        self.x.abs() + self.y.abs()
+    }
+
+    pub fn moved(self, dx: i64) -> Point {
+        Point { x: self.x + dx, ..self }
+    }
+}
+
+pub fn sum_x(ps: &[Point]) -> i64 {
+    ps.iter().map(|p| p.x).sum()
+}
+
+pub fn ys(ps: Vec<&Point>) -> Vec<i64> {
+    ps.iter().map(|p| p.y).collect()
+}
+
+pub fn sum_counts(ts: Vec<Tally>) -> u64 {
+    ts.iter().map(|t| t.n).sum()
+}
+
+pub fn count_or(t: Option<&Tally>) -> u64 {
+    t.map_or(0, |t| t.n)
+}
+
+/// Functions of the Rust types a text, a list and a tuple are passed as and given back from.
+pub mod shapes {
+    use std::borrow::Cow;
+    use std::path::{Path, PathBuf};
+
+    #[allow(clippy::ptr_arg)]
+    pub fn len_of(s: &String) -> usize {
+        s.len()
+    }
+
+    pub fn ext(p: &Path) -> Option<String> {
+        p.extension().map(|e| e.to_string_lossy().into_owned())
+    }
+
+    pub fn join(dir: PathBuf, file: &str) -> PathBuf {
+        dir.join(file)
+    }
+
+    pub fn label(n: u64) -> Cow<'static, str> {
+        match n {
+            0 => Cow::Borrowed("none"),
+            n => Cow::Owned(format!("{n} of them")),
+        }
+    }
+
+    pub fn trimmed(s: Cow<str>) -> Box<str> {
+        s.trim().into()
+    }
+
+    pub fn checksum(b: &[u8]) -> u64 {
+        b.iter().map(|x| *x as u64).sum()
+    }
+
+    pub fn name() -> &'static str {
+        "plain"
+    }
+
+    pub fn split(s: &str) -> Vec<String> {
+        s.split(',').map(String::from).collect()
+    }
+
+    pub fn joined(xs: &[String]) -> String {
+        xs.join("+")
+    }
+
+    pub fn longest(xs: &[&str]) -> Option<String> {
+        xs.iter().max_by_key(|x| x.len()).map(|x| x.to_string())
+    }
+
+    pub fn upper_all(xs: Vec<String>) -> Vec<String> {
+        xs.into_iter().map(|x| x.to_uppercase()).collect()
+    }
+
+    pub fn first_word(s: Option<&str>) -> Option<String> {
+        s?.split_whitespace().next().map(String::from)
+    }
+
+    pub fn pair(s: &str) -> (String, usize) {
+        (s.to_uppercase(), s.len())
+    }
+
+    pub fn weigh(p: (&str, u64)) -> u64 {
+        p.0.len() as u64 * p.1
+    }
+
+    pub fn widest(xs: &[usize]) -> usize {
+        xs.iter().copied().max().unwrap_or(0)
+    }
+
+    pub fn chars_of<S: AsRef<str>>(s: S) -> usize {
+        s.as_ref().chars().count()
+    }
+}

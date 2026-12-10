@@ -42,7 +42,9 @@ fn a_program_calls_a_plain_rust_library_it_declares() {
     let printed = String::from_utf8_lossy(&ran.stderr).replace("\r\n", "\n");
     let expect = "5 42\n1 0\n3 3\nhello, tenon QUIET\n[1, 2, 3, 4] 55\n4 none\n-7 2.5\n[2, 4, 6]\n\
         128 13330 8 -128 -7000\n-3 -3 none [-3, -1, 1]\n6.75 18446744073709551609 2 none\n\
-        5 8\n<2 5> <1 5> none 1 0\n[<0 0>, <1 1>, <2 2>] [<0 0>, <1 1>, <2 2>]\nDot Line(4)\n123\n\
+        5 8\n<2 5> <1 5> none 1 0\n[<0 0>, <1 1>, <2 2>] [<0 0>, <1 1>, <2 2>]\nDot Line(4)\n7 <6 2> 6 [0, 1, 2]\n6 4 0\n\
+        4 gz none txt none 3 of them\nin 131 plain [x, yy, z]\nx+yy+z yy none [A, B]\n\
+        two none (ABC, 3) 12\n6 5\n123\n\
         error: plain.parse: invalid digit found in string\n";
     assert_eq!(printed, expect);
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "");
@@ -55,5 +57,5 @@ fn a_value_held_in_an_rc_is_taken_only_at_its_last_use() {
     let ran = Command::new(&exe).output().unwrap();
     assert!(!ran.status.success());
     let printed = String::from_utf8_lossy(&ran.stderr).replace("\r\n", "\n");
-    assert_eq!(printed, "error: plain.bump takes its argument, which the program still holds: a value of a type held in an Rc is taken only at its last use\n");
+    assert_eq!(printed, "1 [0, 1, 2] [0, 1, 2]\nerror: plain.sum_x takes its argument, which the program still holds: a value of a type held in an Rc is taken only at its last use\n");
 }

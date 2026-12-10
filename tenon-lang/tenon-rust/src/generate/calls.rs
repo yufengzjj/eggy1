@@ -147,7 +147,7 @@ impl<'f> Fc<'f> {
                         Ty::Var(_) => v,
                         _ => {
                             let rt = g.rty(&vt)?;
-                            format!("rt::Pass::pass(&{{ let v: {rt} = {v}; v }})")
+                            pass(&format!("&{{ let v: {rt} = {v}; v }}"))
                         }
                     }
                 }
@@ -226,7 +226,7 @@ impl<'f> Fc<'f> {
         if let Ty::Var(_) = p.ty {
             return self.read(g, a);
         }
-        if in_rc(&p.ty) {
+        if holds_rc(&p.ty) {
             return Ok(given(&self.read(g, a)?, b.callee.name));
         }
         let moved = matches!(a, Atom::Local(l) if self.moves.contains(l) && self.repr[*l as usize] == Repr::Plain && self.uses.get(l).copied().unwrap_or(0) <= 1);
@@ -234,7 +234,7 @@ impl<'f> Fc<'f> {
         if moved && owned {
             return self.read(g, a);
         }
-        Ok(pass_expr(&self.atom_ty(a), &self.refer(g, a)?))
+        Ok(pass_expr(&self.atom_ty(a), &self.refer(g, a)?, b.callee.name))
     }
 
     /// The function value of the function argument `a` a self tail call gives: what it reads of
@@ -288,9 +288,9 @@ impl<'f> Fc<'f> {
             let mut args = Vec::new();
             for a in &given {
                 let t = self.atom_ty(a);
-                args.push(match in_rc(&t) {
+                args.push(match holds_rc(&t) {
                     true => self::given(&self.read(g, a)?, *full),
-                    false => pass_expr(&t, &self.refer(g, a)?),
+                    false => pass_expr(&t, &self.refer(g, a)?, *full),
                 });
             }
             let call = self.host_expr(&path, *full, tenon_lang::ir::extern_sig(*full).as_ref(), &args);
@@ -317,26 +317,38 @@ pub(super) enum HostLast {
     Expr(String, Ty),
 }
 
-/// The value parameter of a host function made of the compiled value of type `t` the reference
-/// `r` reads: a tuple's positions each made one (`rt::Pass`).
-fn pass_expr(t: &Ty, r: &str) -> String {
+/// The value parameter of the host function `name` made of the compiled value of type `t` the
+/// reference `r` reads: a tuple's positions each made one, without a block, since what a
+/// position borrows lives in temporaries of the call's statement.
+fn pass_expr(t: &Ty, r: &str, name: Full) -> String {
     if tenon_lang::rt::stack_low() {
-        return tenon_lang::rt::on_new_stack(|| pass_expr(t, r));
+        return tenon_lang::rt::on_new_stack(|| pass_expr(t, r, name));
     }
     match t {
         Ty::Tuple(ts) => {
-            let parts: Vec<String> = (0..ts.len()).map(|k| pass_expr(&ts[k], &format!("&t.{k}"))).collect();
-            format!("{{ let t = {r}; ({},) }}", parts.join(", "))
+            let parts: Vec<String> = (0..ts.len())
+                .map(|k| match holds_rc(&ts[k]) {
+                    true => given(&format!("(*{r}).{k}.clone()"), name),
+                    false => pass_expr(&ts[k], &format!("&(*{r}).{k}"), name),
+                })
+                .collect();
+            format!("({},)", parts.join(", "))
         }
-        Ty::Returned(x) => pass_expr(x, r),
-        _ => format!("rt::Pass::pass({r})"),
+        Ty::Returned(x) => pass_expr(x, r, name),
+        _ => pass(r),
     }
 }
 
-/// A host function's argument of a type held in an `Rc` (`rt::Given`), `x` the `Rc` it is given,
-/// `name` the function's full name.
+/// The value parameter of a host function made of the compiled value the reference `r` reads
+/// (`rt::Pass`).
+pub(super) fn pass(r: &str) -> String {
+    format!("rt::Pass::pass({r}, &mut Default::default())")
+}
+
+/// A host function's argument of a type holding one held in an `Rc` (`rt::Given`), `x` the value
+/// it is given, `name` the function's full name.
 pub(super) fn given(x: &str, name: Full) -> String {
-    format!("rt::Given::given(&mut Some({x}), {:?})?", name.to_string())
+    format!("rt::Given::given({x}, &mut Default::default(), {:?})?", name.to_string())
 }
 
 /// The compiled value of type `t` of the host function's result `e`: a tuple's positions each

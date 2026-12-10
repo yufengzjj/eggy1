@@ -314,17 +314,45 @@ fn symbol_len(s: &str) -> usize {
 }
 
 /// The length of the Rust path at the start of `s`, a name of length `name` followed by
-/// `::NAME ...`; `name` where none follows.
+/// `::NAME` and `::<ARGS>` parts; `name` where none follows.
 fn path_len(s: &str, name: usize) -> usize {
     let cs = s.as_bytes();
     let mut at = name;
     if cs[..name].contains(&b'.') {
         return name;
     }
-    while cs[at..].starts_with(b"::") && cs.get(at + 2).is_some_and(|c| name_start(*c as char)) {
-        at += 2 + cs[at + 2..].iter().take_while(|c| name_char(**c as char)).count();
+    while cs[at..].starts_with(b"::") {
+        match cs.get(at + 2) {
+            Some(c) if name_start(*c as char) => at += 2 + cs[at + 2..].iter().take_while(|c| name_char(**c as char)).count(),
+            Some(b'<') => match generic_len(&cs[at + 2..]) {
+                Some(n) => at += 2 + n,
+                None => break,
+            },
+            _ => break,
+        }
     }
     at
+}
+
+/// The length of the generic arguments `<...>` at the start of `cs`, a path's turbofish: its
+/// angle brackets balanced, no white space or parenthesis inside; `None` where they are not.
+fn generic_len(cs: &[u8]) -> Option<usize> {
+    let mut depth = 0usize;
+    for (k, c) in cs.iter().enumerate() {
+        match c {
+            b'<' => depth += 1,
+            b'>' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(k + 1);
+                }
+            }
+            b'(' | b')' | b'"' => return None,
+            c if c.is_ascii_whitespace() => return None,
+            _ => {}
+        }
+    }
+    None
 }
 
 /// The length of the name at the start of `s`: a part, or `MODULE.NAME`, two parts joined by

@@ -78,7 +78,7 @@ impl<'p> Gen<'p> {
                     if extern_decl(full).is_none_or(|d| !d.wheres.is_empty()) {
                         return Err(format!("the method {full} of a trait without a role takes dictionaries"));
                     }
-                    let args: Vec<String> = xs.iter().map(|x| format!("rt::Pass::pass({x})")).collect();
+                    let args: Vec<String> = xs.iter().map(|x| super::calls::pass(x)).collect();
                     format!("rt::wrap(rt::host(cx, {}, ({},))).ok({:?})?", host_path(full)?, args.join(", "), full.to_string())
                 }
             };
@@ -162,7 +162,7 @@ impl<'p> Gen<'p> {
             for x in xs {
                 args.push(match in_rc(t) {
                     true => super::calls::given(&format!("Rc::clone({x})"), full),
-                    false => format!("rt::Pass::pass({x})"),
+                    false => super::calls::pass(x),
                 });
             }
             let call = format!("rt::wrap(rt::host(cx, {path}, ({},))).ok({:?})?", args.join(", "), full.to_string());

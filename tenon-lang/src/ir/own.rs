@@ -108,14 +108,14 @@ fn taken_in(b: &Block, takes: &[Vec<bool>], out: &mut BTreeSet<LocalId>, top: bo
 }
 
 /// `f` on each atom `r` keeps or passes on: given to a parameter the callee takes (a host
-/// function's as its `Typed` says; where it has none, taken where the declared type is held in
-/// an `Rc`, so the last use can give it up to a function taking `T`, else borrowed), put in a
-/// value, returned.
+/// function's as its `Typed` says; where it has none, taken where the declared type holds one
+/// held in an `Rc` (`holds_rc`), so the last use can give it up to a function taking `T`, else
+/// borrowed), put in a value, returned.
 fn consumed(r: &Rhs, takes: &[Vec<bool>], f: &mut dyn FnMut(&Atom)) {
     let host = |c: &Callee, k: usize| c.host.as_ref().and_then(|h| h.sig.as_ref()?.args().get(k)).is_some_and(|p| !p.borrowed);
     let host_arg = |c: &BuiltinCall, k: usize| match c.callee.host.as_ref().and_then(|h| h.sig.as_ref()) {
         Some(_) => c.host_param(k).is_some_and(|p| !p.borrowed),
-        None => declared_param(c, k).is_some_and(super::in_rc),
+        None => declared_param(c, k).is_some_and(super::holds_rc),
     };
     match r {
         Rhs::Atom(a) | Rhs::Freeze(a) | Rhs::Then(a, _) => f(a),

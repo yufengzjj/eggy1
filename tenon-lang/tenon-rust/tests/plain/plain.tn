@@ -84,3 +84,51 @@
 
 # A def of the library's own beside its externs.
 (def (twice n) (add n n))
+
+# The point (x, y), by an associated function.
+(extern @rust plain_lib::Point::new (at_xy x:i64 y:i64) point)
+# |x| + |y|, by a method on &self.
+(extern @rust plain_lib::Point::norm (norm p:point) i64)
+# p moved dx right, by a method taking self.
+(extern @rust plain_lib::Point::moved (moved p:point dx:i64) point)
+# The sum of the x of ps, which it takes.
+(extern (sum_x ps:[point]) i64)
+# The y of ps, borrowed.
+(extern (ys ps:[point]) [i64])
+# The sum of the counts of ts, which it takes.
+(extern (sum_counts ts:[tally]) num)
+# The count of t, 0 for none.
+(extern (count_or t:tally?) num)
+
+# The length of s, passed as &String.
+(extern @rust plain_lib::shapes::len_of (len_of s:text) num)
+# The extension of the path p, none where it has none.
+(extern @rust plain_lib::shapes::ext (ext p:text) text?)
+# The path dir/file.
+(extern @rust plain_lib::shapes::join (join dir:text file:text) text)
+# A label of n, a Cow.
+(extern @rust plain_lib::shapes::label (label n:num) text)
+# s without spaces around it, from a Cow to a Box<str>.
+(extern @rust plain_lib::shapes::trimmed (trimmed s:text) text)
+# The sum of the bytes of s.
+(extern @rust plain_lib::shapes::checksum (checksum s:text) num)
+# A &'static str.
+(extern @rust plain_lib::shapes::name (name) text)
+# The parts of s between commas.
+(extern @rust plain_lib::shapes::split (split s:text) [text])
+# xs joined by +, from &[String].
+(extern @rust plain_lib::shapes::joined (joined xs:[text]) text)
+# The longest of xs, from &[&str].
+(extern @rust plain_lib::shapes::longest (longest xs:[text]) text?)
+# xs in capitals, from and to Vec<String>.
+(extern @rust plain_lib::shapes::upper_all (upper_all xs:[text]) [text])
+# The first word of s, none for none.
+(extern @rust plain_lib::shapes::first_word (first_word s:text?) text?)
+# s in capitals and its length.
+(extern @rust plain_lib::shapes::pair (pair s:text) (text, num))
+# The length of the text of p times its number.
+(extern @rust plain_lib::shapes::weigh (weigh p:(text, num)) num)
+# The largest of xs, from &[usize].
+(extern @rust plain_lib::shapes::widest (widest xs:[num]) num)
+# The characters of s, a generic function named with its type argument.
+(extern @rust plain_lib::shapes::chars_of::<&str> (chars_of s:text) num)

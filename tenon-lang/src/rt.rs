@@ -490,43 +490,56 @@ impl<T> Plain for &mut Wrap<T> {
 
 /// A value parameter of a host function made of the compiled value `x` of type `T`: the
 /// value, a reference to it, a number as the Rust number type the function takes, a text as
-/// `&str` or `String`, a list as a slice, an option of a reference.
+/// `&str`, `String`, `&String`, `Box<str>`, `Cow<str>`, `&Path`, `PathBuf`, `&[u8]` or
+/// `Vec<u8>`, a list as a slice, an option of a reference, and the lists and options of those.
+/// `s` is a temporary of the call's statement that a reference made of a copy borrows
+/// (`&String`, `&[String]`); `()` for the others.
 pub trait Pass<'a, T>: Sized {
-    fn pass(x: &'a T) -> Self;
+    type Store: Default;
+    fn pass(x: &'a T, s: &'a mut Self::Store) -> Self;
 }
 
 impl<'a, T: Clone> Pass<'a, T> for T {
+    type Store = ();
     #[inline(always)]
-    fn pass(x: &'a T) -> T {
+    fn pass(x: &'a T, _: &'a mut ()) -> T {
         x.clone()
     }
 }
 
 impl<'a, T> Pass<'a, T> for &'a T {
+    type Store = ();
     #[inline(always)]
-    fn pass(x: &'a T) -> &'a T {
+    fn pass(x: &'a T, _: &'a mut ()) -> &'a T {
         x
     }
 }
 
+macro_rules! pass {
+    ($($from:ty => $to:ty, |$x:ident| $e:expr;)*) => {$(
+        impl<'a> Pass<'a, $from> for $to {
+            type Store = ();
+            #[inline(always)]
+            fn pass($x: &'a $from, _: &'a mut ()) -> $to {
+                $e
+            }
+        }
+    )*};
+}
+
 macro_rules! pass_words {
     ($($t:ty),*) => {$(
-        impl<'a> Pass<'a, u64> for $t {
-            #[inline(always)]
-            fn pass(x: &'a u64) -> $t {
-                <$t as Word>::from_word(*x)
-            }
+        pass! {
+            u64 => $t, |x| <$t as Word>::from_word(*x);
+            Option<u64> => Option<$t>, |x| x.map(<$t as Word>::from_word);
+            Vec<u64> => Vec<$t>, |x| x.iter().map(|n| <$t as Word>::from_word(*n)).collect();
         }
-        impl<'a> Pass<'a, Option<u64>> for Option<$t> {
+        impl<'a> Pass<'a, Vec<u64>> for &'a [$t] {
+            type Store = Vec<$t>;
             #[inline(always)]
-            fn pass(x: &'a Option<u64>) -> Option<$t> {
-                x.map(<$t as Word>::from_word)
-            }
-        }
-        impl<'a> Pass<'a, Vec<u64>> for Vec<$t> {
-            #[inline(always)]
-            fn pass(x: &'a Vec<u64>) -> Vec<$t> {
-                x.iter().map(|n| <$t as Word>::from_word(*n)).collect()
+            fn pass(x: &'a Vec<u64>, s: &'a mut Vec<$t>) -> &'a [$t] {
+                *s = x.iter().map(|n| <$t as Word>::from_word(*n)).collect();
+                s
             }
         }
     )*};
@@ -534,54 +547,139 @@ macro_rules! pass_words {
 
 pass_words!(usize, isize, u32, bool);
 
-impl<'a> Pass<'a, Arc<str>> for &'a str {
+pass! {
+    Arc<str> => &'a str, |x| x;
+    Arc<str> => String, |x| x.to_string();
+    Arc<str> => Box<str>, |x| x.as_ref().into();
+    Arc<str> => std::borrow::Cow<'a, str>, |x| std::borrow::Cow::Borrowed(x);
+    Arc<str> => &'a std::path::Path, |x| std::path::Path::new(&**x);
+    Arc<str> => std::path::PathBuf, |x| std::path::PathBuf::from(&**x);
+    Arc<str> => &'a [u8], |x| x.as_bytes();
+    Arc<str> => Vec<u8>, |x| x.as_bytes().to_vec();
+    Option<Arc<str>> => Option<&'a str>, |x| x.as_deref();
+    Option<Arc<str>> => Option<String>, |x| x.as_ref().map(|t| t.to_string());
+    Option<Arc<str>> => Option<&'a std::path::Path>, |x| x.as_deref().map(std::path::Path::new);
+    Option<Arc<str>> => Option<std::path::PathBuf>, |x| x.as_deref().map(std::path::PathBuf::from);
+    Vec<Arc<str>> => Vec<&'a str>, |x| x.iter().map(|t| &**t).collect();
+    Vec<Arc<str>> => Vec<String>, |x| x.iter().map(|t| t.to_string()).collect();
+    Vec<Arc<str>> => Vec<std::path::PathBuf>, |x| x.iter().map(|t| std::path::PathBuf::from(&**t)).collect();
+}
+
+impl<'a> Pass<'a, Arc<str>> for &'a String {
+    type Store = Option<String>;
     #[inline(always)]
-    fn pass(x: &'a Arc<str>) -> &'a str {
-        x
+    fn pass(x: &'a Arc<str>, s: &'a mut Option<String>) -> &'a String {
+        s.insert(x.to_string())
     }
 }
 
-impl<'a> Pass<'a, Arc<str>> for String {
+impl<'a> Pass<'a, Vec<Arc<str>>> for &'a [String] {
+    type Store = Vec<String>;
     #[inline(always)]
-    fn pass(x: &'a Arc<str>) -> String {
-        x.to_string()
+    fn pass(x: &'a Vec<Arc<str>>, s: &'a mut Vec<String>) -> &'a [String] {
+        *s = x.iter().map(|t| t.to_string()).collect();
+        s
+    }
+}
+
+impl<'a> Pass<'a, Vec<Arc<str>>> for &'a [&'a str] {
+    type Store = Vec<&'a str>;
+    #[inline(always)]
+    fn pass(x: &'a Vec<Arc<str>>, s: &'a mut Vec<&'a str>) -> &'a [&'a str] {
+        *s = x.iter().map(|t| &**t).collect();
+        s
     }
 }
 
 impl<'a, T> Pass<'a, Vec<T>> for &'a [T] {
+    type Store = ();
     #[inline(always)]
-    fn pass(x: &'a Vec<T>) -> &'a [T] {
+    fn pass(x: &'a Vec<T>, _: &'a mut ()) -> &'a [T] {
         x
     }
 }
 
 impl<'a, T> Pass<'a, Option<T>> for Option<&'a T> {
+    type Store = ();
     #[inline(always)]
-    fn pass(x: &'a Option<T>) -> Option<&'a T> {
+    fn pass(x: &'a Option<T>, _: &'a mut ()) -> Option<&'a T> {
         x.as_ref()
     }
 }
 
-/// A value parameter of a host function made of the compiled value `x` of a foreign type held
-/// in an `Rc` (`ir::in_rc`): `&T` borrowed, or `T` taken out where `x` holds the only `Rc`, the
-/// error `NAME takes ...` where it is shared. `x` is the `Rc` the call is given, in a temporary
-/// of the call's statement that a `&T` borrows from.
-pub trait Given<'a, T>: Sized {
-    fn given(x: &'a mut Option<Rc<T>>, name: &str) -> Result<Self, Error>;
+/// A value parameter of a host function made of the compiled value `x` of a type that holds a
+/// foreign type held in an `Rc` (`ir::holds_rc`): of `Rc<T>`, `&T` borrowed or `T` taken out
+/// where `x` holds the only `Rc`; of `Option<Rc<T>>`, `Option<&T>` or `Option<T>`; of
+/// `Vec<Rc<T>>`, `Vec<&T>`, or `Vec<T>` or `&[T]` with every element taken out. Taking a shared
+/// one is the error `NAME takes ...`. `s` is a temporary of the call's statement that a
+/// reference borrows.
+pub trait Given<'a, C>: Sized {
+    type Store: Default;
+    fn given(x: C, s: &'a mut Self::Store, name: &str) -> Result<Self, Error>;
 }
 
-impl<'a, T> Given<'a, T> for &'a T {
+impl<'a, T> Given<'a, Rc<T>> for &'a T {
+    type Store = Option<Rc<T>>;
     #[inline(always)]
-    fn given(x: &'a mut Option<Rc<T>>, _: &str) -> Result<&'a T, Error> {
-        Ok(x.as_deref().unwrap())
+    fn given(x: Rc<T>, s: &'a mut Option<Rc<T>>, _: &str) -> Result<&'a T, Error> {
+        Ok(s.insert(x))
     }
 }
 
-impl<'a, T> Given<'a, T> for T {
+impl<'a, T> Given<'a, Rc<T>> for T {
+    type Store = ();
     #[inline(always)]
-    fn given(x: &'a mut Option<Rc<T>>, name: &str) -> Result<T, Error> {
-        Rc::try_unwrap(x.take().unwrap()).map_err(|_| shared(name))
+    fn given(x: Rc<T>, _: &'a mut (), name: &str) -> Result<T, Error> {
+        taken(x, name)
     }
+}
+
+impl<'a, T> Given<'a, Option<Rc<T>>> for Option<&'a T> {
+    type Store = Option<Rc<T>>;
+    #[inline(always)]
+    fn given(x: Option<Rc<T>>, s: &'a mut Option<Rc<T>>, _: &str) -> Result<Option<&'a T>, Error> {
+        *s = x;
+        Ok(s.as_deref())
+    }
+}
+
+impl<'a, T> Given<'a, Option<Rc<T>>> for Option<T> {
+    type Store = ();
+    #[inline(always)]
+    fn given(x: Option<Rc<T>>, _: &'a mut (), name: &str) -> Result<Option<T>, Error> {
+        x.map(|r| taken(r, name)).transpose()
+    }
+}
+
+impl<'a, T> Given<'a, Vec<Rc<T>>> for Vec<&'a T> {
+    type Store = Vec<Rc<T>>;
+    #[inline(always)]
+    fn given(x: Vec<Rc<T>>, s: &'a mut Vec<Rc<T>>, _: &str) -> Result<Vec<&'a T>, Error> {
+        *s = x;
+        Ok(s.iter().map(|r| &**r).collect())
+    }
+}
+
+impl<'a, T> Given<'a, Vec<Rc<T>>> for Vec<T> {
+    type Store = ();
+    #[inline(always)]
+    fn given(x: Vec<Rc<T>>, _: &'a mut (), name: &str) -> Result<Vec<T>, Error> {
+        x.into_iter().map(|r| taken(r, name)).collect()
+    }
+}
+
+impl<'a, T> Given<'a, Vec<Rc<T>>> for &'a [T] {
+    type Store = Vec<T>;
+    #[inline(always)]
+    fn given(x: Vec<Rc<T>>, s: &'a mut Vec<T>, name: &str) -> Result<&'a [T], Error> {
+        *s = x.into_iter().map(|r| taken(r, name)).collect::<Result<_, _>>()?;
+        Ok(s)
+    }
+}
+
+#[inline(always)]
+fn taken<T>(x: Rc<T>, name: &str) -> Result<T, Error> {
+    Rc::try_unwrap(x).map_err(|_| shared(name))
 }
 
 #[cold]
@@ -606,7 +704,9 @@ pub fn debug<T: std::fmt::Debug + ?Sized>(x: &T) -> String {
     format!("{x:?}")
 }
 
-/// The compiled value of type `T` a host function's result `self` stands for.
+/// The compiled value of type `T` a host function's result `self` stands for: the same, a number
+/// from the Rust number types `Pass` makes, a text from `String`, `&str`, `Box<str>`, `Cow<str>`
+/// or `PathBuf` (lossy), a foreign value into its `Rc`, and the lists and options of those.
 pub trait Back<T> {
     fn back(self) -> T;
 }
@@ -664,11 +764,30 @@ impl<T> Back<Vec<Rc<T>>> for Vec<T> {
     }
 }
 
-impl Back<Arc<str>> for String {
-    #[inline(always)]
-    fn back(self) -> Arc<str> {
-        self.into()
-    }
+macro_rules! back {
+    ($($from:ty => $to:ty, |$x:ident| $e:expr;)*) => {$(
+        impl<'a> Back<$to> for $from {
+            #[inline(always)]
+            fn back(self) -> $to {
+                let $x = self;
+                $e
+            }
+        }
+    )*};
+}
+
+back! {
+    String => Arc<str>, |x| x.into();
+    &'a str => Arc<str>, |x| x.into();
+    Box<str> => Arc<str>, |x| x.into();
+    std::borrow::Cow<'a, str> => Arc<str>, |x| x.as_ref().into();
+    std::path::PathBuf => Arc<str>, |x| x.to_string_lossy().as_ref().into();
+    Option<String> => Option<Arc<str>>, |x| x.map(Into::into);
+    Option<&'a str> => Option<Arc<str>>, |x| x.map(Into::into);
+    Option<std::path::PathBuf> => Option<Arc<str>>, |x| x.map(Back::back);
+    Vec<String> => Vec<Arc<str>>, |x| x.into_iter().map(Into::into).collect();
+    Vec<&'a str> => Vec<Arc<str>>, |x| x.into_iter().map(Into::into).collect();
+    Vec<std::path::PathBuf> => Vec<Arc<str>>, |x| x.into_iter().map(Back::back).collect();
 }
 
 /// The cell of a global variable of compiled code holding a number: the number, and whether

@@ -202,6 +202,14 @@ fn a_slash_between_names_divides() {
 }
 
 #[test]
+fn a_rust_path_takes_its_generic_arguments() {
+    let toks = |s| lex(s).unwrap().into_iter().map(|t| t.tok).collect::<Vec<_>>();
+    assert_eq!(toks("a::f::<&str> x"), [Tok::Path("a::f::<&str>"), Tok::Name("x")]);
+    assert_eq!(toks("Vec::<Vec<u8>>::new"), [Tok::Path("Vec::<Vec<u8>>::new")]);
+    assert_eq!(toks("a::f::<u8, u16>")[0], Tok::Path("a::f"), "no white space inside");
+}
+
+#[test]
 fn tokens_know_where_they_are_written() {
     let spans = |s| lex(s).unwrap().into_iter().map(|t| (t.start, t.end)).collect::<Vec<_>>();
     assert_eq!(spans("x |> num.+. -y"), [(0, 1), (2, 4), (5, 11), (12, 13), (13, 14)]);
