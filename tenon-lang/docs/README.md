@@ -2,7 +2,7 @@
 
 Tenon 写的程序是一段源文本，从上到下执行一次。一步拿到一个值，给出一个值，`|>` 把它交给下一步；函数只有参数，少写的最后一个参数由上一步的输出填入。列表、`X?`、数、浮点数、文本、比较和算术、打印由语言的模块 `opt`、`list`、`pipe`、`num`、`io`、`time`、`f64`（std，一个库，宿主同自己的库一起装上）给出，一步的值怎样交给下一步由程序或库写的接点定义给出。用这门语言的宿主登记自己的库（内置函数、外部类型、模块）。本文是这门语言的参考：程序、名字和模块、数据模型、语法、求值、变量与作用域、函数定义、元组、和类型、trait、表达式、静态检查、语言的模块（std）的函数。
 
-这些文档按主题分文件，每条规则只写在一处：主题索引（第 3 节）给出每个主题所在的文件和节，别处用到它时写一行并链过去。宿主一侧（Rust 的登记和运行接口）的文档在《[宿主怎样登记](host.md)》，Python 一侧在《[Python 绑定](python.md)》。
+这些文档按主题分文件，每条规则只写在一处：主题索引（第 3 节）给出每个主题所在的文件和节，别处用到它时写一行并链过去。宿主一侧（Rust 的登记和运行接口）的文档在《[宿主怎样登记](host.md)》，只写 Tenon 调用 Rust 库在《[用 Rust 库：tenonc](tenonc.md)》，Python 一侧在《[Python 绑定](python.md)》。
 
 <a id="files"></a>
 ## 1. 文件
@@ -23,6 +23,7 @@ Tenon 写的程序是一段源文本，从上到下执行一次。一步拿到�
 | [检查与警告](errors.md) | 全部检查错误的目录、运行时失败、警告 |
 | [语言的模块](std.md) | 内置函数的声明和实现、外部类型的声明；std 的模块 `opt`、`list`、`pipe`、`num`、`io`、`time`、`f64` 的函数、trait 和实现 |
 | [交互式会话](repl.md) | `tenon repl`：逐项增长的程序、只检查新的项、重新定义、出错回退、警告、值的写法；命令；续行、行编辑、Ctrl-C |
+| [用 Rust 库：tenonc](tenonc.md) | 只写 `.tn` 调用不认识 Tenon 的 Rust 库：库的源、`(crate ...)`、`@rust`、方法和泛型函数的路径；Tenon 类型和 Rust 参数、结果的形状；库的类型（存在 `Rc` 里，最后一次用到时取出）；借 `PartialEq`、`Display`、`Debug`；`tenonc build`、`tenonc tenon`；不支持的签名 |
 | [宿主怎样登记](host.md) | Rust 一侧：`Library` 的登记、`install`、有类型的宿主函数（`typed!`、`Cx`、`Step`、`Fun`）、外部值、运行入口、命令 `tenon` 的 `shell::main`；编译成 Rust（`tenon-rust`、`tenonc`、`build.rs` 的写法、生成的代码） |
 | [Python 绑定](python.md) | crate `tenon-py`：模块 `tenon`、宿主的模块；`run`、`check`、`Program`、`Session`；值和 Python 的值的转换；警告、输出口 |
 
@@ -126,3 +127,8 @@ Tenon 写的程序是一段源文本，从上到下执行一次。一步拿到�
 | `num`：`inf`、`nan`、`! && \|\|`、`eq`、`ord`、`arith` 和实现 | [std.md #num](std.md#num) |
 | `io`：`text`、`print`、`assert`、`show` | [std.md #io](std.md#io) |
 | `time`：`clock` | [std.md #time](std.md#time) |
+| 调用 Rust 库：库的源、例子 | [tenonc.md #sources](tenonc.md#sources) |
+| Tenon 类型接得上的 Rust 参数、结果 | [tenonc.md #types](tenonc.md#types) |
+| 库的类型、`Rc`、最后一次用到时取出 | [tenonc.md #library-types](tenonc.md#library-types) |
+| `tenonc build`、`tenonc tenon` | [tenonc.md #commands](tenonc.md#commands) |
+| 不支持的 Rust 签名 | [tenonc.md #unsupported](tenonc.md#unsupported) |
