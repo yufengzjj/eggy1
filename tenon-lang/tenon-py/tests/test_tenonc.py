@@ -59,6 +59,11 @@ def test_values_of_the_library(plain, monkeypatch):
     v = plain.run('(import "plain.tn")\n((diff 3i64 10i64), (half 5.0), (upto 3), (first_over 9 (upto 3)), (diagonal 2i64))')
     assert v[:4] == (-7, 2.5, [1, 2, 3], None)
     assert [type(p) for p in v[4]] == [plain.Foreign, plain.Foreign]
+    p, q, r, shape = plain.run('(import "plain.tn")\n((point 1i64 2i64), (point 1i64 2i64), (at_xy 2i64 1i64), (shape 4))')
+    assert (p.type_name, str(p), repr(p)) == ("point", "<1 2>", "<point <1 2>>")
+    assert p == q and p != r and p == p
+    assert (shape.type_name, str(shape)) == ("shape", "Line(4)")
+    assert shape == shape and shape != plain.run('(import "plain.tn")\n(shape 4)')
     s = plain.Session()
     s.feed('(import "plain.tn")')
     assert s.feed('(shout "hi")') == "HI"

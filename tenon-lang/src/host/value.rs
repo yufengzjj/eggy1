@@ -11,6 +11,10 @@ pub trait Foreign: Any {
     const NAME: &'static str;
     fn same(&self, o: &Self) -> bool;
     fn show(&self) -> String;
+    /// The name of its type, `NAME` unless one Rust type holds values of several (`rt::Held`).
+    fn type_name(&self) -> &'static str {
+        Self::NAME
+    }
 }
 
 /// The object-safe form of `Foreign`.
@@ -42,7 +46,7 @@ impl<T: Foreign> Object for T {
     }
 
     fn type_name(&self) -> &'static str {
-        T::NAME
+        Foreign::type_name(self)
     }
 }
 

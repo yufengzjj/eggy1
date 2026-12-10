@@ -975,13 +975,49 @@ impl<T: Conv> Conv for Option<T> {
 /// declared by its source alone.
 pub struct Held<T>(std::cell::RefCell<Option<Rc<T>>>);
 
+/// What a library's source says of a type whose values are `Held`, registered by the code
+/// `tenonc` writes (`held`): its name, and the code of its `show` and `==` where the source
+/// implements them, which `Obj::show` and `Obj::same` run (Python's `str` and `==`).
+#[derive(Clone, Copy)]
+pub struct HeldType {
+    pub name: &'static str,
+    pub show: Option<fn(&crate::interp::eval::Value) -> Result<crate::interp::eval::Value, Error>>,
+    pub eq: Option<fn(&crate::interp::eval::Value, &crate::interp::eval::Value) -> Result<crate::interp::eval::Value, Error>>,
+}
+
+static HELD_TYPES: std::sync::LazyLock<std::sync::RwLock<std::collections::HashMap<std::any::TypeId, HeldType>>> = std::sync::LazyLock::new(Default::default);
+
+/// Registers what the values of `Held<T>` are (`HeldType`).
+pub fn held<T: 'static>(t: HeldType) {
+    HELD_TYPES.write().unwrap_or_else(|e| e.into_inner()).insert(std::any::TypeId::of::<T>(), t);
+}
+
+fn held_type<T: 'static>() -> Option<HeldType> {
+    HELD_TYPES.read().unwrap_or_else(|e| e.into_inner()).get(&std::any::TypeId::of::<T>()).copied()
+}
+
 impl<T: 'static> crate::host::value::Foreign for Held<T> {
     const NAME: &'static str = "a library's value";
     fn same(&self, o: &Held<T>) -> bool {
-        matches!((&*self.0.borrow(), &*o.0.borrow()), (Some(a), Some(b)) if Rc::ptr_eq(a, b))
+        let (a, b) = (self.0.borrow().clone(), o.0.borrow().clone());
+        let (Some(a), Some(b)) = (a, b) else { return false };
+        Rc::ptr_eq(&a, &b)
+            || held_type::<T>().and_then(|h| h.eq).is_some_and(|eq| matches!(eq(&a.value(), &b.value()), Ok(crate::interp::eval::Value::Word(n)) if n != 0))
     }
     fn show(&self) -> String {
-        Self::NAME.into()
+        let held = self.0.borrow().clone();
+        let h = held_type::<T>();
+        match (h.and_then(|h| h.show), held) {
+            (Some(show), Some(rc)) => match show(&rc.value()) {
+                Ok(crate::interp::eval::Value::Str(s)) => s.to_string(),
+                Ok(_) => unreachable!("show gives a text, which the check gives"),
+                Err(e) => e.to_string(),
+            },
+            _ => self.type_name().into(),
+        }
+    }
+    fn type_name(&self) -> &'static str {
+        held_type::<T>().map_or(Self::NAME, |h| h.name)
     }
 }
 

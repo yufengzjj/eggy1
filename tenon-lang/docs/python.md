@@ -44,7 +44,7 @@ crate `tenon-py`（目录 `tenon-lang/tenon-py/`，`tenon-lang` 的工作区成�
 | 元组 | `tuple` |
 | `X?` | none 是 `None`，`some v` 是 `v` 转成的值 |
 | 别的和类型的值 | `Tagged(tag, value)`：`tag` 是标签名，`value` 是带的值转成的值，没有值的标签是 `None`；`==` 比较标签和值，Python 里也能做出（`Tagged("red")`）来比较 |
-| 外部值（宿主的外部类型，载体 `obj`） | `Foreign`：不透明；`str(x)` 是它的 `show`，`repr(x)` 是 `<TYPE SHOW>`，`x == y` 是它的 `eq`（`Foreign::same`），`type_name` 是类型名；不能哈希 |
+| 外部值（宿主的外部类型，载体 `obj`） | `Foreign`：不透明；`str(x)` 是它的 `show`，`repr(x)` 是 `<TYPE SHOW>`，`x == y` 是它的 `eq`（`Foreign::same`），`type_name` 是类型名；不能哈希。`tenonc python` 登记的库的类型（`rt::Held`）照源里的 `impl (show T)`、`impl (eq T)`，没写 `show` 时 `str(x)` 是类型名，没写 `eq` 时只有同一个值相等（《[宿主怎样登记](host.md#tenonc-tenon)》 第 10.1 节） |
 | 函数值 | `Function`：不透明，不能调用 |
 
 - 转换只看值，不看类型：`X?` 照标签认出，所以同名的标签 `none`、`some`（同结构的和类型就是 `X?`，《[和类型、case 和类型别名](sums.md)》）一样转；`X??` 的 `some none` 也是 `None`，和 none 分不出来。

@@ -1,7 +1,8 @@
 //! The code registering a library declared by its source alone, so programs on it run in process
 //! (`tenon`, sessions): each `extern` item a function on the values the call is given
 //! (`rt::Taken`), which makes its arguments the compiled types (`rt::Conv`) and calls the item's Rust path as compiled code does (`rt::Pass`,
-//! `rt::Given`, `rt::Back`); each foreign type held in an `Rc` an `rt::Held`.
+//! `rt::Given`, `rt::Back`); each foreign type held in an `Rc` an `rt::Held`, its name and the
+//! wrappers of its `show` and `==` registered by `rt::held`.
 
 use std::fmt::Write;
 use tenon_lang::{Carrier, Full, Sym};
@@ -34,21 +35,36 @@ pub fn registration(sources: &[Source]) -> R<String> {
             f = s.file.to_string_lossy(),
             t = s.text
         );
+        let mut held = Vec::new();
         for (name, carrier, cloned, path) in module_types(module) {
             let path = path.ok_or_else(|| format!("the foreign type {module}.{name} declares no Rust path"))?;
             match (carrier, cloned) {
                 (Carrier::Obj, false) if !path.contains('<') => {
-                    writeln!(lib, "    lib.carried::<tenon_lang::rt::Held<{path}>>({:?}, {path:?}, tenon_lang::Carrier::Obj);", name.as_str()).unwrap()
+                    writeln!(lib, "    lib.carried::<tenon_lang::rt::Held<{path}>>({:?}, {path:?}, tenon_lang::Carrier::Obj);", name.as_str()).unwrap();
+                    held.push((name, path));
                 }
                 (Carrier::Obj, true) => writeln!(lib, "    lib.foreign::<{path}>({path:?});").unwrap(),
                 _ => return Err(format!("the foreign type {module}.{name} runs in process only as an obj type without parameters")),
             }
         }
+        let mut wrappers = Vec::new();
         for (full, sig, path) in module_externs(module) {
             let path = path.ok_or_else(|| format!("{full} declares no Rust path"))?;
             n += 1;
             writeln!(out, "{}", wrapper(n, full, sig, path)?).unwrap();
             writeln!(lib, "    lib.typed({:?}, tenon_lang::Named {{ f: w{n}, path: {:?} }});", full.to_string(), path.as_str()).unwrap();
+            wrappers.push((full, n));
+        }
+        let method = |role: Role, name: Sym| -> String {
+            let found = role_trait(role).into_iter().flat_map(|t| extern_methods(t, 0)).find(|(_, t)| t.foreign_name() == Some(name));
+            match found.and_then(|(full, _)| wrappers.iter().find(|(f, _)| *f == full)) {
+                Some((_, n)) => format!("Some(w{n})"),
+                None => "None".into(),
+            }
+        };
+        for (name, path) in held {
+            let (show, eq) = (method(Role::Show, name), method(Role::Eq, name));
+            writeln!(lib, "    rt::held::<{path}>(rt::HeldType {{ name: {:?}, show: {show}, eq: {eq} }});", name.as_str()).unwrap();
         }
         lib += "    lib\n}\n\n";
         out += &lib;
