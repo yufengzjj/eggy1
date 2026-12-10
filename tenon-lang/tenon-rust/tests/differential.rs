@@ -2,8 +2,7 @@
 //! compiled to Rust as one crate (a module per program, built once under
 //! `target/tenon-rust-diff`, the toy host's code linked as `crate::toy`) and run there: what each
 //! prints, its value as its `show` writes it, its error and the toy's memo hits are those the
-//! closure compilation gives. A program that reads `fast_calls` runs on the closure compilation
-//! alone: it counts the calls `Step::native` makes direct, which compiled code has none of.
+//! closure compilation gives.
 
 #![forbid(unsafe_code)]
 
@@ -59,7 +58,6 @@ struct Case {
 #[derive(Default)]
 struct Found {
     cases: Vec<Case>,
-    closure_only: Vec<String>,
     unsupported: Vec<String>,
     checked: usize,
     toy: usize,
@@ -86,10 +84,6 @@ fn cases(dir: &Path, found: &mut Found) {
             let options = Options { output: Some(Rc::new(move |s: &str| sink.borrow_mut().push(s.to_string()))), ..Options::default() };
             let r = execute(&c, &options).map(|ran| ran.written);
             let expected = outcome(&printed.borrow(), r, toy::memo_hits());
-            if src.contains("fast_calls") {
-                found.closure_only.push(name);
-                continue;
-            }
             let module = match tenon_rust::compile(&c) {
                 Ok(m) => m,
                 Err(e) => {
@@ -184,18 +178,14 @@ fn compiled_programs_give_what_the_closure_compilation_gives() {
     }
     let differ: Vec<String> = all.iter().zip(&got).filter(|(c, g)| c.expected != **g).map(|(c, g)| format!("{}:\n  closure:\n{}  compiled:\n{}", c.name, indent(&c.expected), indent(g))).collect();
     eprintln!(
-        "{} programs checked, {} compiled and run ({} calling the toy host), {} closure-only, {} unsupported; generated in {:.1}s, built in {:.1}s",
+        "{} programs checked, {} compiled and run ({} calling the toy host), {} unsupported; generated in {:.1}s, built in {:.1}s",
         found.checked,
         all.len(),
         found.toy,
-        found.closure_only.len(),
         found.unsupported.len(),
         generated.as_secs_f64(),
         build.as_secs_f64()
     );
-    for c in &found.closure_only {
-        eprintln!("closure-only (reads fast_calls): {c}");
-    }
     for u in &found.unsupported {
         eprintln!("unsupported: {u}");
     }

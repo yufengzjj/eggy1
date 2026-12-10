@@ -39,7 +39,7 @@ pub struct Cx<'a> {
 impl Cx<'static> {
     /// The context of a run of code compiled to Rust, no deeper than `max_depth` calls.
     pub fn new(max_depth: u32) -> Cx<'static> {
-        let shared = Shared { depth: Cell::new(0), max_depth, values: Default::default(), compiled: true, literals: Rc::from([]) };
+        let shared = Shared { depth: Cell::new(0), max_depth, compiled: true, literals: Rc::from([]) };
         Cx { states: Default::default(), shared: Held::Own(Rc::new(shared)), passes: None, call: None }
     }
 }
@@ -147,15 +147,10 @@ impl<T: Default> Default for Held<'_, T> {
 }
 
 /// What a run shares with every run it starts, a function argument's (`fun::Fun`) too: the
-/// nesting of calls and its limit, the values of the pure arguments of its calls, and of the
-/// program's literals.
+/// nesting of calls and its limit, and the program's literals.
 pub(crate) struct Shared {
     depth: Cell<u32>,
     max_depth: u32,
-    /// The values of the pure arguments the code of the IR keeps (`ir::Stmt::keep`), by the
-    /// number of the group of statements (`kept_key`), with the `vars::version` they were
-    /// evaluated at; past `KEPT_CALLS` it starts again.
-    values: RefCell<crate::hash::FastMap<u64, (u64, Value)>>,
     /// It is the run of code compiled to Rust, whose global variables `rt::scope` keeps.
     compiled: bool,
     /// The program's literals, converted when it started (`exec::literals`), by number.
@@ -164,32 +159,13 @@ pub(crate) struct Shared {
 
 impl Shared {
     pub(crate) fn new(max_depth: u32, literals: Rc<[Value]>) -> Rc<Shared> {
-        Rc::new(Shared { depth: Cell::new(0), max_depth, values: Default::default(), compiled: false, literals })
+        Rc::new(Shared { depth: Cell::new(0), max_depth, compiled: false, literals })
     }
 
     /// The literal of number `i`.
     #[inline]
     pub(crate) fn literal(&self, i: usize) -> Result<Value, Error> {
         self.literals.get(i).cloned().ok_or_else(|| Error::new(format!("internal error: literal {i} is not converted")))
-    }
-
-    /// The value kept for the group of statements numbered `key`, if evaluated at the values the
-    /// global variables have now.
-    #[inline]
-    pub(crate) fn kept_value(&self, key: u64) -> Option<Value> {
-        match self.values.borrow().get(&key) {
-            Some((at, v)) if *at == super::vars::version() => Some(v.clone()),
-            _ => None,
-        }
-    }
-
-    /// Keeps `v` for the group numbered `key`, evaluated at the version `at`.
-    pub(crate) fn keep_value(&self, key: u64, at: u64, v: &Value) {
-        let mut values = self.values.borrow_mut();
-        if values.len() >= KEPT_CALLS && !values.contains_key(&key) {
-            values.clear();
-        }
-        values.insert(key, (at, v.clone()));
     }
 
     /// `f` one call deeper, the call one of `name`; past `max_depth` the error that ends the run.
@@ -900,27 +876,3 @@ pub(crate) fn compares_structurally(b: &Builtin, args: &Args) -> bool {
     matches!(b.imp, Impl::Method(_)) && args.cell.compares_structurally()
 }
 
-/// The arguments, by bit, among the first `m` of a call of `b` with `args` that it evaluates,
-/// whose values it may keep (`ir::Stmt::keep`, `check::reusable`): none where no one that is
-/// not quick to evaluate may be kept, nor one of a type held in an `Rc` (`ir::holds_rc`), which
-/// a function taking it gets only where nothing else holds it.
-pub(crate) fn kept_args(b: &Builtin, args: &Args, m: usize, defs: &[std::sync::Arc<crate::sema::defs::Def>], reuse: &mut crate::sema::check::Reuse) -> u32 {
-    let quick = |a: &Pipe| matches!(a, Pipe::Lit(_) | Pipe::Var(_));
-    let held = |i: usize| b.sig.param(i).is_some_and(|p| crate::ir::holds_rc(&p.ty));
-    let values = || args.iter().take(m.min(32)).enumerate().filter(|(i, _)| b.is_value(*i) && !held(*i));
-    let slow = values().filter(|(_, a)| !quick(a) && reuse.reusable(a, defs)).fold(0, |k, (i, _)| k | 1 << i);
-    match slow {
-        0 => 0,
-        _ => values().filter(|(_, a)| quick(a) && reuse.reusable(a, defs)).fold(slow, |k, (i, _)| k | 1 << i),
-    }
-}
-
-/// The calls whose values a run keeps at most (`Shared::values`).
-const KEPT_CALLS: usize = 4096;
-
-static KEPT_KEYS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// A number for a group of statements whose value a run may keep, no other in the process.
-pub(crate) fn kept_key() -> u64 {
-    KEPT_KEYS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-}

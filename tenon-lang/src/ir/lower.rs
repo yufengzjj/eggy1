@@ -223,29 +223,6 @@ impl Compiled {
 }
 
 impl Compiled {
-    /// `k` on the function `f` (the top level for `None`), lowered where it is not yet, and what
-    /// lowering has made so far; `k` lowers nothing itself.
-    pub(crate) fn with_lowered<T>(&self, f: Option<FnId>, k: impl FnOnce(&FnDef, &State) -> T) -> Result<T, Error> {
-        let mut held = self.lowered.0.lock().unwrap_or_else(|e| e.into_inner());
-        let st = held.take().unwrap_or_else(|| State::new(self));
-        let names = st.names.clone();
-        let mut lw = Lowering { c: self, st };
-        let r = names.enter(|| match f {
-            None if lw.st.main.is_none() => lw.main().map(|m| lw.st.main = Some(m)),
-            None => Ok(()),
-            Some(f) => lw.function(f),
-        });
-        let out = r.map(|()| {
-            let fd = match f {
-                None => lw.st.main.as_ref(),
-                Some(f) => lw.st.fns[f as usize].as_ref(),
-            };
-            k(fd.expect("a function lowered"), &lw.st)
-        });
-        *held = Some(lw.st);
-        out.map_err(Error::new)
-    }
-
     /// `f` on the lowering of the program as far as it has gone.
     fn with_lowering<T>(&self, f: impl FnOnce(&mut Lowering) -> R<T>) -> Result<T, Error> {
         let mut held = self.lowered.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -882,7 +859,6 @@ struct Fb<'a, 'c> {
     framed: bool,
     /// `rules::may_bind` of the nodes asked so far.
     binds: crate::sema::ast::Facts<bool>,
-    reuse: crate::sema::check::Reuse,
 }
 
 impl<'a, 'c> Fb<'a, 'c> {
@@ -910,7 +886,6 @@ impl<'a, 'c> Fb<'a, 'c> {
             want: None,
             framed: false,
             binds: Default::default(),
-            reuse: Default::default(),
         }
     }
 
@@ -1005,17 +980,7 @@ impl<'a, 'c> Fb<'a, 'c> {
     }
 
     fn emit(&mut self, kind: StmtKind, span: Option<Span>) {
-        self.blocks.last_mut().expect("a block").push(Stmt { kind, span, moves: Vec::new(), keep: None });
-    }
-
-    /// Marks the statements of the block under way from `start` on as the evaluation of the pure
-    /// argument `v` (`Stmt::keep`), where the last of them binds it.
-    fn keep_from(&mut self, start: usize, v: &Atom) {
-        let b = self.blocks.last_mut().expect("a block");
-        let binds = matches!(b.last(), Some(Stmt { kind: StmtKind::Let(l, _), .. }) if *v == Atom::Local(*l));
-        if binds && b.len() > start {
-            b[start].keep = Some((b.len() - start) as u32);
-        }
+        self.blocks.last_mut().expect("a block").push(Stmt { kind, span, moves: Vec::new() });
     }
 
     /// `rhs` in a new temporary of type `ty`.
@@ -1445,7 +1410,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         let body = body?;
         let out = self.ty(&body.ret);
         match_ty(&step_ty, &Ty::func(yt.clone(), out.clone()), &mut s);
-        let c = Closure { kind: ClosureKind::ByRef, params: vec![y], handed: None, captures: Vec::new(), id: IdRule::None, name: Text::plain("step"), body, out: None, native: None };
+        let c = Closure { kind: ClosureKind::ByRef, params: vec![y], handed: None, captures: Vec::new(), id: IdRule::None, name: Text::plain("step"), body, out: None };
         let step = self.let_(Ty::func(yt, out), Rhs::Closure(Box::new(c)), span.clone());
         let types = self.types(&mut s);
         let result = self.subst(&sig.result, &mut s);
@@ -1541,20 +1506,15 @@ impl<'a, 'c> Fb<'a, 'c> {
         let each = sig.each();
         let mut s = vec![None; sig.vars() as usize];
         let mut vals: Vec<Option<Atom>> = Vec::new();
-        let kept = crate::interp::eval::kept_args(b, args, b.values_end(n), &self.lw.c.defs, &mut self.reuse);
         for i in 0..n {
             let a = &args[i];
             let p = sig.param(i).ok_or_else(|| format!("{} takes no argument {i}", b.name))?;
             let v = if b.is_value(i) {
-                let start = self.blocks.last().map_or(0, Vec::len);
                 let v = self.arg(a, &p.ty, read.clone())?;
                 let v = match args.cell.wrap(i) {
                     Some(w) => self.convert(w, v)?,
                     None => v,
                 };
-                if i < 32 && kept >> i & 1 != 0 {
-                    self.keep_from(start, &v);
-                }
                 Some(v)
             } else if p.ty.is_step() {
                 None
@@ -1702,13 +1662,9 @@ impl<'a, 'c> Fb<'a, 'c> {
         self.byref_depth -= 1;
         let body = body?;
         let (out, ty) = self.closure_out(out, &body.ret)?;
-        let native = match on {
-            Some(_) => None,
-            None => self.native(q),
-        };
         let name = self.written(q);
         let span = Span { module: self.module, text: name.clone() };
-        let c = Closure { kind: ClosureKind::ByRef, params, handed: None, captures: Vec::new(), id, name, body, out, native };
+        let c = Closure { kind: ClosureKind::ByRef, params, handed: None, captures: Vec::new(), id, name, body, out };
         let fty = Ty::function(&ins, ty);
         Ok(self.let_(fty, Rhs::Closure(Box::new(c)), Some(span)))
     }
@@ -1754,24 +1710,6 @@ impl<'a, 'c> Fb<'a, 'c> {
             }
             _ => self.node_rule(q, serial, i),
         }
-    }
-
-    /// The call of a built-in the function of the step `q` is, where a host may make it itself
-    /// (`fun::Fun::native`): `q` such a call, or a call of a late bound function without
-    /// parameters whose body after its last parameter is.
-    fn native(&mut self, q: &Pipe) -> Option<Native> {
-        let def = match q {
-            Pipe::App(Fun::Def(c), _) if c.def.late() => Some(self.lw.target(&c.def)),
-            _ => None,
-        };
-        let p = match &def {
-            Some(d) if !d.bare() => return None,
-            Some(d) => &*d.pipeline,
-            None => q,
-        };
-        let Pipe::App(Fun::Builtin(b), args) = p else { return None };
-        let fits = crate::sema::flow::written_last_at(b, args).is_none() && !self.reuse.previous.beside(args, &b.sig.params) && b.as_static().is_some();
-        fits.then(|| Native { callee: self.lw.callee(b), junction: args.cell.joint().and_then(|j| j.junction.as_ref()).map(|r| r.def.clone()) })
     }
 
     fn node_rule(&mut self, q: &Pipe, serial: u64, i: usize) -> IdRule {
@@ -2479,7 +2417,7 @@ impl<'a, 'c> Fb<'a, 'c> {
         let id = IdRule::None;
         let ty = Ty::function(&tys, self.ty(&body.ret));
         let name = self.written(&Pipe::Apply(a.clone()));
-        let c = Closure { kind: ClosureKind::Copy, params, handed, captures: level.captures, id, name, body, out: None, native: None };
+        let c = Closure { kind: ClosureKind::Copy, params, handed, captures: level.captures, id, name, body, out: None };
         Ok(self.let_(ty, Rhs::Closure(Box::new(c)), span))
     }
 
@@ -2546,8 +2484,7 @@ impl<'a, 'c> Fb<'a, 'c> {
             Some(n) if self.lw.closed(p) => IdRule::Fixed(self.lw.key(n)),
             Some(n) => IdRule::IfBare(self.lw.key(n)),
         };
-        let native = self.native(p);
-        let c = Closure { kind: ClosureKind::Copy, params, handed: None, captures: level.captures, id, name: self.written(p), body, out, native };
+        let c = Closure { kind: ClosureKind::Copy, params, handed: None, captures: level.captures, id, name: self.written(p), body, out };
         let fty = Ty::function(&ins, rt);
         Ok(self.let_(fty, Rhs::Closure(Box::new(c)), span))
     }

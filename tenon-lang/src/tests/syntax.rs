@@ -20,7 +20,7 @@ pub(super) fn compiled(source: &str) -> Result<Compiled, String> {
 /// it reads there: the body of `probe` as a pipeline on its last parameter.
 pub(super) fn probe(before: &str, input: &str, s: &str) -> Result<(Compiled, Pipe), String> {
     let c = compiled(&format!("{before}\n(def (probe probe_in:{input}) probe_in |>\n{s}\n)"))?;
-    let d = c.defs.iter().rev().find(|d| d.is("program.probe")).expect("the def probe");
+    let d = c.defs.iter().rev().find(|d| d.is_full(crate::sym::Full::of_text("program.probe"))).expect("the def probe");
     let p = (*d.pipeline).clone();
     Ok((c, p))
 }
@@ -169,11 +169,11 @@ fn operators_nest_by_precedence() {
     assert_eq!(o, "&&");
     assert!(matches!(op_written(&ands[1]), Some((o, a)) if o == "!" && a.len() == 1));
     let Pipe::App(Fun::Def(gt), gt_args) = &ands[0] else { panic!("{p:?}") };
-    assert!(gt.def.inline && gt.def.is("num.>"), "> is the @inline def of num");
+    assert!(gt.def.inline && gt.def.is_full(crate::sym::Full::of_text("num.>")), "> is the @inline def of num");
     assert_eq!(&gt_args[..], &[op("+", vec![app("id", vec![]), word(1)]), word(2)]);
     assert_eq!(show(&p), "(filter (id + 1 > 2 && !id || id == 3))", "printed infix as written");
     let Pipe::App(Fun::Def(and), _) = &ors[0] else { panic!("{p:?}") };
-    assert!(and.def.inline && and.def.is("num.&&") && matches!(and.def.params[1].ty, Ty::Fn(..)), "&& is the @inline def of num, its later operand a function");
+    assert!(and.def.inline && and.def.is_full(crate::sym::Full::of_text("num.&&")) && matches!(and.def.params[1].ty, Ty::Fn(..)), "&& is the @inline def of num, its later operand a function");
     let p = read("[num]", "(filter (id > 1 && id < 3 && id != 2))");
     let Some((o, outer)) = op_written(&args(&p)[0]) else { panic!("{p:?}") };
     assert_eq!(o, "&&");
@@ -250,7 +250,7 @@ fn list_assignments() {
     assert!(binds_global("keep = keep + 1"), "a variable that holds a number takes an expression");
     assert!(binds_global("keep = (any (id > 3))"));
     let c = compiled("(def (f p:[num]->[num] g:[num]) g |> p)").unwrap();
-    let d = c.defs.iter().find(|d| d.is("program.f")).unwrap();
+    let d = c.defs.iter().find(|d| d.is_full(crate::sym::Full::of_text("program.f"))).unwrap();
     assert_eq!((d.last.map(|s| s.as_str()), d.in_ty().to_string().as_str()), (Some("g"), "[num]"), "a last list parameter the body starts with is kept as its last");
 }
 

@@ -207,11 +207,6 @@ impl Def {
         Full::new(self.module, self.name)
     }
 
-    /// Whether its full name is `f`, written `M.n`.
-    pub fn is(&self, f: &str) -> bool {
-        crate::parse::names::qualified(f).is_some_and(|(m, n)| self.module == m && self.name == n)
-    }
-
     /// Whether its full name is `f`.
     pub(crate) fn is_full(&self, f: Full) -> bool {
         self.module == f.module && self.name == f.name

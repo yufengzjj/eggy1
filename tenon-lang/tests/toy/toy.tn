@@ -133,9 +133,6 @@ time_limit = unlimited
 # one from t, and once t has none left the input is given as it is.
 (extern (memo k:text t:tally p:[sym]->[sym] g:[sym]) [sym])
 
-# The number of calls memo made of a built-in directly.
-(extern (fast_calls) num)
-
 # The number of calls memo found remembered.
 (extern (memo_hits) num)
 

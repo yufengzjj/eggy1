@@ -25,7 +25,7 @@ pub(crate) mod types;
 pub use host::builtins::{Builtin, NativeFn, Typed};
 pub use error::Error;
 pub use interp::eval::{Cx, Inner, Value};
-pub use host::fun::{Fun, NativeCall};
+pub use host::fun::Fun;
 pub use parse::lexer::quoted;
 pub use sema::program::Compiled;
 pub use host::registry::{Crate, Global, Library, Named, Registry, Start, check, install, installed};

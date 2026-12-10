@@ -1,17 +1,13 @@
-//! A function argument of a native call, as a handle a library runs on values: as a run of its
-//! own, or at once where its body is a call of a built-in (`NativeCall`).
+//! A function argument of a native call, as a handle a library runs on values, each call a run
+//! of its own.
 
 use crate::sema::ast::Pipe;
-use super::builtins::Builtin;
-use crate::sema::defs::Def;
 use crate::error::Error;
 use crate::interp::eval::{Held, Run, Shared, Value, scoped};
 use crate::interp::exec::{FnRef, IrFun};
 use crate::sema::program::Compiled;
 use std::any::Any;
-use std::cell::OnceCell;
 use std::rc::Rc;
-use std::sync::Arc;
 
 /// A function argument, resolved where the call that gives it runs.
 pub struct Fun<'a> {
@@ -20,20 +16,18 @@ pub struct Fun<'a> {
     body: IrFun<'a>,
     /// What its runs share with the run it is made in.
     shared: Held<'a, Shared>,
-    /// The run its value arguments are evaluated in, made on first use.
-    run: OnceCell<Run<'a>>,
 }
 
 impl<'a> Fun<'a> {
     /// The function `f` the code of the IR runs, in the run `env`.
     pub(crate) fn ir(f: FnRef<'a>, env: &'a Run<'a>) -> Fun<'a> {
-        Fun { id: f.id(), passes: env.passes, body: IrFun::new(f), shared: env.cx.shared.lend(), run: OnceCell::new() }
+        Fun { id: f.id(), passes: env.passes, body: IrFun::new(f), shared: env.cx.shared.lend() }
     }
 
     /// The function `f` the code of the IR runs, in runs of its own.
     pub(crate) fn ir_own(f: FnRef<'a>, passes: &'a Compiled, literals: std::rc::Rc<[crate::interp::eval::Value]>) -> Fun<'a> {
         let shared = Held::Own(Shared::new(crate::interp::run::DEFAULT_MAX_DEPTH, literals));
-        Fun { id: f.id(), passes, body: IrFun::new(f), shared, run: OnceCell::new() }
+        Fun { id: f.id(), passes, body: IrFun::new(f), shared }
     }
 
     /// Tells functions apart in memo keys: no two functions that may give different results
@@ -70,19 +64,6 @@ impl<'a> Fun<'a> {
     /// A run of its own, with no states.
     fn own_run(&self) -> Run<'_> {
         Run::nested(self.passes, self.shared.lend())
-    }
-
-    /// Its body as a call of a built-in that leaves the last parameter to the previous step's
-    /// output and whose value arguments do not read that output.
-    #[inline]
-    pub fn native(&self) -> Option<NativeCall<'_>> {
-        self.body.native(self.passes).map(|(builtin, junction)| NativeCall { builtin, junction, fun: Source::Of(self) })
-    }
-
-    /// `native`, the call holding the function.
-    pub(crate) fn into_native(self) -> Option<NativeCall<'a>> {
-        let (builtin, junction) = self.body.native(self.passes)?;
-        Some(NativeCall { builtin, junction, fun: Source::Own(Box::new(self)) })
     }
 
     /// The error a nested run of the run under way recorded and could not return.
@@ -188,60 +169,4 @@ impl PartialEq for Ids {
 /// Whether `p` reads no local variable or parameter of the run it is written in.
 pub(crate) fn closed(p: &Pipe, found: &mut crate::sema::ast::Facts<()>) -> bool {
     crate::interp::eval::reads_none(p, &mut Vec::new(), found)
-}
-
-/// The body of a `Fun` that is a call of a built-in (`Fun::native`).
-pub struct NativeCall<'f> {
-    builtin: &'static Builtin,
-    junction: Option<Arc<Def>>,
-    fun: Source<'f>,
-}
-
-/// The `Fun` a `NativeCall` is of: borrowed, or its own.
-enum Source<'f> {
-    Of(&'f (dyn Values + 'f)),
-    Own(Box<Fun<'f>>),
-}
-
-/// The values of a `Fun`'s call of a built-in, whatever the lifetime of the run it is made in.
-trait Values {
-    fn values(&self, f: &mut dyn FnMut(&[Value], &[Fun<'_>])) -> Result<(), Error>;
-}
-
-impl<'f> NativeCall<'f> {
-    /// The built-in called.
-    #[inline]
-    pub fn builtin(&self) -> &'static Builtin {
-        self.builtin
-    }
-
-    /// The `@junction` definition the check chose for the call, where it chose one.
-    pub fn junction(&self) -> Option<&Def> {
-        self.junction.as_deref()
-    }
-
-    /// `f` on the values of the call's value arguments and its function arguments, one call
-    /// deeper.
-    #[inline]
-    pub fn with_values<R>(&self, f: impl FnOnce(&[Value], &[Fun<'_>]) -> R) -> Result<R, Error> {
-        let (mut f, mut out) = (Some(f), None);
-        let fun: &dyn Values = match &self.fun {
-            Source::Of(f) => *f,
-            Source::Own(f) => &**f,
-        };
-        fun.values(&mut |vs, funs| out = f.take().map(|f| f(vs, funs)))?;
-        Ok(out.expect("the values of the call"))
-    }
-}
-
-impl<'a> Values for Fun<'a> {
-    fn values(&self, f: &mut dyn FnMut(&[Value], &[Fun<'_>])) -> Result<(), Error> {
-        self.shared.deeper(
-            || self.name(),
-            || {
-                let run = self.run.get_or_init(|| Run::nested(self.passes, self.shared.clone()));
-                self.body.with_native(run, f)
-            },
-        )
-    }
 }

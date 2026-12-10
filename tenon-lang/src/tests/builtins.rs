@@ -317,7 +317,7 @@ fn every_builtin_parses_to_its_application() {
     for s in all().iter().filter(|s| !s.converts_literals()) {
         let def = sample(s);
         let c = super::syntax::compiled(&def).unwrap_or_else(|e| panic!("{def}: {e}"));
-        let d = c.defs.iter().rev().find(|d| d.is("program.probe")).unwrap();
+        let d = c.defs.iter().rev().find(|d| d.is_full(crate::sym::Full::of_text("program.probe"))).unwrap();
         match &*d.pipeline {
             crate::sema::ast::Pipe::App(crate::sema::ast::Fun::Builtin(b), _) => assert_eq!(b.sig.full(), s.full(), "{def}"),
             p => panic!("{def}: {p:?}"),

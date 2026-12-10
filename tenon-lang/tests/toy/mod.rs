@@ -82,7 +82,6 @@ thread_local! {
     static MODE: Cell<Option<Global>> = const { Cell::new(None) };
     static BUDGET: Cell<Option<Global>> = const { Cell::new(None) };
     static MEMO: RefCell<HashMap<(String, u64, String), Vec<Sym>>> = RefCell::new(HashMap::new());
-    static FAST_CALLS: Cell<u64> = const { Cell::new(0) };
     static MEMO_HITS: Cell<u64> = const { Cell::new(0) };
 }
 
@@ -212,10 +211,6 @@ pub fn left(t: &Tally) -> u64 {
     t.left()
 }
 
-pub fn fast_calls() -> u64 {
-    FAST_CALLS.with(Cell::get)
-}
-
 pub fn memo_hits() -> u64 {
     MEMO_HITS.with(Cell::get)
 }
@@ -309,25 +304,6 @@ pub fn counted<S: Step<Vec<Sym>, Vec<Sym>>>(cx: &Cx, p: &S, g: Vec<Sym>) -> Resu
     Ok((out, n))
 }
 
-/// `p` on `g`: where its body is `caps` mapped over the list, `caps` called here directly.
-fn run_fast<S: Step<Vec<Sym>, Vec<Sym>>>(cx: &Cx, p: &S, g: Vec<Sym>) -> Result<Vec<Sym>, Error> {
-    let direct = p.native(cx).filter(|n| {
-        let b = n.builtin();
-        b.module == "toy" && b.name == "caps" && n.junction().is_some_and(|d| d.is("toy.map"))
-    });
-    match direct {
-        Some(n) => n.with_values(|vals, _| {
-            FAST_CALLS.with(|f| f.set(f.get() + 1));
-            let k = match vals[0] {
-                Value::Word(k) => usize::try_from(k).unwrap_or(usize::MAX),
-                _ => unreachable!("a number"),
-            };
-            g.iter().map(|v| capitals(k, v)).collect()
-        }),
-        None => p.call(cx, g),
-    }
-}
-
 pub fn memo<S: Step<Vec<Sym>, Vec<Sym>>>(cx: &Cx, k: &str, t: &Tally, p: &S, g: Vec<Sym>) -> Result<Vec<Sym>, Error> {
     if past() {
         return Ok(g);
@@ -340,7 +316,7 @@ pub fn memo<S: Step<Vec<Sym>, Vec<Sym>>>(cx: &Cx, k: &str, t: &Tally, p: &S, g: 
     if !t.take() {
         return Ok(g);
     }
-    let out = run_fast(cx, p, g)?;
+    let out = p.call(cx, g)?;
     if let Some(k) = key {
         MEMO.with(|m| m.borrow_mut().insert(k, out.clone()));
     }
@@ -371,7 +347,6 @@ fn start(s: &Start) {
     MODE.with(|m| m.set(s.global(mode)));
     BUDGET.with(|b| b.set(s.global(budget)));
     MEMO.with(|m| m.borrow_mut().clear());
-    FAST_CALLS.with(|f| f.set(0));
     MEMO_HITS.with(|h| h.set(0));
 }
 

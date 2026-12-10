@@ -9,7 +9,7 @@ use crate::host::call::{Call, IrArgs};
 use crate::error::Error;
 use super::eval::{Closure, Last, Run, Value, failed, no_word_of, scoped};
 use crate::hash::FastMap;
-use crate::ir::walk::{self, Scoped, Unbound};
+use crate::ir::walk;
 use crate::ir::{self, Atom, Block, ClosureKind, Conv, DictExpr, FnDef, FnId, Form, IdRule, LocalId, LocalKind, ParamKind, Rhs, StmtKind, Tail, Ty};
 use crate::sema::defs::Def;
 use crate::sema::program::Compiled;
@@ -27,17 +27,14 @@ type R<T> = Result<T, String>;
 #[derive(Default)]
 pub(crate) struct Made(OnceLock<Arc<Table>>);
 
-/// The code made for a program, its only owner: its instances by `InstId`, the instances of
-/// the methods that are `def`s a dictionary runs by dictionary and place, and the code of the
-/// arguments of the call of a built-in a function without parameters is (`NativeCode::Def`) by
-/// its definition and the built-in. Code names other code by these
-/// numbers and keys, never holding it, so recursion makes no cycle; a function value holds the
+/// The code made for a program, its only owner: its instances by `InstId` and the instances
+/// of the methods that are `def`s a dictionary runs by dictionary and place. Code names other
+/// code by these numbers and keys, never holding it, so recursion makes no cycle; a function value holds the
 /// table of its code.
 #[derive(Default)]
 pub(crate) struct Table {
     fns: Grown<FnCode>,
     methods: Keyed<(Dict, usize), Target>,
-    vals: Keyed<(usize, usize), Option<NativeVals>>,
     /// A session put a definition in the place of one whose code it may hold: until then every
     /// `Target` runs the definition it was lowered with.
     redefined: std::sync::atomic::AtomicBool,
@@ -890,161 +887,18 @@ pub(crate) struct ByRef {
     id: IdCode,
     /// The function it passes on (`FnRef::resolved`).
     through: Option<Through>,
-    /// Its body as a call of a built-in (`ir::Native`).
-    native: Option<Arc<NativeAt>>,
 }
 
-/// The call of a built-in a closure is (`ir::Native`) as a host makes it itself
-/// (`fun::NativeCall`).
-pub(crate) struct NativeAt {
-    builtin: &'static Builtin,
-    junction: Option<Arc<crate::sema::defs::Def>>,
-    code: NativeCode,
-}
-
-/// Where the arguments of that call are evaluated: in the closure's frame, or in a frame of its
-/// own where the closure calls a function without parameters, made when first asked for.
-enum NativeCode {
-    Here(NativeVals),
-    /// Its number in the table, once found there.
-    Def(Arc<Def>, OnceLock<u32>),
-}
-
-/// The code that evaluates the arguments of the call: its frame's size where it has one of its
-/// own, the statements before the call, the value arguments by place, `m` of them, and the
-/// function arguments; `kept`: where the statements are groups of `Stmt::keep` and the value
-/// arguments their values or literals, the number the run keeps the values by while no global
-/// variable changes (`kept_key`).
-pub(crate) struct NativeVals {
-    size: Size,
-    stmts: BlockCode,
-    m: usize,
-    vals: Box<[(usize, Ex)]>,
-    fns: Box<[FnSrc]>,
-    kept: Option<u64>,
-}
-
-impl NativeAt {
-    /// The code of its arguments and the table that holds it, made where it is not yet in the
-    /// table of `p`; none where it cannot be. `own` is the table of the code it is part of.
-    fn vals<'t>(&'t self, p: &'t Compiled, own: &'t Arc<Table>) -> Option<(&'t NativeVals, &'t Arc<Table>)> {
-        match &self.code {
-            NativeCode::Here(v) => Some((v, own)),
-            NativeCode::Def(d, at) => {
-                if let Some(&i) = at.get()
-                    && let Some(v) = own.vals.values.get(i)
-                {
-                    return v.as_ref().map(|v| (v, own));
-                }
-                let home = table(p);
-                let (i, v) = def_vals(p, d, self.builtin.id);
-                if Arc::ptr_eq(own, home) {
-                    at.get_or_init(|| i);
-                }
-                v.as_ref().map(|v| (v, home))
-            }
-        }
-    }
-}
-
-/// The number and code of the arguments of the call of the built-in `id` the body of the
-/// function `d` without parameters is, in a frame of its own, made once for the program.
-fn def_vals<'p>(p: &'p Compiled, d: &Arc<Def>, id: usize) -> (u32, &'p Option<NativeVals>) {
-    let made = table(p).vals.get_or_make((Arc::as_ptr(d) as usize, id), || Ok::<_, std::convert::Infallible>(made_def_vals(p, d, id).ok().flatten()));
-    match made {
-        Ok(m) => m,
-        Err(e) => match e {},
-    }
-}
-
-fn made_def_vals(p: &Compiled, d: &Arc<Def>, id: usize) -> Result<Option<NativeVals>, Error> {
-    let f = p.lower_def(d)?;
-    if !p.with_lowered(Some(f), |fd, _| fd.params.is_empty() && fd.dicts.is_empty())? {
-        return Ok(None);
-    }
-    let i = p.reserve_instance(f, Vec::new(), Vec::new())?;
-    let r = p.with_instance(i, |fd, poly, st| -> R<Option<NativeVals>> {
-        let mut cc = Cc::new(fd, poly, st);
-        cc.sizes.push(Size::default());
-        let v = cc.native_vals(&fd.body, id, fd.input.into_iter().collect())?;
-        let size = cc.sizes.pop().expect("a frame");
-        Ok(v.map(|v| NativeVals { size, ..v }))
-    })?;
-    r.map_err(Error::new)
-}
-
-impl NativeVals {
-    /// `f` on the values of the arguments and the function arguments, evaluated in `cx`, the
-    /// values those the run keeps where it keeps them.
-    fn run(&self, cx: &mut Ctx, f: &mut dyn FnMut(&[Value], &[crate::host::fun::Fun<'_>])) -> Result<(), Error> {
-        let env = cx.env;
-        let shared = &env.cx.shared;
-        let kept = match self.kept.and_then(|k| shared.kept_value(k)) {
-            Some(Value::Tuple(vals)) => Some(vals),
-            _ => None,
-        };
-        let mut made: [Value; 8] = std::array::from_fn(|_| Value::Nothing);
-        let mut more = Vec::new();
-        let vals: &[Value] = match &kept {
-            Some(vals) => vals,
-            None => {
-                let at = super::vars::version();
-                self.stmts.run(cx)?;
-                let vals: &mut [Value] = match self.m {
-                    m @ 0..=8 => &mut made[..m],
-                    m => {
-                        more.resize(m, Value::Nothing);
-                        &mut more
-                    }
-                };
-                for (k, e) in self.vals.iter() {
-                    vals[*k] = e.eval(cx)?;
-                }
-                failed().map_or(Ok(()), Err)?;
-                if let Some(k) = self.kept {
-                    shared.keep_value(k, at, &Value::Tuple(Rc::new(vals.to_vec().into())));
-                }
-                vals
-            }
-        };
-        match &self.fns[..] {
-            [] => f(vals, &[]),
-            [s] => {
-                let pre = s.pre(cx)?;
-                let view = cx.view();
-                f(vals, &[crate::host::fun::Fun::ir(s.get(&view, pre), env)])
-            }
-            fns => {
-                let mut pres = Vec::with_capacity(fns.len());
-                for s in fns {
-                    pres.push(s.pre(cx)?);
-                }
-                let view = cx.view();
-                let funs: Vec<_> = fns.iter().zip(pres).map(|(s, pre)| crate::host::fun::Fun::ir(s.get(&view, pre), env)).collect();
-                f(vals, &funs)
-            }
-        }
-        Ok(())
-    }
-}
-
-/// A built-in a function's body calls and the junction it calls it through (`Fun::native`).
-type NativeOf = (&'static Builtin, Option<Arc<crate::sema::defs::Def>>);
-
-/// A function of this code as a host's handle (`fun::Fun`): the function, the one it passes on
-/// (`FnRef::resolved`), whose name and call of a built-in it has, that call's built-in and
-/// junction once found, and the frame of its own its arguments were last evaluated in, kept for
-/// the next evaluation.
+/// A function of this code as a host's handle (`fun::Fun`): the function, and the one it passes
+/// on (`FnRef::resolved`), whose name it has.
 pub(crate) struct IrFun<'a> {
     f: FnRef<'a>,
     r: FnRef<'a>,
-    native: std::cell::OnceCell<Option<NativeOf>>,
-    frame: RefCell<Option<(Vec<Value>, Vec<Slot>)>>,
 }
 
 impl<'a> IrFun<'a> {
     pub(crate) fn new(f: FnRef<'a>) -> IrFun<'a> {
-        IrFun { r: f.resolved(), f, native: std::cell::OnceCell::new(), frame: RefCell::new(None) }
+        IrFun { r: f.resolved(), f }
     }
 
     pub(crate) fn name(&self) -> String {
@@ -1060,69 +914,6 @@ impl<'a> IrFun<'a> {
         }
     }
 
-    /// The built-in and junction of the call it is (`Fun::native`).
-    pub(crate) fn native(&self, p: &Compiled) -> Option<(&'static Builtin, Option<Arc<crate::sema::defs::Def>>)> {
-        let n = self.native.get_or_init(|| {
-            let (n, own) = self.native_at()?;
-            n.vals(p, own)?;
-            Some((n.builtin, n.junction.clone()))
-        });
-        n.as_ref().map(|(b, j)| (*b, j.clone()))
-    }
-
-    /// The call of a built-in it is, and the table of its code.
-    fn native_at(&self) -> Option<(&NativeAt, &Arc<Table>)> {
-        match &self.r {
-            FnRef::ByRef(c, cx) => Some((c.native.as_deref()?, cx.table)),
-            FnRef::Val(c) => match &*c.0 {
-                FnValue::Frozen { code, table, .. } => Some((code.native.as_deref()?, table)),
-                FnValue::Copy { code, table, .. } => Some((code.native.as_deref()?, table)),
-                _ => None,
-            },
-            FnRef::Gone => None,
-        }
-    }
-
-    /// `f` on the values of the arguments of the call it is (`native`), evaluated in the run
-    /// `env` where it is written.
-    pub(crate) fn with_native(&self, env: &Run, f: &mut dyn FnMut(&[Value], &[crate::host::fun::Fun<'_>])) -> Result<(), Error> {
-        let (n, own) = self.native_at().expect("a native call");
-        let (v, table) = n.vals(env.passes, own).expect("the code of a native call");
-        if let NativeCode::Def(..) = &n.code {
-            let (mut own, mut cells) = self.frame.take().unwrap_or_default();
-            if own.len() < v.size.own as usize {
-                own.resize_with(v.size.own as usize, || Value::Nothing);
-            }
-            if cells.len() < v.size.cells as usize {
-                cells.resize_with(v.size.cells as usize, Slot::new);
-            }
-            let r = v.run(&mut Ctx { own: &mut own, v: &View { env, table, plain: &[], cells: &cells, fns: &[], next: None } }, f);
-            *self.frame.borrow_mut() = Some((own, cells));
-            return r;
-        }
-        match &self.r {
-            FnRef::ByRef(_, cx) => v.run(&mut cx.in_run(env).ctx(), f),
-            FnRef::Val(c) => match &*c.0 {
-                FnValue::Frozen { frame, fns, shared, table, .. } => {
-                    let fns: Vec<FnRef> = fns.iter().map(|c| c.clone().map_or(FnRef::Gone, FnRef::Val)).collect();
-                    frame.with_cells(*shared, |cells| {
-                        let view = View { env, table, plain: &frame.plain, cells, fns: &fns, next: None };
-                        v.run(&mut view.ctx(), f)
-                    })
-                }
-                FnValue::Copy { code, captured, table, .. } => with_frame(&code.size, |own, cells| {
-                    for (s, x) in code.captures.iter().zip(captured.iter()) {
-                        if let Some(at) = s {
-                            put(own, cells, *at, x.clone());
-                        }
-                    }
-                    v.run(&mut Ctx { own, v: &View { env, table, plain: &[], cells, fns: &[], next: None } }, f)
-                }),
-                _ => unreachable!("a native call"),
-            },
-            FnRef::Gone => unreachable!("a native call"),
-        }
-    }
 }
 
 /// Where the function a closure passes on is: a function argument, the closure of a step of
@@ -1191,7 +982,6 @@ pub(crate) struct CopyCode {
     out: Option<Arc<ConvCode>>,
     name: ir::Text,
     id: IdCode,
-    native: Option<Arc<NativeAt>>,
 }
 
 /// A conversion of a value.
@@ -1532,7 +1322,6 @@ struct Cc<'f> {
     inline: Vec<Option<&'f ir::Closure>>,
     /// Whether the code of the run made so far has bound a local variable (`IdRule::IfBare`).
     bound: bool,
-    reads: Unbound,
     /// What the body of each closure of `f` reads (`Closures::reads_of`), found when first asked.
     bodies: std::cell::OnceCell<walk::Closures>,
     /// The block each temporary was bound in, by the number `seq` gives each block it makes.
@@ -1570,7 +1359,7 @@ impl<'f> Cc<'f> {
         branches(&f.body, &uses, &named, &mut branch);
         let mut cells = vec![false; n];
         mark_cells(&f.body, false, &branch, &mut cells);
-        Cc { f, poly, st, uses, moves, cells, byref: false, slot: vec![None; n], sizes: Vec::new(), fnp: vec![None; n], statics: vec![None; n], branch, branches: vec![None; n], inline: vec![None; n], bound: false, reads: Unbound::new(n), bodies: std::cell::OnceCell::new(), blk: vec![u32::MAX; n], blocks: 0, depth: 0, nest: vec![0; n], moving: (Vec::new(), 0), pinned: vec![false; n] }
+        Cc { f, poly, st, uses, moves, cells, byref: false, slot: vec![None; n], sizes: Vec::new(), fnp: vec![None; n], statics: vec![None; n], branch, branches: vec![None; n], inline: vec![None; n], bound: false, bodies: std::cell::OnceCell::new(), blk: vec![u32::MAX; n], blocks: 0, depth: 0, nest: vec![0; n], moving: (Vec::new(), 0), pinned: vec![false; n] }
     }
 
     fn function(mut self) -> R<FnCode> {
@@ -1660,7 +1449,7 @@ impl<'f> Cc<'f> {
         }
         let stmts: Vec<&'f ir::Stmt> = b.stmts.iter().collect();
         self.depth += 1;
-        let code = self.seq(&stmts, &b.ret, false);
+        let code = self.seq(&stmts, &b.ret);
         self.depth -= 1;
         match self.depth % NEST {
             0 if self.depth > 0 => code.map(BlockCode::nested),
@@ -1668,9 +1457,8 @@ impl<'f> Cc<'f> {
         }
     }
 
-    /// The code of `stmts`, then the value of `ret`; `kept`: they are the group of `Stmt::keep`
-    /// the first one starts.
-    fn seq(&mut self, stmts: &[&'f ir::Stmt], ret: &Atom, kept: bool) -> R<BlockCode> {
+    /// The code of `stmts`, then the value of `ret`.
+    fn seq(&mut self, stmts: &[&'f ir::Stmt], ret: &Atom) -> R<BlockCode> {
         self.find_inline(stmts);
         let all_ops: Vec<Vec<Option<LocalId>>> = stmts.iter().map(|st| self.operands(st)).collect();
         let mut direct: Vec<LocalId> = all_ops.iter().flatten().flatten().copied().collect();
@@ -1687,15 +1475,6 @@ impl<'f> Cc<'f> {
         while i < stmts.len() {
             let st = stmts[i];
             self.moving = (self.moved(st, &all_ops[i]), here.0);
-            if let Some(n) = st.keep.filter(|_| !(kept && i == 0))
-                && let Some((l, code)) = self.kept_group(&stmts[i..], n as usize)?
-            {
-                self.store(&mut pending, &mut out)?;
-                out.push(code);
-                self.blk[l as usize] = here.0;
-                i += n as usize;
-                continue;
-            }
             i += 1;
             match &st.kind {
                 StmtKind::Let(l, Rhs::Closure(c)) if c.kind == ClosureKind::ByRef && self.branch[*l as usize] => {
@@ -1792,40 +1571,6 @@ impl<'f> Cc<'f> {
         self.moving = outer;
         let ret = self.operand(ret, &mut fused, here)?;
         Ok(BlockCode { stmts: out.into(), ret })
-    }
-
-    /// The statement that puts in its place the value the group of `Stmt::keep` that starts
-    /// `stmts`, `n` long, ends binding: the value the run kept for it, else the group's; `None`
-    /// where the group does not end binding a value.
-    fn kept_group(&mut self, stmts: &[&'f ir::Stmt], n: usize) -> R<Option<(LocalId, S)>> {
-        let Some(group) = contiguous(stmts.get(..n)) else { return Ok(None) };
-        let Some(StmtKind::Let(l, _)) = group.last().map(|s| &s.kind) else { return Ok(None) };
-        if self.is_fn(*l) {
-            return Ok(None);
-        }
-        let l = *l;
-        let code = self.seq(group, &Atom::Local(l), true)?;
-        let at = self.target(l)?;
-        let key = super::eval::kept_key();
-        Ok(Some((
-            l,
-            Box::new(move |cx| {
-                let shared = &cx.env.cx.shared;
-                let v = match shared.kept_value(key) {
-                    Some(v) => v,
-                    None => {
-                        let at = super::vars::version();
-                        let v = code.run(cx)?;
-                        if failed().is_none() {
-                            shared.keep_value(key, at, &v);
-                        }
-                        v
-                    }
-                };
-                set(cx, at, v);
-                Ok(())
-            }),
-        )))
     }
 
     /// Marks `l` bound, where it is a local variable (`bound`).
@@ -2464,8 +2209,7 @@ impl<'f> Cc<'f> {
             IdRule::IfBare(k) if c.captures.is_empty() => IdCode::Fixed(self.st.serial(k)),
             _ => IdCode::None,
         };
-        let native = self.native_at(c)?;
-        Ok(CopyCode { size: Size::default(), params, handed, captures, body, out, name: c.name.clone(), id, native })
+        Ok(CopyCode { size: Size::default(), params, handed, captures, body, out, name: c.name.clone(), id })
     }
 
     fn by_ref(&mut self, c: &'f ir::Closure) -> R<ByRef> {
@@ -2480,13 +2224,8 @@ impl<'f> Cc<'f> {
         let id = self.id_code(c.id);
         let f = self.f;
         let used = self.bodies.get_or_init(|| walk::Closures::reads_of(f)).reads(c).to_vec();
-        let at = self.bound;
         let body = self.block(&c.body)?;
         let out = self.conv_opt(&c.out)?;
-        let after = std::mem::replace(&mut self.bound, at);
-        let native = self.native_at(c);
-        self.bound = after;
-        let native = native?;
         let through = match c.id {
             IdRule::Same(l) => Some(match (self.fnp[l as usize], &self.statics[l as usize]) {
                 (Some(k), _) => Through::Param(k),
@@ -2510,83 +2249,7 @@ impl<'f> Cc<'f> {
         free.dedup();
         free_fns.sort_unstable();
         free_fns.dedup();
-        Ok(ByRef { reads: params.iter().any(Option::is_some), params, body, out, name: c.name.clone(), free: free.into(), free_fns: free_fns.into(), id, through, native })
-    }
-
-    /// The call of a built-in the closure `c` is, as a host makes it itself (`ir::Native`).
-    fn native_at(&mut self, c: &'f ir::Closure) -> R<Option<Arc<NativeAt>>> {
-        let Some(n) = &c.native else { return Ok(None) };
-        let Some(id) = n.callee.id else { return Ok(None) };
-        let (builtin, junction) = (&BUILTINS[id], n.junction.clone());
-        if let ([st], Atom::Local(r)) = (&c.body.stmts[..], &c.body.ret)
-            && let StmtKind::Let(l, Rhs::Call(call)) = &st.kind
-            && l == r
-            && call.args.is_empty()
-        {
-            let code = NativeCode::Def(self.st.def_of(call.f).clone(), OnceLock::new());
-            return Ok(Some(Arc::new(NativeAt { builtin, junction, code })));
-        }
-        let saved = self.bound;
-        let vals = self.native_vals(&c.body, id, c.params.clone());
-        self.bound = saved;
-        Ok(vals?.map(|v| Arc::new(NativeAt { builtin, junction, code: NativeCode::Here(v) })))
-    }
-
-    /// The code that evaluates the arguments of the call of the built-in `id` the block `b` gives
-    /// the value of (`find_native`) in the frame of `b`: the statements on the way to it that read
-    /// none of `given`, then the value and function arguments.
-    fn native_vals(&mut self, b: &'f Block, id: usize, mut given: Vec<LocalId>) -> R<Option<NativeVals>> {
-        let (mut steps, mut path) = (Vec::new(), Vec::new());
-        if !find_native(b, id, &mut given, &mut steps, &mut path) {
-            return Ok(None);
-        }
-        let Some(&(blk, j)) = path.last() else { return Ok(None) };
-        let StmtKind::Let(_, Rhs::Builtin(bc)) = &blk.stmts[j].kind else { return Ok(None) };
-        let mut before = Vec::new();
-        for st in path.iter().flat_map(|(b, j)| &b.stmts[..*j]) {
-            if matches!(&st.kind, StmtKind::Let(l, _) if steps.contains(l)) {
-                continue;
-            }
-            self.reads.stmt(st);
-            let reads = self.reads.take();
-            if reads.iter().any(|l| given.contains(l)) {
-                given.extend(walk::defines(st));
-            } else if !matches!(&st.kind, StmtKind::Let(l, _) if self.statics[*l as usize].is_some() || self.branches[*l as usize].is_some()) {
-                before.push(st);
-            }
-        }
-        let builtin = &BUILTINS[id];
-        let given_arg = |a: &Atom| matches!(a, Atom::Local(l) if given.contains(l));
-        if bc.args.iter().any(given_arg) {
-            return Ok(None);
-        }
-        let mut grouped = Vec::new();
-        let mut covered = 0;
-        let mut k = 0;
-        while k < before.len() {
-            match before[k].keep.map(|n| n as usize) {
-                Some(n) if contiguous(before.get(k..k + n)).is_some_and(|g| matches!(g[n - 1].kind, StmtKind::Let(..))) => {
-                    grouped.extend(walk::defines(before[k + n - 1]));
-                    covered += n;
-                    k += n;
-                }
-                _ => k += 1,
-            }
-        }
-        let quick = |a: &Atom| !matches!(a, Atom::Local(l) if !grouped.contains(l));
-        let m = builtin.values_end(bc.args.len());
-        let pure = covered == before.len() && bc.args.iter().take(m).enumerate().all(|(k, a)| !builtin.is_value(k) || quick(a));
-        let stmts = self.seq(&before, &Atom::Nothing, false)?;
-        let (mut vals, mut fns) = (Vec::new(), Vec::new());
-        for (k, a) in bc.args.iter().enumerate() {
-            match builtin.sig.param(k) {
-                Some(p) if p.ty.is_step() => fns.push(self.fn_src(a, &mut Vec::new(), Here(0))?),
-                _ if k < m && builtin.is_value(k) => vals.push((k, self.operand(a, &mut Vec::new(), Here(0))?)),
-                _ => {}
-            }
-        }
-        let kept = pure.then(super::eval::kept_key);
-        Ok(Some(NativeVals { size: Size::default(), stmts, m, vals: vals.into(), fns: fns.into(), kept }))
+        Ok(ByRef { reads: params.iter().any(Option::is_some), params, body, out, name: c.name.clone(), free: free.into(), free_fns: free_fns.into(), id, through })
     }
 
     fn conv_opt(&mut self, c: &Option<Conv>) -> R<Option<Arc<ConvCode>>> {
@@ -3099,42 +2762,6 @@ fn count(b: &Block, uses: &mut [u32]) {
         }
     }
     add(&b.ret, uses);
-}
-
-/// `stmts`, where they follow each other in their block.
-fn contiguous<'s, 'f>(stmts: Option<&'s [&'f ir::Stmt]>) -> Option<&'s [&'f ir::Stmt]> {
-    let stmts = stmts?;
-    let first: *const ir::Stmt = *stmts.first()?;
-    stmts.iter().enumerate().all(|(k, s)| std::ptr::eq(*s, first.wrapping_add(k))).then_some(stmts)
-}
-
-/// Whether the block `b` gives the value of a call of the built-in `id`: directly, through a
-/// scope, or through the step of a junction it calls; `path` gains each block on the way with the
-/// place of the statement that leads on, the call's last, `steps` the junctions' steps, `given`
-/// their parameters.
-fn find_native<'f>(b: &'f Block, id: usize, given: &mut Vec<LocalId>, steps: &mut Vec<LocalId>, path: &mut Vec<(&'f Block, usize)>) -> bool {
-    if crate::interp::eval::stack_low() {
-        return crate::interp::eval::on_new_stack(|| find_native(b, id, given, steps, path));
-    }
-    let Atom::Local(r) = b.ret else { return false };
-    let Some(j) = b.stmts.iter().rposition(|s| matches!(&s.kind, StmtKind::Let(l, _) if *l == r)) else { return false };
-    path.push((b, j));
-    let args = match &b.stmts[j].kind {
-        StmtKind::Let(_, Rhs::Builtin(c)) if c.callee.id == Some(id) => return true,
-        StmtKind::Let(_, Rhs::Scope(inner)) => return find_native(inner, id, given, steps, path),
-        StmtKind::Let(_, Rhs::Builtin(c)) => &c.args,
-        StmtKind::Let(_, Rhs::Call(c)) => &c.args,
-        _ => return false,
-    };
-    let Some(Atom::Local(s)) = args.first() else { return false };
-    let step = b.stmts[..j].iter().find_map(|st| match &st.kind {
-        StmtKind::Let(x, Rhs::Closure(c)) if x == s && c.kind == ClosureKind::ByRef => Some(c),
-        _ => None,
-    });
-    let Some(step) = step else { return false };
-    steps.push(*s);
-    given.extend(step.params.iter().copied());
-    find_native(&step.body, id, given, steps, path)
 }
 
 /// Marks the locals code run while the frame is borrowed binds: inside the closure of a step,

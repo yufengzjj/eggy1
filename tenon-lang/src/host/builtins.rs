@@ -525,14 +525,6 @@ impl BuiltinRef {
     pub(crate) fn of(b: &'static Builtin) -> BuiltinRef {
         BuiltinRef(Held::Static(b))
     }
-
-    /// The built-in where it is one of `BUILTINS`.
-    pub(crate) fn as_static(&self) -> Option<&'static Builtin> {
-        match self.0 {
-            Held::Static(b) => Some(b),
-            Held::Made(_) => None,
-        }
-    }
 }
 
 impl std::ops::Deref for BuiltinRef {

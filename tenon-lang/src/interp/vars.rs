@@ -205,17 +205,8 @@ thread_local! {
     static KEPT: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
     /// How many scopes are under way.
     static DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-    /// How many times a global variable was given a value (`version`).
-    static VERSION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// The scopes ending now end for a call in tail position (`leaving_for_tail_call`).
     static TAIL_CALL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// A number that changes whenever a global variable is given a value (an assignment, a binding,
-/// a scope putting one back, the Rust code setting one): every global variable has the same
-/// value while it is the same.
-pub(crate) fn version() -> u64 {
-    VERSION.with(|v| v.get())
 }
 
 /// The number variable `i` holds; `None` where it holds none.
@@ -235,7 +226,6 @@ pub fn value(i: usize) -> Value {
 pub fn bind(i: usize, v: Value) {
     let d = DEPTH.with(|d| d.get());
     let keeps = d > 0 && (TOP.with(|t| t.get()) < d || KEPT.with(|k| k.borrow().get(i) != Some(&d)));
-    VERSION.with(|n| n.set(n.get() + 1));
     let old = GLOBAL_VALS.with(|g| {
         let mut g = g.borrow_mut();
         if i >= g.len() {
@@ -282,7 +272,6 @@ pub fn in_scope<R>(f: impl FnOnce() -> R) -> R {
 #[inline(never)]
 fn end_scope(d: u32) {
     if !TAIL_CALL.with(|t| t.get()) {
-        VERSION.with(|n| n.set(n.get() + 1));
         SAVED.with(|s| {
             KEPT.with(|k| {
                 GLOBAL_VALS.with(|g| {
@@ -327,7 +316,6 @@ pub(crate) fn left_for_tail_call() {
 /// assignments outside scopes stay; `vals` holds the values it leaves.
 pub(crate) fn with_values<R>(vals: &mut Vec<Value>, f: impl FnOnce() -> R) -> R {
     let swap = |vals: &mut Vec<Value>, saved: &mut Vec<(u32, usize, Value)>, kept: &mut Vec<u32>, depth: &mut u32, top: &mut u32| {
-        VERSION.with(|n| n.set(n.get() + 1));
         GLOBAL_VALS.with(|g| std::mem::swap(&mut *g.borrow_mut(), vals));
         SAVED.with(|s| std::mem::swap(&mut *s.borrow_mut(), saved));
         KEPT.with(|k| std::mem::swap(&mut *k.borrow_mut(), kept));

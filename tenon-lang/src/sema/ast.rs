@@ -140,10 +140,6 @@ impl At {
     pub fn get(&self) -> Option<&crate::parse::source::Written> {
         self.0.as_ref()
     }
-
-    pub fn is_some(&self) -> bool {
-        self.0.is_some()
-    }
 }
 
 impl PartialEq for At {
@@ -754,11 +750,6 @@ impl Cell {
         let ws = self.0.wraps.get().expect("a table of conversions");
         ws.each[i].set(r);
         true
-    }
-
-    /// The `@junction` definition the check chose for the node, where it chose one.
-    pub fn junction(&self) -> Option<&super::defs::Def> {
-        Some(&self.joint()?.junction.as_ref()?.def)
     }
 
     /// The dictionaries a call passes, one for each constraint of the function it calls.

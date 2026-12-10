@@ -38,7 +38,7 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 
 ### 2.2 用 Rust 写内置函数
 
-`extern` 项的 Rust 代码是有类型的宿主函数，由宿主按全名登记（`l.typed("term.size", typed!(crate::cand::Cand::size))`），它的 Rust 路径就是源里声明的（`src/mba.tn`、`src/term.tn` 的 `(rust eggy1::builtin_passes)`，个别的 `@rust PATH`：`eggy1::lims::new_NAME`、`eggy1::counter::Counter::new`……）；`install` 时核对每个声明恰有一份代码、路径、载体和 Rust 类型合声明。单项 pass 和 polish pass 由 `builtin_passes` 的宏 `passes!` 各生成一个具名函数（值参数、函数参数 `&S`（每个一个类型参数 `S: Step<Vec<Cand>, Vec<Cand>>`，进程里登记为 `RunStep<Vec<Cand>, Vec<Cand>>`；函数体里收进 `Sub`，存成 `&dyn Step`）、最后是 `&Cand`），和一个给快路径用的、按 `NativeCall` 的值运行的形式（`FAST`，只在闭包编译里用；`--stats` 照常把它记成这个 pass 的一次调用，所以两条路的计数相同）。函数参数的 `Step`、上下文 `Cx`、参数和结果的 Rust 类型（`Rep`、`RepRef`、`Arg`、`Ret`）和各种报错见《[宿主怎样登记](../../tenon-lang/docs/host.md)》。
+`extern` 项的 Rust 代码是有类型的宿主函数，由宿主按全名登记（`l.typed("term.size", typed!(crate::cand::Cand::size))`），它的 Rust 路径就是源里声明的（`src/mba.tn`、`src/term.tn` 的 `(rust eggy1::builtin_passes)`，个别的 `@rust PATH`：`eggy1::lims::new_NAME`、`eggy1::counter::Counter::new`……）；`install` 时核对每个声明恰有一份代码、路径、载体和 Rust 类型合声明。单项 pass 和 polish pass 由 `builtin_passes` 的宏 `passes!` 各生成一个具名函数（值参数、函数参数 `&S`（每个一个类型参数 `S: Step<Vec<Cand>, Vec<Cand>>`，进程里登记为 `RunStep<Vec<Cand>, Vec<Cand>>`；函数体里收进 `Sub`，存成 `&dyn Step`）、最后是 `&Cand`）。函数参数的 `Step`、上下文 `Cx`、参数和结果的 Rust 类型（`Rep`、`RepRef`、`Arg`、`Ret`）和各种报错见《[宿主怎样登记](../../tenon-lang/docs/host.md)》。
 
 ## 3. 带参数的列表函数
 

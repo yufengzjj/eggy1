@@ -68,7 +68,7 @@ Tenon 写的程序是一段源文本，从上到下执行一次。一步拿到�
 | 数和字符串字面量、后缀、`(literal ...)` 的绑定、`@literal` 参数 | [syntax.md #literals](syntax.md#literals) |
 | 相等、打印 | [pipeline.md #equality-printing](pipeline.md#equality-printing) |
 | 管线、赋值的语义（`let`） | [pipeline.md #pipeline](pipeline.md#pipeline) |
-| 求值的模型、函数名就是调用、纯的参数 | [evaluation.md #model](evaluation.md#model) |
+| 求值的模型、函数名就是调用、纯的表达式 | [evaluation.md #model](evaluation.md#model) |
 | 缺的参数、上一步的输出、写出的最后一个参数 | [evaluation.md #missing-args](evaluation.md#missing-args) |
 | 步骤之间传值、没有值的步骤、丢掉前一步的值 | [evaluation.md #passing](evaluation.md#passing) |
 | 接点、`@junction`、接点的三条原则 | [evaluation.md #junctions](evaluation.md#junctions) |

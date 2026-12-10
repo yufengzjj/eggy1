@@ -5,7 +5,6 @@
 
 use crate::error::Error;
 use crate::interp::eval::Cx;
-use super::fun::NativeCall;
 use super::rep::Data;
 use std::marker::PhantomData;
 
@@ -17,10 +16,6 @@ pub trait Step<A, B> {
     fn id(&self, cx: &Cx) -> Option<u64>;
     /// Its name, or the term written, for errors.
     fn name(&self, cx: &Cx) -> String;
-    /// Its body as a call of a built-in, where the code that runs it has one (`Fun::native`).
-    fn native<'x>(&self, _: &'x Cx<'x>) -> Option<NativeCall<'x>> {
-        None
-    }
 }
 
 /// A condition a host function is given: whether it holds for `x`; an error where it fails.
@@ -42,10 +37,6 @@ impl<A, B, S: Step<A, B> + ?Sized> Step<A, B> for &S {
 
     fn name(&self, cx: &Cx) -> String {
         (**self).name(cx)
-    }
-
-    fn native<'x>(&self, cx: &'x Cx<'x>) -> Option<NativeCall<'x>> {
-        (**self).native(cx)
     }
 }
 
@@ -91,10 +82,6 @@ impl<A: Data, B: Data> Step<A, B> for RunStep<A, B> {
 
     fn name(&self, cx: &Cx) -> String {
         cx.call().fun(self.i).name()
-    }
-
-    fn native<'x>(&self, cx: &'x Cx<'x>) -> Option<NativeCall<'x>> {
-        cx.call().fun(self.i).into_native()
     }
 }
 

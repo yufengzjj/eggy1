@@ -163,69 +163,6 @@ pub trait Scoped {
     }
 }
 
-/// The locals a block or statement reads that it does not bind, each found once, in the order
-/// first read: what is bound counted per local, undone by a log as scopes close.
-pub struct Unbound {
-    bound: Vec<u32>,
-    log: Vec<LocalId>,
-    seen: Vec<bool>,
-    used: Vec<LocalId>,
-}
-
-impl Unbound {
-    /// For a function of `n` locals.
-    pub fn new(n: usize) -> Unbound {
-        Unbound { bound: vec![0; n], log: Vec::new(), seen: vec![false; n], used: Vec::new() }
-    }
-
-    /// What was read since the last `take`, every local unbound again.
-    pub fn take(&mut self) -> Vec<LocalId> {
-        self.back(0);
-        for &l in &self.used {
-            self.seen[l as usize] = false;
-        }
-        std::mem::take(&mut self.used)
-    }
-
-    fn back(&mut self, mark: usize) {
-        while self.log.len() > mark {
-            let l = self.log.pop().expect("a bound local");
-            self.bound[l as usize] -= 1;
-        }
-    }
-}
-
-impl Scoped for Unbound {
-    fn read(&mut self, a: &Atom) {
-        if let Atom::Local(l) = a
-            && self.bound[*l as usize] == 0
-            && !self.seen[*l as usize]
-        {
-            self.seen[*l as usize] = true;
-            self.used.push(*l);
-        }
-    }
-
-    fn bind(&mut self, l: LocalId) {
-        self.bound[l as usize] += 1;
-        self.log.push(l);
-    }
-
-    fn closure(&mut self, _: Option<LocalId>, c: &Closure) {
-        let mark = self.log.len();
-        closure_binds(c).for_each(|l| self.bind(l));
-        self.block(&c.body);
-        self.back(mark);
-    }
-
-    fn arm(&mut self, a: &Arm) {
-        let mark = self.log.len();
-        a.bind.into_iter().for_each(|l| self.bind(l));
-        self.block(&a.body);
-        self.back(mark);
-    }
-}
-
 /// What the body of each closure of a function reads and binds, by the closure's place, found in
 /// one walk of the function (and one before it numbering the places that bind each local).
 pub struct Closures {
@@ -268,7 +205,7 @@ impl Closures {
     }
 
     /// The locals the body of `c` reads that it does not bind, its parameters bound, each once,
-    /// in the order first read, as `Unbound` finds them in the body alone.
+    /// in the order first read.
     pub fn reads(&self, c: &Closure) -> &[LocalId] {
         &self.of[&(std::ptr::from_ref(c) as usize)].0
     }
@@ -280,7 +217,7 @@ impl Closures {
     }
 }
 
-/// `Closures::of`: what a closure's body reads is found as `Unbound` finds it, the bindings in
+/// `Closures::of`: what a closure's body reads that it does not bind is found with the bindings in
 /// effect kept with their places in `log`, so that a binding made in the body is one after the
 /// body's start; each closure gives the reads of the run around it on to the closure around it.
 struct ClosureWalk {

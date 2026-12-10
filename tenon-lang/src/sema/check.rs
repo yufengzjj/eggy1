@@ -1012,12 +1012,12 @@ impl Previous {
 /// function is judged by its definition in `defs`.
 #[cfg(test)]
 pub(crate) fn pure(e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>]) -> bool {
-    Reuse::default().pure_in(e, defs, &mut Vec::new(), false)
+    Pure::default().pure_in(e, defs, &mut Vec::new(), false)
 }
 
 /// `pure` for the body of a function that runs on its own, whose local variables are its own.
 pub(crate) fn pure_body(e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>]) -> bool {
-    Reuse::default().pure_in(e, defs, &mut Vec::new(), true)
+    Pure::default().pure_in(e, defs, &mut Vec::new(), true)
 }
 
 /// Whether `x` is a local renamed apart for the expression that binds it (a branch of a `case`,
@@ -1026,31 +1026,15 @@ fn own_local(x: &Slot) -> bool {
     matches!(x, Slot::Local(n, _) if crate::types::sums::branch_local(*n))
 }
 
-/// Whether the value of the argument `e` of a call may be kept for later evaluations of the
-/// call (`ir::Stmt::keep`): pure, reading neither the previous step's output nor any variable but
-/// global ones.
-#[cfg(test)]
-pub(crate) fn reusable(e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>]) -> bool {
-    Reuse::default().reusable(e, defs)
-}
-
-/// `reusable` of the nodes asked so far, for a pass in which no cell of a call and no definition
+/// `pure_in` of the nodes asked so far, for a pass in which no cell of a call and no definition
 /// changes.
 #[derive(Default)]
-pub(crate) struct Reuse {
-    pub(crate) previous: Previous,
+struct Pure {
     /// `pure_in` by `run`: false wherever found, true where found with no definition assumed pure.
     pure: [super::ast::Facts<bool>; 2],
-    /// The nodes `reads_run` found to read nothing of the run with nothing bound, by `params`,
-    /// which they do with any variables bound.
-    alone: [super::ast::Facts<()>; 2],
 }
 
-impl Reuse {
-    pub(crate) fn reusable(&mut self, e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>]) -> bool {
-        !self.previous.uses(e) && !self.reads_run(e, false, &mut Vec::new()) && self.pure_in(e, defs, &mut Vec::new(), false)
-    }
-
+impl Pure {
     fn pure_in(&mut self, e: &Pipe, defs: &[std::sync::Arc<super::defs::Def>], seen: &mut Vec<*const super::defs::Def>, run: bool) -> bool {
         if crate::interp::eval::stack_low() {
             return crate::interp::eval::on_new_stack(|| self.pure_in(e, defs, seen, run));
@@ -1094,49 +1078,5 @@ impl Reuse {
             self.pure[run as usize].put(e, b);
         }
         b
-    }
-
-    /// Whether `e` reads a local variable it has not bound itself before (`bound`), a parameter
-    /// (outside the body of an `@inline` call, where `params` its locals are its parameters, whose
-    /// arguments are read on their own, or its own) or an argument given, which belong to the run
-    /// it is evaluated in.
-    fn reads_run(&mut self, e: &Pipe, params: bool, bound: &mut Vec<Name>) -> bool {
-        if crate::interp::eval::stack_low() {
-            return crate::interp::eval::on_new_stack(|| self.reads_run(e, params, bound));
-        }
-        if self.alone[params as usize].get(e).is_some() {
-            return false;
-        }
-        let read = match e {
-            Pipe::Lit(_) | Pipe::Var(Slot::Global(_)) => false,
-            Pipe::Name(n) => *n != super::ast::given(),
-            Pipe::Var(Slot::Param(..)) => !params,
-            Pipe::Var(Slot::Local(n, _)) => !params && !bound.contains(n),
-            Pipe::Var(_) => true,
-            Pipe::Tuple(ps, _) => ps.iter().any(|(q, _)| self.reads_run(q, params, bound)),
-            Pipe::FnValue(q) => self.reads_run(q, params, bound),
-            Pipe::Bind(_, q, _) | Pipe::Unpack(_, q) => self.reads_run(q, params, bound),
-            Pipe::Seq(ps) => {
-                let outer = bound.len();
-                let read = ps.iter().any(|q| {
-                    let read = self.reads_run(q, params, bound);
-                    bound.extend(crate::interp::eval::bound_locals(q));
-                    read
-                });
-                bound.truncate(outer);
-                read
-            }
-            Pipe::App(Fun::Def(c), args) => args.iter().any(|q| self.reads_run(q, params, bound)) || c.def.inline && self.reads_run(&c.own, true, &mut Vec::new()),
-            Pipe::App(_, args) => args.iter().any(|q| self.reads_run(q, params, bound)),
-            Pipe::Apply(a) => match &a.head {
-                super::ast::Head::Call { call, .. } => self.reads_run(call, params, bound),
-                super::ast::Head::Value(..) => true,
-            },
-            Pipe::Choice(c) => c.pick().and_then(|k| c.reading(k).ok()).is_none_or(|q| self.reads_run(q, params, bound)),
-        };
-        if !read && bound.is_empty() {
-            self.alone[params as usize].put(e, ());
-        }
-        read
     }
 }

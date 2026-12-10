@@ -12,7 +12,7 @@
 |---|---|
 | 登记 | `Library`（`Library::declared` 见第 2.3 节）、`Named`（`typed!` 给出）、`install`、`check`、`installed`、`Registry`、`Start`、`Global` |
 | 有类型的宿主函数 | `Cx`、`Step`、`Cond`、`RunStep`、`RunCond`、`TailParam`、`Tail`、`HostArg`、`HostRet`、`Native`、`Data`、`Shape`；字典 `RunDict`、`DictArgs`、`Apply`、`RunApply`、`EachArg` |
-| 原生代码 | `NativeFn`、`Typed`、`Fun`、`NativeCall`、`Builtin`、`Value`、`Error` |
+| 原生代码 | `NativeFn`、`Typed`、`Fun`、`Builtin`、`Value`、`Error` |
 | 值和 Rust 类型 | `Foreign`、`Obj`、`Carrier`、`Rep`、`RepRef`、`Arg`、`Ret` |
 | 运行 | `Program`、`Compiled`、`run`、`execute`、`execute_then`、`Options`、`Outcome`、`Ran`；交互式会话 `Session`、`Reply` |
 | 视图 | `Expr`、`Module` |
@@ -158,7 +158,7 @@ l.typed("toy.alt", typed!(alt::<Value>)); // (extern (alt k:num @tail p:a->b @ta
 
 `eq`、`show` 的实现是不是结构化的由源里的 `impl` 项标出（`(impl @structural (eq sym) (extern ...))`，《[trait 和实现](traits.md)》 第 2 节），和怎样登记代码无关；没标的都运行它的代码。玩具宿主的 `(eq sym)`、`(show sym)`、`(show tally)` 的代码就是 `Foreign::same`、`Foreign::show`，所以标了；std 标了 `(eq num)`、`(eq text)`、`(eq [a])`、`(eq a?)`、`(show text)`。
 
-## 4. `Cx`、`Step`、`Fun`、`NativeCall`
+## 4. `Cx`、`Step`、`Fun`
 
 核心每次调用内置函数时在栈上做一个 `Call`（调用写出的参数、值参数求好的值、所在的运行），`NativeFn::of` 派生的代码由它读出有类型的宿主函数的参数；`Call` 和读它的方法只在 crate 里面（派生的代码和标签的构造函数用），宿主看不到。值参数在代码运行之前由语言按声明、按写出的顺序求好（实参是全局变量时直接读它的值），`print` 的 `x:a...` 这样每个实参各有类型的参数也是；代码看不到实参写成什么样。
 
@@ -171,36 +171,15 @@ l.typed("toy.alt", typed!(alt::<Value>)); // (extern (alt k:num @tail p:a->b @ta
 
 运行号不在语言里：要按运行分开记录的宿主自己记号（mba 的 `regions` 记下它在等哪一个 `best`）。
 
-**`Step`、`Cond`**：有类型的宿主函数收到的函数参数和条件，都拿宿主函数收到的 `cx`。`Step<A, B>`：`call(cx, x) -> Result<B, Error>`、`id(cx)`（同 `Fun::id`）、`name(cx)`、`native(cx)`（同 `Fun::native`，给出的 `NativeCall` 带着它的 `Fun`；默认 `None`，只有进程里的 `RunStep` 给出，编译成 Rust 的代码交的函数参数没有）。`Cond<A>`：`holds(cx, &x) -> Result<bool, Error>`、`id(cx)`、`name(cx)`。`&S` 也是 `Step`（`&C` 也是 `Cond`），所以 `&dyn Step<A, B>` 可以作一个类型参数，宿主在自己的代码里按需要擦掉类型（mba 的 `Sub` 收 `&S` 后存成 `&dyn Step`，算法的模块不必是泛型的）。进程里派生的代码给的是 `RunStep<A, B>`、`RunCond<A>`：调用的第 `i` 个参数，经 `cx` 记下的调用（`Call::run`）在调用所在的运行里运行；`id`、`name`、`native` 每次用时由这次调用做一个 `Fun`，要反复用的宿主自己留着结果（mba 的 `Sub` 第一次用时留下号和 `NativeCall`）。
+**`Step`、`Cond`**：有类型的宿主函数收到的函数参数和条件，都拿宿主函数收到的 `cx`。`Step<A, B>`：`call(cx, x) -> Result<B, Error>`、`id(cx)`（同 `Fun::id`）、`name(cx)`。`Cond<A>`：`holds(cx, &x) -> Result<bool, Error>`、`id(cx)`、`name(cx)`。`&S` 也是 `Step`（`&C` 也是 `Cond`），所以 `&dyn Step<A, B>` 可以作一个类型参数，宿主在自己的代码里按需要擦掉类型（mba 的 `Sub` 收 `&S` 后存成 `&dyn Step`，算法的模块不必是泛型的）。进程里派生的代码给的是 `RunStep<A, B>`、`RunCond<A>`：调用的第 `i` 个参数，经 `cx` 记下的调用（`Call::run`）在调用所在的运行里运行；`id`、`name` 每次用时由这次调用做一个 `Fun`，要反复用的宿主自己留着结果（mba 的 `Sub` 第一次用时留下号）。
 
-**`Fun`**：一个函数参数，作成可以反复调用的句柄；宿主从 `NativeCall::with_values`（下面）和 `Compiled::function` 拿到它（crate 里面由调用的 `Call::fun(i)` 做）：
+**`Fun`**：一个函数参数，作成可以反复调用的句柄；宿主从 `Compiled::function` 拿到它（crate 里面由调用的 `Call::fun(i)` 做）：
 
 - `call(x)`：在 `x` 上运行它，作为一次单独的运行，深一层；`call_with(x, state)` 运行时把 `state` 放在状态栈的最里层。
 - `id()`：在缓存键里区分函数：一个进程里可能给出不同结果的两个函数从不同号，没变的同一项一直同号（原样交过去的定义在哪里写都是它的号，别的是写出的那一项的号，运行时做的项各有新号；改写了它开头的库或序言里的函数的程序，共有的项在它里面另有号）；读所在运行的变量的函数是 `None`，结果不该缓存；写出的一项读所在运行的变量，而这次运行在代码里它前面还没绑定过局部变量（也没有参数和最后一个参数）时，仍是写出的那一项的号；它前面绑定过的，是 `None`（会话里一次喂入的各项是一次运行，前面喂入的留下的变量算绑定过）；函数值不复制所在运行的变量时有号，复制的是 `None`；它自己先绑定再读的变量不算（序列里前面的赋值、`case` 的分支绑定的名字），展开的 `@inline` 函数体里的也不算，包括调用留给上一步的输出的参数（`(index 0) |> (else 0) |> list.one` 有 `id`）。
 - `name()`：函数名，或它在源文本里写的那一段（原样，第 6 节的层数的错误同），用于报错。
 - `failed()`：同 `Cx::failed`。
 - `Compiled::function(full)`：程序里全名 `full`、除了最后一个参数没有参数的定义，作成 `Fun`（没有这个定义时 `None`），给程序外面的代码调用，它的调用是自己的运行（层数默认 2000）；在运行里调用（`execute_then`），借着 `Compiled`（宿主的测试由它拿库的源里的定义，像内置函数收到的函数参数那样调用）。
-- `native()`：**快路径**。函数体只是一个内置函数的调用、最后一个参数留给上一步的输出、值参数不读那个输出时（`toy.memo` 收到的 `(caps limit)`），给出 `NativeCall`：`builtin()` 是被调用的内置函数（登记的 `extern`；读程序时做的标签构造函数、`case` 和方法没有快路径），`with_values(f)` 深一层、用这次调用的值参数的值和函数参数（`&[Fun<'_>]`）调用 `f`：值参数每次调用 `with_values` 时求出（函数参数的代码只做一次），都只在 `f` 里有效；纯的值参数照《[求值](evaluation.md#model)》 第 0 节可以用上次的值，同一处写出的调用的各次求值共用保存的值。`junction()` 是检查给这个调用选的 `@junction` 定义。库按 `Builtin::id`（或模块和名字）认出这个内置函数，直接调用它的 Rust 代码，不经值：
-
-```rust
-fn run_fast<S: Step<Vec<Sym>, Vec<Sym>>>(cx: &Cx, p: &S, g: Vec<Sym>) -> Result<Vec<Sym>, Error> {
-    let direct = p.native(cx).filter(|n| {
-        let b = n.builtin();
-        b.module == "toy" && b.name == "caps" && n.junction().is_some_and(|d| d.is("toy.map"))
-    });
-    match direct {
-        Some(n) => n.with_values(|vals, _| {
-            FAST_CALLS.with(|f| f.set(f.get() + 1));
-            let k = match vals[0] {
-                Value::Word(k) => usize::try_from(k).unwrap_or(usize::MAX),
-                _ => unreachable!("a number"),
-            };
-            g.iter().map(|v| capitals(k, v)).collect()
-        }),
-        None => p.call(cx, g),
-    }
-}
-```
 
 <a id="install"></a>
 ## 5. `install`、`check` 和一致性检查
@@ -419,7 +398,7 @@ toy.and_then(|toy| {
 
 - 每个不带 `@inline` 的 `def` 按用到的类型各编一个 Rust 函数（类型变量和 `where` 的字典在单态化里换掉），给出 `Result<_, Error>`；值参数按所有权那一遍借用（`&T`）或拿走（`T`），类型的载体是 `word` 的按值；函数参数是泛型参数 `&F`（`F: rt::Func<A, B> + ?Sized`），rustc 按传入的闭包类型各做一份、内联它，同有类型的宿主函数的函数参数；把参数原样传下去的调用用同一个类型。会经调用回到自己的函数（调用图里同一个环上、都收函数参数）之间，类型由调用者的类型参数做成的实参（新写的闭包、自尾调用给了新实参的参数）传成 `&dyn rt::Func<A, B>`，所以 rustc 做的实例有限；自尾调用给函数参数新实参时，参数在循环里是 `rt::FnArg<'_, F, A, B>`（调用者的 `&F`，或新造的 `rt::FnVal`）。函数体要用上下文时才有第一个参数 `cx: &Cx`。
 - 写在函数参数位置的一步是借用这次运行的局部变量的 Rust 闭包；它会赋值的局部变量放在 `Cell`、`RefCell` 里。函数值（`rt::FnVal`）在造出时复制它读的变量，每次调用都从这些副本开始（《[函数定义](functions.md#function-values)》 第 8 节）。
-- 宿主函数收到的函数参数是生成的闭包 `&rt::StepFn(..)`，宿主函数在它的类型上单态化；`@tail` 的参数是 `rt::tail_param::<A>(k)`；`Step::native(cx)` 是 `None`。
+- 宿主函数收到的函数参数是生成的闭包 `&rt::StepFn(..)`，宿主函数在它的类型上单态化；`@tail` 的参数是 `rt::tail_param::<A>(k)`。
 - **号**（`Step::id`）：照第 4 节 `Fun::id` 的规则（IR 的 `IdRule`，`IfBare` 按同样的"造出时这次运行在代码里还没绑定过局部变量"判断）：哪些有号、哪些相等，两条路相同，号本身不同（编译后的号是 IR 的键，进程里的是进程里的编号），所以按号缓存的东西不在两条路之间共用。部分应用没有号，经转换的函数值是那个函数的号。
 
 ### 10.5 层数、自尾调用、全局变量、错误
@@ -467,8 +446,6 @@ toy.and_then(|toy| {
 ### 10.7 只在进程里的
 
 - 运行时才给出的程序和定义：`run`、`execute`、`Session`、`Compiled::function`、命令 `tenon`，Python 的模块（《[Python 绑定](python.md)》）。宿主自己决定什么时候跑编译好的程序（eggy1 的命令行见《[eggy1 的程序](../../docs/mba/program.md#command-line)》 第 3 节）。
-- 快路径 `Fun::native`、`Step::native`、`RunStep`（第 4 节）：编译后的代码没有，宿主走它的通用路径，结果相同；数快路径调用次数的东西（玩具宿主的 `fast_calls`）两条路不同。
-- 纯的值参数用上次的值（《[求值](evaluation.md#model)》 第 0 节）：编译后的代码每次都求，程序分不出来。
-- `tenonc tenon` 登记的库（第 10.1 节）：存在 `Rc` 里的值（`rt::Held<T>`：`Obj` 里放编译后同一个 `Rc<T>`）由 `Conv::of_taken` 交出：调用给的值除了调用没有别人持有（`Obj`、包着它的列表、`X?`、元组的 `Rc` 都只有一个持有者，最后一个参数是调用拥有的）时移出 `Rc`，否则复制 `Rc`，所以收 `T` 的函数和编译后一样只在最后一次用到时取得到。上面那条纯的值参数的值不为类型带这种值的参数保留（`kept_args`，`ir::holds_rc`），否则保留的值也算持有者。
+- `tenonc tenon` 登记的库（第 10.1 节）：存在 `Rc` 里的值（`rt::Held<T>`：`Obj` 里放编译后同一个 `Rc<T>`）由 `Conv::of_taken` 交出：调用给的值除了调用没有别人持有（`Obj`、包着它的列表、`X?`、元组的 `Rc` 都只有一个持有者，最后一个参数是调用拥有的）时移出 `Rc`，否则复制 `Rc`，所以收 `T` 的函数和编译后一样只在最后一次用到时取得到。
 
-对比测试 `tenon-lang/tenon-rust/tests/differential.rs` 把 `tenon-lang/tests/lang` 和 `tenon-lang/tests/bench` 里检查通过的每段程序（std 和玩具宿主）编进一个 crate（`target/tenon-rust-diff`）运行，和进程里运行的比较写出的行、值、错误和玩具宿主的缓存命中数；读 `fast_calls` 的程序只在进程里跑。`toy-build` 的测试 `tests/compiled.rs` 用同样的比较检查 `build.rs` 的写法。
+对比测试 `tenon-lang/tenon-rust/tests/differential.rs` 把 `tenon-lang/tests/lang` 和 `tenon-lang/tests/bench` 里检查通过的每段程序（std 和玩具宿主）编进一个 crate（`target/tenon-rust-diff`）运行，和进程里运行的比较写出的行、值、错误和玩具宿主的缓存命中数。`toy-build` 的测试 `tests/compiled.rs` 用同样的比较检查 `build.rs` 的写法。

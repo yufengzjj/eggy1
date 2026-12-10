@@ -323,12 +323,6 @@ impl Lint<'_> {
             return crate::interp::eval::on_new_stack(|| self.block(b, defined, loops, scope));
         }
         for (i, s) in b.stmts.iter().enumerate() {
-            if let Some(n) = s.keep {
-                let last = (n as usize).checked_sub(1).and_then(|k| b.stmts.get(i + k));
-                if !matches!(last, Some(Stmt { kind: StmtKind::Let(..), .. })) {
-                    return Err(format!("statement {i} keeps a value of {n} statements that do not end binding one"));
-                }
-            }
             self.stmt(s, defined, loops, scope).map_err(|e| match &s.span {
                 Some(sp) => format!("{e} (at {})", sp.text),
                 None => e,

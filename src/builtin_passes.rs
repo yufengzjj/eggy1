@@ -13,7 +13,9 @@ use crate::{linear_mba, minimal, stats};
 use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 use std::sync::LazyLock;
-use tenon_lang::{Arg, Cond, Cx, Data, Error, Foreign, Fun, Global, Library, NativeCall, RunCond, RunStep, Start, Step, Value, typed};
+use tenon_lang::{Cond, Cx, Error, Foreign, Global, Library, RunCond, RunStep, Start, Step, Value, typed};
+#[cfg(test)]
+use tenon_lang::{Data, Fun};
 use tenon_lang::std::time::clock_ns;
 
 /// A function on lists of terms a built-in is given in a run in process.
@@ -410,26 +412,25 @@ pub(crate) fn retry<C: Cond<Vec<Cand>>, P: Step<Vec<Cand>, Vec<Cand>>, Q: Step<V
 /// parameter such as `sub` in `(relate lim k sub:[term]->[term] t:term) term`.
 pub(crate) struct Sub<'f, 'a> {
     via: Via<'f, 'a>,
-    /// How it runs at once (`FAST`): where its body is a call of a pass over one term or a
-    /// polish pass (`Fun::native`); found on first use.
-    fast: OnceCell<Option<(FastPass, NativeCall<'f>)>>,
     id: OnceCell<Option<u64>>,
 }
 
 /// What a `Sub` runs: a function argument of a typed host function, which runs in the run of
-/// `cx`, or one of a call that `NativeCall::with_values` gives, which runs as a run of its own.
+/// `cx`, or, in tests, a function of a program, which runs as a run of its own.
 enum Via<'f, 'a> {
     Step(&'f Cx<'a>, &'f dyn Step<Vec<Cand>, Vec<Cand>>),
+    #[cfg(test)]
     Fun(&'f Fun<'a>),
 }
 
 impl<'f, 'a> Sub<'f, 'a> {
     pub(crate) fn new<S: Step<Vec<Cand>, Vec<Cand>>>(cx: &'f Cx<'a>, step: &'f S) -> Sub<'f, 'a> {
-        Sub { fast: OnceCell::new(), id: OnceCell::new(), via: Via::Step(cx, step) }
+        Sub { id: OnceCell::new(), via: Via::Step(cx, step) }
     }
 
+    #[cfg(test)]
     pub(crate) fn of_fun(fun: &'f Fun<'a>) -> Sub<'f, 'a> {
-        Sub { fast: OnceCell::new(), id: OnceCell::new(), via: Via::Fun(fun) }
+        Sub { id: OnceCell::new(), via: Via::Fun(fun) }
     }
 
     /// Tells functions apart in memo keys (`Fun::id`).
@@ -437,36 +438,22 @@ impl<'f, 'a> Sub<'f, 'a> {
     pub(crate) fn id(&self) -> Option<u64> {
         *self.id.get_or_init(|| match self.via {
             Via::Step(cx, s) => s.id(cx),
+            #[cfg(test)]
             Via::Fun(f) => f.id(),
         })
-    }
-
-    fn native(&self) -> Option<NativeCall<'f>> {
-        match self.via {
-            Via::Step(cx, s) => s.native(cx),
-            Via::Fun(f) => f.native(),
-        }
     }
 
     /// Whether a nested run of the run under way recorded an error it could not return.
     pub(crate) fn failed(&self) -> bool {
         match self.via {
             Via::Step(cx, _) => cx.failed().is_some(),
+            #[cfg(test)]
             Via::Fun(f) => f.failed().is_some(),
         }
     }
 
-    /// Its main result on the term `t` of the run `w`: a pass over one term runs at once,
-    /// counted as the pass it is; anything else on a context narrowed to `w`'s width.
+    /// Its main result on the term `t` of the run `w`, run on a context narrowed to `w`'s width.
     fn on<'t>(&self, t: In<'t>, w: &Ctx) -> Got<'t> {
-        let fast = self.fast.get_or_init(|| self.native().and_then(|n| Some((fast_of(&n)?, n))));
-        if let Some((fast, n)) = fast {
-            return match n.with_values(|vals, funs| fast(t.get(), w, vals, funs)).inspect_err(Error::fail) {
-                Ok(Some(r)) => Got::New(r),
-                Ok(None) => Got::Same(t),
-                Err(_) => Got::Gone(t),
-            };
-        }
         let input = Cand::named(t.into_term(), "input", w.ty());
         let out = match self.via {
             Via::Step(cx, s) => {
@@ -476,6 +463,7 @@ impl<'f, 'a> Sub<'f, 'a> {
                     false => cx.with_state(Rc::new(w.narrow(w.w)), run),
                 }
             }
+            #[cfg(test)]
             Via::Fun(f) => f.call_with(vec![input.clone()].make(), Rc::new(w.narrow(w.w))).map(Data::read),
         };
         let first = out.inspect_err(Error::fail).ok().and_then(|o: Vec<Cand>| o.into_iter().next());
@@ -526,13 +514,6 @@ enum In<'t> {
 }
 
 impl In<'_> {
-    fn get(&self) -> &Term {
-        match self {
-            In::Ref(t) => t,
-            In::Own(t) => t,
-        }
-    }
-
     fn into_term(self) -> Term {
         match self {
             In::Ref(t) => t.clone(),
@@ -555,27 +536,6 @@ impl Got<'_> {
             Got::New(r) => r,
         }
     }
-}
-
-/// A pass over one term or a polish pass run on a term at once, given the values and function
-/// arguments of its call (`NativeCall::with_values`).
-type FastPass = fn(&Term, &Ctx, &[Value], &[Fun<'_>]) -> Option<Term>;
-
-/// The passes `Sub` runs at once, by `Builtin::id`.
-static FAST: LazyLock<Vec<Option<FastPass>>> = LazyLock::new(|| {
-    let fast = |b: &tenon_lang::Builtin| match b.module.as_str() {
-        "mba" => FAST_PASSES.iter().find(|(n, _)| b.name == *n).map(|(_, f)| *f),
-        _ => None,
-    };
-    tenon_lang::installed().builtins().iter().map(fast).collect()
-});
-
-/// The pass a function's body calls, where it is a pass over one term called by itself on each
-/// term: what mba's junctions `map` and `keep_some` make of a call in a place that takes
-/// [term]->[term].
-fn fast_of(n: &NativeCall) -> Option<FastPass> {
-    let each = n.junction().is_some_and(|d| d.is("mba.map") || d.is("mba.keep_some"));
-    each.then(|| FAST.get(n.builtin().id).copied().flatten()).flatten()
 }
 
 /// `f` given the functions `mba.tn` defines by `names`, as a pass is given them, in a run of
@@ -783,7 +743,7 @@ fn switches(s: SemiSwitches) -> [u64; 9] {
 
 /// The passes over one term, each a typed host function on a term of the type of its name
 /// counted as that name (`memo` as its first argument), its value parameters, then its function
-/// parameters (`Sub`s in its body), then the term; and its form `FAST` runs. A pass of `each`
+/// parameters (`Sub`s in its body), then the term. A pass of `each`
 /// gives the term it is given where it finds nothing; an alternative gives none, and where it
 /// has a switch, gives none without running where the switch is 0 (`linear_mba::switch`).
 macro_rules! passes {
@@ -827,23 +787,6 @@ macro_rules! passes {
         /// The passes over one term, by name.
         #[cfg(test)]
         pub(crate) const PASSES: &[&str] = &[$(stringify!($e),)* $(stringify!($a),)*];
-
-        static FAST_PASSES: &[(&str, FastPass)] = &[
-            $((stringify!($e), |$t: &Term, $w: &Ctx, vals: &[Value], funs: &[Fun<'_>]| {
-                #[allow(unused_mut, unused_variables)]
-                let (mut vs, mut fs) = (vals.iter(), funs.iter());
-                $(let $ev = <$et as Arg>::arg(vs.next().expect("a value argument"));)*
-                $(let $es = &Sub::of_fun(fs.next().expect("a function argument"));)*
-                stats::pass(passes!(@label $e $($label)?), $t, $w.mask, || $body)
-            }),)*
-            $((stringify!($p), |$pt_: &Term, $pw: &Ctx, vals: &[Value], funs: &[Fun<'_>]| {
-                #[allow(unused_mut, unused_variables)]
-                let (mut vs, mut fs) = (vals.iter(), funs.iter());
-                $(let $pv = <$pt as Arg>::arg(vs.next().expect("a value argument"));)*
-                $(let $ps = &Sub::of_fun(fs.next().expect("a function argument"));)*
-                stats::pass(stringify!($p), $pt_, $pw.mask, || $pbody)
-            }),)*
-        ];
 
         fn register_passes(l: &mut Library) {
             $(l.typed(concat!("mba.", stringify!($e)), typed!($e::<$(passes!(@terms $esty)),*>));)*

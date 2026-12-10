@@ -4,12 +4,12 @@
 (import "toy")
 s = (sym "hello world")
 (print s (size s) (vowels s) (s |> upper) (s |> (trim 3)) (s |> (clip cap)) (s |> drop_first) (s |> chars |> (index 1)))
-(print (s |> rewrite) (s |> rewrite) fast_calls (s |> (memo "x" budget (list.map upper))) fast_calls)
+(print (s |> rewrite) (s |> rewrite) (s |> (memo "x" budget (list.map upper))))
 (print (s |> (best 1 (list.flat_map chars) id)) (s |> (counted (list.flat_map chars))) ((sym "abc") |> (on_chars rewrite)))
 (print (s |> (scope (scope (filter (scopes == 2))))) scopes (left (tally 3 budget)) (left (new_tally 5)))
 
 # expect stderr: hello world 11 3 HELLO WORLD hel hello world ello world e
-# expect stderr: [HELLO WORLD] [HELLO WORLD] 1 [HELLO WORLD] 1
+# expect stderr: [HELLO WORLD] [HELLO WORLD] [HELLO WORLD]
 # expect stderr: [h] ([h, e, l, l, o,  , w, o, r, l, d], 11) ABC
 # expect stderr: [hello world] 0 3 5
 
@@ -33,20 +33,11 @@ s = (sym "abc")
 
 # ---
 # A function argument passed on by a parameter is the call written where it comes from: memo
-# calls caps itself through it and remembers it by that call's number.
+# remembers it by that call's number.
 (import "toy")
 (def (via p:[sym]->[sym] g:[sym]) g |> (memo "v" budget p))
 (def (go g) g |> (via (caps 2)))
 s = (sym "hello")
-(print (s |> go) (s |> go) fast_calls memo_hits)
+(print (s |> go) (s |> go) memo_hits)
 
-# expect stderr: [HEllo] [HEllo] 1 1
-
-# ---
-# So is a function without parameters whose body after its last parameter is such a call.
-(import "toy")
-(def (cap2 g:[sym]) g |> (caps 2))
-s = (sym "hello")
-(print (s |> (memo "c" budget cap2)) fast_calls)
-
-# expect stderr: [HEllo] 1
+# expect stderr: [HEllo] [HEllo] 1

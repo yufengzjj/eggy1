@@ -502,12 +502,6 @@ impl Dict {
         }
     }
 
-    /// The method `m` of its trait on the values `vals` and `last`, called from Rust.
-    #[cfg(test)]
-    pub fn call(&self, m: usize, vals: Vec<Value>, last: Value, env: &Run) -> Steps {
-        self.run(m, &vals, Last::Own(last), env)
-    }
-
     /// `x == y` by this dictionary of `eq`.
     pub fn eq(&self, env: &Run, x: &Value, y: &Value) -> Result<bool, Error> {
         if self.structural() {

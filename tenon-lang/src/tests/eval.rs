@@ -1,5 +1,4 @@
-//! What evaluation reads of the syntax tree: arguments kept between calls, functions that read
-//! their run.
+//! What evaluation reads of the syntax tree: pure arguments, functions that read their run.
 
 use super::syntax::probe;
 use crate::sema::ast::{Fun, Pipe};
@@ -19,10 +18,6 @@ tb = (new_table |> (put 1 5))", "num", &format!("(put 1 {s} new_table)")).unwrap
     for (s, pure) in [("lim", true), ("(count (put lim (4 + clock) new_table))", false), ("(count (put lim (lim - 1) new_table))", true)] {
         let (c, a) = arg(s);
         assert_eq!(crate::sema::check::pure(&a, &c.defs), pure, "{s}");
-    }
-    for (s, reusable) in [("lim", true), ("(else 0 (get 1 tb))", true), ("((get 1 tb) |> (else 0))", true), ("(case (some v) v none 0 (get 1 tb))", true), ("(else probe_in (get 1 tb))", false)] {
-        let (c, a) = arg(s);
-        assert_eq!(crate::sema::check::reusable(&a, &c.defs), reusable, "{s}");
     }
 }
 
