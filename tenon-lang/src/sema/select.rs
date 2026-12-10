@@ -10,6 +10,9 @@ use crate::types::Ty;
 use std::cell::RefCell;
 use std::sync::{Arc, Weak};
 
+/// A joint and the calls it holds, held weakly.
+type JointCalls = (Option<Weak<RoleCall>>, Option<Weak<RoleCall>>, Weak<Joint>);
+
 thread_local! {
     /// The `@junction` and `@convert` definitions the check under way chooses from (`scope`).
     static ROLES: RefCell<Arc<[Arc<Def>]>> = RefCell::new(Arc::from([]));
@@ -17,7 +20,7 @@ thread_local! {
     /// one held so is not given to another.
     static SEEN: RefCell<Seen> = const { RefCell::new(Vec::new()) };
     /// The joints `joint` made, by the calls they hold, held weakly as `SEEN`'s.
-    static JOINTS: RefCell<Vec<(Option<Weak<RoleCall>>, Option<Weak<RoleCall>>, Weak<Joint>)>> = const { RefCell::new(Vec::new()) };
+    static JOINTS: RefCell<Vec<JointCalls>> = const { RefCell::new(Vec::new()) };
 }
 
 type Seen = Vec<(Vec<Weak<Def>>, (Ty, bool), Pick<(Weak<Def>, Option<Weak<Def>>)>)>;

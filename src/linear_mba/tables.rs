@@ -11,10 +11,12 @@ pub(super) enum B {
     Bin(Op, Arc<B>, Arc<B>),
 }
 
+type BoolTable = Vec<Option<(usize, B)>>;
+
 /// Smallest bitwise expression for every truth table over `n` variables.
 /// Table bit `p` is the value at the point whose bit `i` is variable `i`.
 fn bool_table(n: usize) -> &'static [Option<(usize, B)>] {
-    static TABLES: [OnceLock<Vec<Option<(usize, B)>>>; 4] =
+    static TABLES: [OnceLock<BoolTable>; 4] =
         [OnceLock::new(), OnceLock::new(), OnceLock::new(), OnceLock::new()];
     TABLES[n].get_or_init(|| {
         let pts = 1usize << n;

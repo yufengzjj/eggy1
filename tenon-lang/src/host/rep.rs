@@ -750,7 +750,7 @@ impl<A: Arg> HostArg for A {
     }
 }
 
-impl<'s, X: Data + 'static, Y: Data + 'static> HostArg for &'s RunStep<X, Y> {
+impl<X: Data + 'static, Y: Data + 'static> HostArg for &RunStep<X, Y> {
     type Hold<'c> = RunStep<X, Y>;
     type View<'h> = &'h RunStep<X, Y>;
     type Of<'v> = &'v RunStep<X, Y>;
@@ -760,7 +760,7 @@ impl<'s, X: Data + 'static, Y: Data + 'static> HostArg for &'s RunStep<X, Y> {
         RunStep::new(i)
     }
     #[inline]
-    fn view<'h>(h: &'h RunStep<X, Y>) -> &'h RunStep<X, Y> {
+    fn view(h: &RunStep<X, Y>) -> &RunStep<X, Y> {
         h
     }
     #[inline]
@@ -772,7 +772,7 @@ impl<'s, X: Data + 'static, Y: Data + 'static> HostArg for &'s RunStep<X, Y> {
     }
 }
 
-impl<'s, X: Data + 'static> HostArg for &'s RunCond<X> {
+impl<X: Data + 'static> HostArg for &RunCond<X> {
     type Hold<'c> = RunCond<X>;
     type View<'h> = &'h RunCond<X>;
     type Of<'v> = &'v RunCond<X>;
@@ -782,7 +782,7 @@ impl<'s, X: Data + 'static> HostArg for &'s RunCond<X> {
         RunCond::new(i)
     }
     #[inline]
-    fn view<'h>(h: &'h RunCond<X>) -> &'h RunCond<X> {
+    fn view(h: &RunCond<X>) -> &RunCond<X> {
         h
     }
     #[inline]
@@ -796,7 +796,7 @@ impl<'s, X: Data + 'static> HostArg for &'s RunCond<X> {
 
 /// The functions of a parameter written `...`: the arguments from its position to the last
 /// written.
-impl<'s, X: Data + 'static, Y: Data + 'static> HostArg for &'s [RunStep<X, Y>] {
+impl<X: Data + 'static, Y: Data + 'static> HostArg for &[RunStep<X, Y>] {
     type Hold<'c> = Vec<RunStep<X, Y>>;
     type View<'h> = &'h [RunStep<X, Y>];
     type Of<'v> = &'v [RunStep<X, Y>];
@@ -805,7 +805,7 @@ impl<'s, X: Data + 'static, Y: Data + 'static> HostArg for &'s [RunStep<X, Y>] {
         (i..c.arg_count()).map(RunStep::new).collect()
     }
     #[inline]
-    fn view<'h>(h: &'h Vec<RunStep<X, Y>>) -> &'h [RunStep<X, Y>] {
+    fn view(h: &Vec<RunStep<X, Y>>) -> &[RunStep<X, Y>] {
         h
     }
     #[inline]
@@ -827,11 +827,11 @@ impl<X: Data + 'static> HostArg for TailParam<X> {
         i
     }
     #[inline]
-    fn view<'h>(h: &'h usize) -> usize {
+    fn view(h: &usize) -> usize {
         *h
     }
     #[inline]
-    fn of<'v>(v: &'v usize) -> TailParam<X> {
+    fn of(v: &usize) -> TailParam<X> {
         TailParam::new(*v)
     }
     fn shape() -> Shape {
@@ -876,7 +876,7 @@ impl RunDict {
     }
 }
 
-impl<'s> HostArg for &'s RunDict {
+impl HostArg for &RunDict {
     type Hold<'c> = RunDict;
     type View<'h> = &'h RunDict;
     type Of<'v> = &'v RunDict;
@@ -888,7 +888,7 @@ impl<'s> HostArg for &'s RunDict {
         RunDict(c.dicts()[d].clone())
     }
     #[inline]
-    fn view<'h>(h: &'h RunDict) -> &'h RunDict {
+    fn view(h: &RunDict) -> &RunDict {
         h
     }
     #[inline]

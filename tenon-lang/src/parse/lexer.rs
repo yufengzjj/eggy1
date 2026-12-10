@@ -1,7 +1,7 @@
 //! The tokens of Tenon and the helpers that read source text by them: string
 //! literals, comments and parentheses.
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Tok<'s> {
     Open,
     Close,
@@ -259,7 +259,7 @@ pub(crate) fn name_char(c: char) -> bool {
 }
 
 /// A token and the bytes `start..end` of the text it is lexed from that it is written with.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Token<'s> {
     pub(crate) tok: Tok<'s>,
     pub(crate) start: u32,
@@ -287,9 +287,7 @@ pub(crate) fn lex_into<'s>(s: &'s str, out: &mut Vec<Token<'s>>) -> Result<(), S
         let c = cs[i];
         let (tok, len) = match c {
             b'#' => {
-                while i < cs.len() && cs[i] != b'\n' {
-                    i += 1;
-                }
+                i = line_end(cs, i);
                 continue;
             }
             c if c.is_ascii_whitespace() => {
@@ -487,6 +485,21 @@ pub(crate) fn line_end(b: &[u8], mut from: usize) -> usize {
         from += 8;
     }
     b[from..].iter().position(|&c| c == b'\n').map_or(b.len(), |k| from + k)
+}
+
+/// The number of `\n` in `b`, eight bytes at a time.
+pub(crate) fn newlines(b: &[u8]) -> usize {
+    const ONES: u64 = 0x0101_0101_0101_0101;
+    const LOW7: u64 = ONES * 0x7f;
+    let (words, rest) = b.as_chunks::<8>();
+    let mut n = 0;
+    for w in words {
+        let y = u64::from_le_bytes(*w) ^ (ONES * b'\n' as u64);
+        // The high bit of each zero byte of `y`, exactly.
+        let zero = !(((y & LOW7) + LOW7) | y) & !LOW7;
+        n += ((zero >> 7).wrapping_mul(ONES) >> 56) as usize;
+    }
+    n + rest.iter().filter(|c| **c == b'\n').count()
 }
 
 /// `text.lines().map(code_depth)` in one pass over the bytes: each line's code and the

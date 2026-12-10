@@ -252,10 +252,14 @@ pub(crate) const CLUSTERED: u8 = 1;
 pub(crate) const WIDE: u8 = 2;
 /// The bits of `State::used` that record a form given, kept or not.
 pub(crate) const GIVEN: u8 = 0xf0;
+/// The bits of a semi-linear region that share one table: the table and their mask.
+type Group = (Vec<u64>, u64);
+
 // The memos below take no memo key, so their keys hold the key of the value of limits they read.
 type RebuiltKey = (Vec<u64>, Vec<(usize, bool)>, u64, u32, u64);
-type GroupedKey = (Vec<(Vec<u64>, u64)>, Vec<T>, u64, u32, u64);
-type PairKey = (u32, Vec<(Vec<u64>, u64)>, u64, Vec<T>, usize, u64);
+type GroupedKey = (Vec<Group>, Vec<T>, u64, u32, u64);
+type PairKey = (u32, Vec<Group>, u64, Vec<T>, usize, u64);
+type RebuiltMemo = std::sync::Mutex<crate::eval::FastMap<RebuiltKey, (Vec<(u64, T)>, u64)>>;
 
 /// The memos of results of functions given to a pass key them by `Sub::id` too.
 struct State {
@@ -263,7 +267,7 @@ struct State {
     /// `None` where the result is the term itself.
     rewritten: Memo<Option<T>>,
     related: Memo<T>,
-    rebuilt: std::sync::Mutex<crate::eval::FastMap<RebuiltKey, (Vec<(u64, T)>, u64)>>,
+    rebuilt: RebuiltMemo,
     grouped: std::sync::Mutex<crate::eval::FastMap<GroupedKey, T>>,
     low_values: crate::lowbits::ValuesMemo,
     pairs: std::sync::Mutex<crate::eval::FastMap<PairKey, Vec<T>>>,
@@ -536,18 +540,17 @@ pub(crate) const TABLE_LEAVES: usize = 6;
 pub(crate) fn build_sum(terms: &[(u64, T)], konst: u64, w: &Ctx) -> T {
     // c·t + c = -c·~t saves the constant term; for c = 1 only inside a longer sum,
     // where `a - ~t` is shorter than `a + t + 1`.
-    if konst != 0 && (konst != 1 || terms.len() > 1) {
-        if let Some(i) = terms.iter().position(|(c, _)| *c == konst) {
+    if konst != 0 && (konst != 1 || terms.len() > 1)
+        && let Some(i) = terms.iter().position(|(c, _)| *c == konst) {
             let mut terms = terms.to_vec();
             let (c, t) = terms.remove(i);
             let not_t = match t {
-                T::Op(op, mut a) if op == Op::Not => a.remove(0),
+                T::Op(Op::Not, mut a) => a.remove(0),
                 t => T::Op(Op::Not, vec![t]),
             };
             terms.push((c.wrapping_neg() & w.mask, not_t));
             return build_sum(&terms, 0, w);
         }
-    }
     let num = |v: u64| T::Num(w.signed(v));
     let scaled = |c: u64, t: &T| if c == 1 { t.clone() } else { T::Op(Op::Mul, vec![num(c), t.clone()]) };
     let mut acc: Option<T> = None;
@@ -576,14 +579,13 @@ fn sum_size(terms: &[(u64, T)], konst: u64, w: &Ctx) -> usize {
 
 /// `sum_size` from each term's coefficient, size and whether it is a `Not`.
 fn folded_sum_size(terms: &[(u64, usize, bool)], konst: u64, w: &Ctx) -> usize {
-    if konst != 0 && (konst != 1 || terms.len() > 1) {
-        if let Some(i) = terms.iter().position(|t| t.0 == konst) {
+    if konst != 0 && (konst != 1 || terms.len() > 1)
+        && let Some(i) = terms.iter().position(|t| t.0 == konst) {
             let not_size = if terms[i].2 { terms[i].1 - 1 } else { terms[i].1 + 1 };
             let neg = konst.wrapping_neg() & w.mask;
             let rest = terms.iter().enumerate().filter(|&(j, _)| j != i).map(|(_, t)| (t.0, t.1));
             return sized_sum(rest.chain([(neg, not_size)]), 0, w);
         }
-    }
     sized_sum(terms.iter().map(|t| (t.0, t.1)), konst, w)
 }
 

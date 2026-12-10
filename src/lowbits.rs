@@ -192,9 +192,12 @@ fn assignments(n: usize, m: u32) -> impl Iterator<Item = Vec<u64>> {
     (0u64..1 << (n as u32 * m)).map(move |p| (0..n).map(|j| p >> (j as u32 * m) & lowmask(m)).collect())
 }
 
+/// The budget a `Pass::values` call cost, its result and the program it ran.
+type ValuesFound = (u64, Option<Vec<u64>>, Prog);
+
 /// `Pass::values` results of one pre-pass run, with the budget each one cost.
 #[derive(Default)]
-pub(crate) struct ValuesMemo(std::sync::Mutex<crate::eval::FastMap<(u32, T, u32, u64), (u64, Option<Vec<u64>>, Prog)>>);
+pub(crate) struct ValuesMemo(std::sync::Mutex<crate::eval::FastMap<(u32, T, u32, u64), ValuesFound>>);
 
 fn distinct_values(prog: &Prog, n: usize, m: u32, max_values: usize) -> Option<Vec<u64>> {
     let mut out = Vec::new();
@@ -560,12 +563,11 @@ pub(crate) fn cut_products(t: &T, w: &Ctx, lim: &Lims, sub: &crate::builtin_pass
         if *op == Op::Mul && !args.iter().any(|x| matches!(x, T::Num(_))) {
             for j in 0..2 {
                 let k = infos[j].k0.trailing_ones().min(w.w);
-                if k > 0 && k < w.w {
-                    if let Some(q) = shorter_low(&args[1 - j], w.w - k, w, lim, sub) {
+                if k > 0 && k < w.w
+                    && let Some(q) = shorter_low(&args[1 - j], w.w - k, w, lim, sub) {
                         args[1 - j] = q;
                         break;
                     }
-                }
             }
         }
         // A constant factor with `k` trailing zeros also only sees the low `w - k` bits of
@@ -716,19 +718,16 @@ fn masked_add_as_or(node: T, w: &Ctx) -> T {
 pub(crate) fn shifted_xor(t: &T, w: &Ctx) -> T {
     let T::Op(op, a) = t else { return t.clone() };
     let a: Vec<T> = a.iter().map(|x| shifted_xor(x, w)).collect();
-    if *op == Op::Add {
-        if let (T::Op(Op::Mul, m), T::Num(c)) | (T::Num(c), T::Op(Op::Mul, m)) = (&a[0], &a[1]) {
-            if let (T::Num(p), T::Op(Op::Xor, b)) | (T::Op(Op::Xor, b), T::Num(p)) = (&m[0], &m[1]) {
-                if let (x, T::Num(k)) | (T::Num(k), x) = (&b[0], &b[1]) {
+    if *op == Op::Add
+        && let (T::Op(Op::Mul, m), T::Num(c)) | (T::Num(c), T::Op(Op::Mul, m)) = (&a[0], &a[1])
+            && let (T::Num(p), T::Op(Op::Xor, b)) | (T::Op(Op::Xor, b), T::Num(p)) = (&m[0], &m[1])
+                && let (x, T::Num(k)) | (T::Num(k), x) = (&b[0], &b[1]) {
                     let (p, c, k) = (*p as u64 & w.mask, *c as u64 & w.mask, *k as u64 & w.mask);
                     if p > 1 && p.is_power_of_two() && c != 0 && c < p {
                         let scaled = T::Op(Op::Mul, vec![T::Num(w.signed(p)), x.clone()]);
                         return T::Op(Op::Xor, vec![scaled, T::Num(w.signed(k.wrapping_mul(p).wrapping_add(c) & w.mask))]);
                     }
                 }
-            }
-        }
-    }
     T::Op(*op, a)
 }
 
@@ -854,7 +853,7 @@ mod tests {
         *h ^= *h >> 7;
         *h ^= *h << 17;
         let r = *h;
-        if depth == 0 || r % 9 == 0 {
+        if depth == 0 || r.is_multiple_of(9) {
             return match r >> 8 & 3 {
                 0 => T::Num((r >> 40) as i64 % 5 - 2),
                 1 => T::Var("x".into()),
@@ -1108,7 +1107,7 @@ mod tests {
                 1 => op(Op::Xor, op(Op::Add, p, T::Num(1)), T::Num(1)),
                 2 => op(Op::Mul, c, p),
                 3 => op(Op::Mul, op(Op::Mul, c, lin(next())), p),
-                4 => T::Op(Op::Neg, vec![op(Op::Xor, op(Op::Mul, T::Num(1 << (r >> 9) % 4), p), c)]),
+                4 => T::Op(Op::Neg, vec![op(Op::Xor, op(Op::Mul, T::Num(1 << ((r >> 9) % 4)), p), c)]),
                 5 => op(Op::Or, p, T::Num(1)),
                 _ => op(Op::Add, var(r >> 12), op(Op::Mul, c, op(Op::And, p, T::Num(-2)))),
             };

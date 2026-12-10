@@ -895,11 +895,10 @@ fn masked_products(t: &T, w: &Ctx) -> (usize, usize) {
 fn collect_masks(t: &T, out: &mut Vec<u64>) {
     let T::Op(op, a) = t else { return };
     for x in a {
-        if let (Op::And | Op::Or | Op::Xor, T::Num(c)) = (op, x) {
-            if !out.contains(&(*c as u64)) {
+        if let (Op::And | Op::Or | Op::Xor, T::Num(c)) = (op, x)
+            && !out.contains(&(*c as u64)) {
                 out.push(*c as u64);
             }
-        }
         collect_masks(x, out);
     }
 }
@@ -1031,7 +1030,7 @@ mod tests {
                         let v = bitwise(r, 1);
                         let k = T::Num(masks[(r.next() % masks.len() as u64) as usize]);
                         let f = op([Op::And, Op::Or, Op::Xor][(r.next() % 3) as usize], vec![v, k]);
-                        if r.next() % 3 == 0 { op(Op::Not, vec![f]) } else { f }
+                        if r.next().is_multiple_of(3) { op(Op::Not, vec![f]) } else { f }
                     };
                     let p1 = op(Op::Mul, vec![factor(&mut r), factor(&mut r)]);
                     let p2 = op(Op::Mul, vec![factor(&mut r), factor(&mut r)]);

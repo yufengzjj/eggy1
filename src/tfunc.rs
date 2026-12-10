@@ -65,6 +65,11 @@ impl std::hash::Hash for Key {
     }
 }
 
+/// The values of variable `j` at the points.
+fn column(pts: &Points, j: usize) -> Fp {
+    std::array::from_fn(|k| pts[k][j])
+}
+
 /// Values of `t` at the points, with `vars[j]` read from coordinate `j`; `None` for
 /// operations the proof does not handle.
 fn values(t: &T, vars: &[String], pts: &Points, w: &Ctx) -> Option<Fp> {
@@ -73,7 +78,7 @@ fn values(t: &T, vars: &[String], pts: &Points, w: &Ctx) -> Option<Fp> {
         T::Num(c) => [*c as u64 & m; POINTS_CAP],
         T::Var(v) => {
             let j = vars.iter().position(|x| x == v)?;
-            std::array::from_fn(|k| pts[k][j])
+            column(pts, j)
         }
         T::Op(op, a) => match op {
             Op::Not => values(&a[0], vars, pts, w)?.map(|x| !x & m),
@@ -137,7 +142,7 @@ fn build_table(n: usize, w: &Ctx, lim: &Lims) -> Table {
     };
     let mut levels: Vec<Vec<u32>> = vec![Vec::new(), Vec::new()];
     for j in 0..n {
-        add(&mut table, &mut fps, std::array::from_fn(|k| pts[k][j]), Entry::Var(j), &mut levels[1]);
+        add(&mut table, &mut fps, column(&pts, j), Entry::Var(j), &mut levels[1]);
     }
     for k in [1, w.signed(w.mask)] {
         add(&mut table, &mut fps, [k as u64 & w.mask; POINTS_CAP], Entry::Num(k), &mut levels[1]);
@@ -485,7 +490,7 @@ mod tests {
         *h ^= *h >> 7;
         *h ^= *h << 17;
         let r = *h;
-        if depth == 0 || r % 7 == 0 {
+        if depth == 0 || r.is_multiple_of(7) {
             return match r >> 8 & 3 {
                 0 => T::Num(r as i64 >> 40),
                 1 => T::Var("x".into()),

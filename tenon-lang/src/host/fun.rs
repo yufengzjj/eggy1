@@ -82,7 +82,7 @@ impl<'a> Fun<'a> {
     /// `native`, the call holding the function.
     pub(crate) fn into_native(self) -> Option<NativeCall<'a>> {
         let (builtin, junction) = self.body.native(self.passes)?;
-        Some(NativeCall { builtin, junction, fun: Source::Own(self) })
+        Some(NativeCall { builtin, junction, fun: Source::Own(Box::new(self)) })
     }
 
     /// The error a nested run of the run under way recorded and could not return.
@@ -200,7 +200,7 @@ pub struct NativeCall<'f> {
 /// The `Fun` a `NativeCall` is of: borrowed, or its own.
 enum Source<'f> {
     Of(&'f (dyn Values + 'f)),
-    Own(Fun<'f>),
+    Own(Box<Fun<'f>>),
 }
 
 /// The values of a `Fun`'s call of a built-in, whatever the lifetime of the run it is made in.
@@ -227,7 +227,7 @@ impl<'f> NativeCall<'f> {
         let (mut f, mut out) = (Some(f), None);
         let fun: &dyn Values = match &self.fun {
             Source::Of(f) => *f,
-            Source::Own(f) => f,
+            Source::Own(f) => &**f,
         };
         fun.values(&mut |vs, funs| out = f.take().map(|f| f(vs, funs)))?;
         Ok(out.expect("the values of the call"))

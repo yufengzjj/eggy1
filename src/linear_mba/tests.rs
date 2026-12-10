@@ -147,7 +147,7 @@ fn relate_preserves_value() {
             };
             let depth = 1 + (r.next() % 2) as u32;
             let mut b = random_term_in(&mut r, depth, vars);
-            if r.next() % 2 == 0 {
+            if r.next().is_multiple_of(2) {
                 b = op([Op::And, Op::Or, Op::Xor][(r.next() % 3) as usize], vec![b, T::Num((r.next() % 200) as i64 - 100)]);
             }
             let t = mba_op(&mut r, &l, &l_lin, &b);
@@ -234,7 +234,7 @@ fn peel_preserves_value() {
             let w = Ctx::new(if k % 2 == 0 { 8 } else { 64 });
             let mut f = bit_term(&mut r, 4, &lv[..6]);
             for l in &lv[6..] {
-                let l = if r.next() % 3 == 0 { op(Op::Not, vec![l.clone()]) } else { l.clone() };
+                let l = if r.next().is_multiple_of(3) { op(Op::Not, vec![l.clone()]) } else { l.clone() };
                 f = op([Op::And, Op::Or, Op::Xor][(r.next() % 3) as usize], vec![l, f]);
             }
             let t = lin(&f);

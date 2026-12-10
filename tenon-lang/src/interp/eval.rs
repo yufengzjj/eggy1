@@ -27,7 +27,7 @@ pub struct Run<'a> {
 /// calls and its limit.
 pub struct Cx<'a> {
     /// The libraries' states (`with_state`), innermost last; shared by the runs it starts.
-    states: Held<'a, RefCell<Vec<(TypeId, Rc<dyn Any>)>>>,
+    states: Held<'a, RefCell<States>>,
     pub(crate) shared: Held<'a, Shared>,
     /// The program of an in-process run, whose dictionaries a host function runs (`RunDict`).
     passes: Option<&'a Compiled>,
@@ -60,7 +60,7 @@ impl<'a> Cx<'a> {
 
     /// `f` with `v` as the innermost state of its type, for this run and the runs it starts.
     pub fn with_state<T: Any, R>(&self, v: Rc<T>, f: impl FnOnce() -> R) -> R {
-        struct Pop<'s>(&'s RefCell<Vec<(TypeId, Rc<dyn Any>)>>);
+        struct Pop<'s>(&'s RefCell<States>);
         impl Drop for Pop<'_> {
             fn drop(&mut self) {
                 self.0.borrow_mut().pop();
@@ -215,6 +215,7 @@ impl Shared {
 /// What a term of the language gives: a value of a foreign type by its carrier (a machine
 /// word, a text, a sequence of values, an object of the host), a function value, a tuple of
 /// those or a value of a sum, which a value of `X?` is (`Value::none`, `Value::some`).
+#[derive(Default)]
 pub enum Value {
     Word(u64),
     Float(f64),
@@ -227,14 +228,10 @@ pub enum Value {
     Sum(Sym, Option<Rc<Inner<Value>>>),
     /// The value of `Ty::Nothing`: what a branch of a tag without a value starts on, and the
     /// places of arguments a call does not evaluate.
+    #[default]
     Nothing,
 }
 
-impl Default for Value {
-    fn default() -> Value {
-        Value::Nothing
-    }
-}
 
 /// What a list, a tuple or a value of a sum holds: dropped on a new stack where this one runs
 /// low, so no depth of nesting of a value overflows it.
@@ -653,6 +650,9 @@ fn stack_left(low: &'static LocalKey<Cell<usize>>, zone: usize) -> bool {
 
 /// The run's output channel: `None` is the process's stderr.
 pub(crate) type Output = Option<Rc<dyn Fn(&str)>>;
+
+/// The libraries' states of a run (`Cx::with_state`), each by its type, innermost last.
+type States = Vec<(TypeId, Rc<dyn Any>)>;
 
 thread_local! {
     static OUTPUT: RefCell<Output> = const { RefCell::new(None) };

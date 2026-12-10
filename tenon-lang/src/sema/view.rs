@@ -16,7 +16,7 @@ pub(crate) enum Item<'a> {
     Assign { shown: String, value: String },
     Import { path: &'a str, qualified: bool },
     Statement(String),
-    TypeItem(String),
+    Type(String),
     /// A `def`: its signature comment and the item over several lines.
     Def { comment: String, pretty: String },
 }
@@ -51,7 +51,7 @@ impl Compiled {
         let steps = &self.program[from..];
         let own = &self.globals.space.own;
         let types = crate::types::sums::items_of(*own).into_iter().chain(crate::types::traits::items_of(own.as_str()));
-        let mut out: Vec<Item> = types.map(Item::TypeItem).collect();
+        let mut out: Vec<Item> = types.map(Item::Type).collect();
         let gave = |m: &Import, j: usize| {
             j >= m.defs_from && m.defs.get(j - m.defs_from) == Some(&self.defs[j])
         };

@@ -46,8 +46,7 @@ pub struct Space {
     pub(crate) traits: std::sync::Arc<FastMap<Full, std::sync::Arc<crate::types::traits::Trait>>>,
     /// The methods of the traits by full name.
     pub(crate) methods: std::sync::Arc<FastMap<Full, crate::host::builtins::BuiltinRef>>,
-    /// The implementations of every module read, in the order read.
-    pub(crate) impls: std::sync::Arc<Vec<std::sync::Arc<crate::types::traits::ImplDef>>>,
+    pub(crate) impls: std::sync::Arc<crate::types::traits::Impls>,
     /// Each `(infix ...)` and `(prefix ...)` item read, in the order read.
     pub(crate) declared: std::sync::Arc<Vec<Declared>>,
     /// Each `(literal ...)` item read, in the order read.

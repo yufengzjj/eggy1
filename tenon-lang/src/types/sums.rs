@@ -301,8 +301,11 @@ fn inhabited(t: &Ty, depth: u32) -> bool {
 /// Reads the item `(type ...)` of the module of the parse under way, `registered` where a
 /// registered source writes it: the alias, its tags as functions of the module; the
 /// implementations its `@derive` attributes make.
-pub(crate) fn item(item: &str, defs: &Defs, registered: bool) -> Result<Vec<Arc<super::traits::ImplDef>>, String> {
-    let toks = crate::parse::lexer::lex(item)?;
+pub(crate) fn item(item: &str, toks: Option<&[crate::parse::lexer::Token<'_>]>, defs: &Defs, registered: bool) -> Result<Vec<Arc<super::traits::ImplDef>>, String> {
+    let toks = match toks {
+        Some(t) => std::borrow::Cow::Borrowed(t),
+        None => std::borrow::Cow::Owned(crate::parse::lexer::lex(item)?),
+    };
     let crate::parse::reader::TypeItem { name, params, body, derives, postfix: marked, default } = crate::parse::reader::type_item(&toks, item)?;
     let own = crate::parse::names::own();
     if !crate::parse::names::is_part(&name) {

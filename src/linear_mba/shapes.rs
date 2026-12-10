@@ -35,7 +35,8 @@ pub(super) fn one(f: u8) -> [u64; 4] {
 
 impl Shapes {
     fn new(n: usize) -> Shapes {
-        let mut sh = Shapes { n, sets: Vec::new(), elems: Vec::new(), how: Vec::new(), levels: vec![0..0], operands: vec![true], seen: Default::default() };
+        let mut sh = Shapes { n, sets: Vec::new(), elems: Vec::new(), how: Vec::new(), levels: Vec::new(), operands: vec![true], seen: Default::default() };
+        sh.levels.push(0..0);
         let full = sh.full();
         let mut level = Vec::new();
         for i in 0..n {
@@ -333,7 +334,8 @@ fn pair_candidates_uncached(groups: &[(Vec<u64>, u64)], lv: &[T], e0: u64, w: &C
     // fits[id][s2]: the entries of size s2 that meet every group's acc2, with `fit_ids`
     // numbering the acc2; many shapes B1 and coefficient pairs give the same acc2.
     let mut fit_ids: crate::eval::FastMap<Vec<[u64; 4]>, usize> = Default::default();
-    let mut fits: Vec<(Vec<[u64; 4]>, Vec<Option<Vec<usize>>>)> = Vec::new();
+    type Fit = (Vec<[u64; 4]>, Vec<Option<Vec<usize>>>);
+    let mut fits: Vec<Fit> = Vec::new();
     for (a, &c1) in scales.iter().enumerate() {
         for &c2 in &scales[a..] {
             let overhead = coef(c1) + coef(c2) + 1;

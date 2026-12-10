@@ -313,6 +313,9 @@ fn complemented(t: &T, lv: &[T], w: &Ctx, sub: &Sub) -> Option<T> {
     (!from.is_empty()).then(|| crate::lowbits::replace(t, &from, &to))
 }
 
+/// A rewritten combination: its used leaves, monomials and terms where each beats the region's, the combination and the result.
+type Tried = (Option<usize>, Option<usize>, Option<usize>, Vec<(usize, i64)>, T);
+
 fn relate_in(t: &T, w: &Ctx, lim: &RelateLims, sub: &Sub) -> Option<T> {
     let mut lv = Vec::new();
     leaves(t, w, &mut lv);
@@ -454,7 +457,7 @@ fn relate_in(t: &T, w: &Ctx, lim: &RelateLims, sub: &Sub) -> Option<T> {
     // the leaf terms left join bitwise terms.
     let base_terms = wide.then(|| region_terms(t, w).0.len());
     let base_merged = merged_terms(t, w, max_leaves);
-    let mut tried: Vec<(Option<usize>, Option<usize>, Option<usize>, Vec<(usize, i64)>, T)> = Vec::new();
+    let mut tried: Vec<Tried> = Vec::new();
     for combo in combos {
         let (mut from, mut to) = (Vec::new(), Vec::new());
         for &(k, _) in &combo {
@@ -493,7 +496,7 @@ fn relate_in(t: &T, w: &Ctx, lim: &RelateLims, sub: &Sub) -> Option<T> {
         return None;
     }
     let mut best: Option<T> = None;
-    let lowest = |c: &(Option<usize>, Option<usize>, Option<usize>, Vec<(usize, i64)>, T)| (c.0.is_some() && c.0 == low_used) || (c.1.is_some() && c.1 == low_monos) || (c.2.is_some() && c.2 == low_terms);
+    let lowest = |c: &Tried| (c.0.is_some() && c.0 == low_used) || (c.1.is_some() && c.1 == low_monos) || (c.2.is_some() && c.2 == low_terms);
     for (_, _, by_terms, combo, s) in tried.into_iter().filter(lowest) {
         let mut slv = Vec::new();
         leaves(&s, w, &mut slv);

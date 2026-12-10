@@ -155,7 +155,7 @@ pub(crate) fn run_program<T>(p: &Compiled, max_depth: u32, f: impl FnOnce() -> T
     scoped(|| {
         let main = main_code(p)?;
         let env = Run::new(p, max_depth, literals(p)?);
-        let v = with_frame(&main.size, |own, cells| main.body.run(&mut Ctx { own: own, v: &View { env: &env, table: table(p), plain: &[], cells: cells, fns: &[], next: None } }))?;
+        let v = with_frame(&main.size, |own, cells| main.body.run(&mut Ctx { own, v: &View { env: &env, table: table(p), plain: &[], cells, fns: &[], next: None } }))?;
         failed().map_or(Ok(()), Err)?;
         let value = main.gives.then_some(v);
         let written = super::run::written(&env, value.as_ref(), p.shows.clone())?;
@@ -264,7 +264,7 @@ pub(crate) fn function_of<'p>(p: &'p Compiled, d: &Arc<Def>) -> Result<crate::ho
     let code = p.with_value_of(d, |fd, poly, st| Cc::new(fd, poly, st).function())?.map_err(Error::new)?;
     let literals = literals(p)?;
     let env = Run::new(p, super::run::DEFAULT_MAX_DEPTH, literals.clone());
-    let v = with_frame(&code.size, |own, cells| code.body.run(&mut Ctx { own: own, v: &View { env: &env, table: table(p), plain: &[], cells: cells, fns: &[], next: None } }))?;
+    let v = with_frame(&code.size, |own, cells| code.body.run(&mut Ctx { own, v: &View { env: &env, table: table(p), plain: &[], cells, fns: &[], next: None } }))?;
     Ok(crate::host::fun::Fun::ir_own(FnRef::Val(fn_of(v)?), p, literals))
 }
 
@@ -281,7 +281,7 @@ pub(crate) fn run_items(p: &Compiled, from: usize, before: &[ir::Left], values: 
                 put(own, cells, *at, v.clone());
             }
         }
-        code.body.run(&mut Ctx { own: own, v: &View { env: &env, table: table(p), plain: &[], cells: cells, fns: &[], next: None } })
+        code.body.run(&mut Ctx { own, v: &View { env: &env, table: table(p), plain: &[], cells, fns: &[], next: None } })
     })?;
     failed().map_or(Ok(()), Err)?;
     let Value::Tuple(vs) = v else { return Err(Error::new("internal error: the steps of a session give no tuple")) };
@@ -661,7 +661,7 @@ impl FnValue {
                     put(own, cells, at, handed.unwrap_or_else(|| last_of(code.params.len(), &v)));
                 }
                 bind(&code.params, own, cells, v);
-                run_out(&code.body, &code.out, &mut Ctx { own: own, v: &View { env: env, table: table, plain: &[], cells: cells, fns: &[], next: None } })
+                run_out(&code.body, &code.out, &mut Ctx { own, v: &View { env, table, plain: &[], cells, fns: &[], next: None } })
             }),
             FnValue::Frozen { code, frame, fns, shared, table, .. } => {
                 let fns: Vec<FnRef> = fns.iter().map(|c| c.clone().map_or(FnRef::Gone, FnRef::Val)).collect();
@@ -685,7 +685,7 @@ impl FnValue {
             }
             FnValue::Then { f, conv, table } => {
                 let r = call_closure(env, f, v, handed)?;
-                conv.apply(&mut Ctx { own: &mut [], v: &View { env: env, table: table, plain: &[], cells: &[], fns: &[], next: None } }, r)
+                conv.apply(&Ctx { own: &mut [], v: &View { env, table, plain: &[], cells: &[], fns: &[], next: None } }, r)
             }
         }
     }
@@ -833,11 +833,11 @@ impl FnCode {
     fn run<'a>(&self, env: &'a Run<'a>, table: &'a Arc<Table>, own: &mut [Value], cells: &'a [Slot], fns: &mut [FnRef<'a>]) -> Result<Value, Error> {
         let mut go = || -> Result<Value, Error> {
             if !self.loops {
-                return self.body.run(&mut Ctx { own: &mut *own, v: &View { env: env, table: table, plain: &[], cells: cells, fns: &fns, next: None } });
+                return self.body.run(&mut Ctx { own: &mut *own, v: &View { env, table, plain: &[], cells, fns, next: None } });
             }
             let next = Next { made: Cell::new(Taken::No), left: RefCell::new(Left { vals: Vec::new(), fns: Vec::new(), input: None }) };
             loop {
-                let r = self.body.run(&mut Ctx { own: &mut *own, v: &View { env: env, table: table, plain: &[], cells: cells, fns: &fns, next: Some(&next) } });
+                let r = self.body.run(&mut Ctx { own: &mut *own, v: &View { env, table, plain: &[], cells, fns, next: Some(&next) } });
                 super::vars::left_for_tail_call();
                 let made = next.made.replace(Taken::No);
                 if r.is_err() || made == Taken::No {
@@ -1028,6 +1028,9 @@ impl NativeVals {
     }
 }
 
+/// A built-in a function's body calls and the junction it calls it through (`Fun::native`).
+type NativeOf = (&'static Builtin, Option<Arc<crate::sema::defs::Def>>);
+
 /// A function of this code as a host's handle (`fun::Fun`): the function, the one it passes on
 /// (`FnRef::resolved`), whose name and call of a built-in it has, that call's built-in and
 /// junction once found, and the frame of its own its arguments were last evaluated in, kept for
@@ -1035,7 +1038,7 @@ impl NativeVals {
 pub(crate) struct IrFun<'a> {
     f: FnRef<'a>,
     r: FnRef<'a>,
-    native: std::cell::OnceCell<Option<(&'static Builtin, Option<Arc<crate::sema::defs::Def>>)>>,
+    native: std::cell::OnceCell<Option<NativeOf>>,
     frame: RefCell<Option<(Vec<Value>, Vec<Slot>)>>,
 }
 
@@ -1093,7 +1096,7 @@ impl<'a> IrFun<'a> {
             if cells.len() < v.size.cells as usize {
                 cells.resize_with(v.size.cells as usize, Slot::new);
             }
-            let r = v.run(&mut Ctx { own: &mut own, v: &View { env: env, table: table, plain: &[], cells: &cells, fns: &[], next: None } }, f);
+            let r = v.run(&mut Ctx { own: &mut own, v: &View { env, table, plain: &[], cells: &cells, fns: &[], next: None } }, f);
             *self.frame.borrow_mut() = Some((own, cells));
             return r;
         }
@@ -1113,7 +1116,7 @@ impl<'a> IrFun<'a> {
                             put(own, cells, *at, x.clone());
                         }
                     }
-                    v.run(&mut Ctx { own: own, v: &View { env: env, table: table, plain: &[], cells: cells, fns: &[], next: None } }, f)
+                    v.run(&mut Ctx { own, v: &View { env, table, plain: &[], cells, fns: &[], next: None } }, f)
                 }),
                 _ => unreachable!("a native call"),
             },
@@ -2177,11 +2180,11 @@ impl<'f> Cc<'f> {
         };
         let evaluated: Vec<bool> = puts.iter().chain([&input]).map(|p| !matches!(p, Put::Keep)).collect();
         let mut later = 0;
-        for k in 0..puts.len() {
-            let Put::Now(at) = puts[k] else { continue };
+        for (k, put) in puts.iter_mut().enumerate() {
+            let Put::Now(at) = *put else { continue };
             let l = f.params[k].local;
             if !matches!(at, At::Own(_)) || (k + 1..evaluated.len()).any(|j| evaluated[j] && (reads[j] == Touch::Any || reads[j] == Touch::Local(l))) {
-                puts[k] = Put::Later(at);
+                *put = Put::Later(at);
                 later += 1;
             }
         }

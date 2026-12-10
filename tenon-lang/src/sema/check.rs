@@ -311,9 +311,12 @@ pub(crate) fn holds_fn(t: &crate::types::Ty) -> bool {
     }
 }
 
+/// A call of a function with name parameters (`instances`).
+type Instance = (Sym, Vec<Name>, std::sync::Arc<Pipe>, Vec<Sym>);
+
 /// The calls in `p` of functions with name parameters, and those in the bodies they run, each
 /// once per function and name arguments: the function's name, the name arguments, the body.
-fn instances(p: &Pipe, out: &mut Vec<(Sym, Vec<Name>, std::sync::Arc<Pipe>, Vec<Sym>)>, walked: &super::ast::Walked) {
+fn instances(p: &Pipe, out: &mut Vec<Instance>, walked: &super::ast::Walked) {
     p.each(walked, &mut |q| instances(q, out, walked));
     if let Some((c, _)) = p.call()
         && c.def.inline

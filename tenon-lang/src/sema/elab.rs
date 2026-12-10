@@ -1124,7 +1124,7 @@ impl<'a> Elab<'a> {
         if self.defs.get(n).is_some_and(|d| d.last.is_some() && d.params.is_empty()) {
             self.used.push(n);
             let p = self.call_of(n, Vec::new(), None)?;
-            return Ok(self.lone(p, &self.sig_named(n)));
+            return Ok(self.lone(p, self.sig_named(n)));
         }
         if let Some(d) = self.defs.get(n).filter(|d| d.sig.gives_nothing()) {
             let s = d.sig.clone();
@@ -1149,7 +1149,7 @@ impl<'a> Elab<'a> {
                 false => d.pipe().with_fresh_cell(),
             };
             self.used.push(n);
-            return Ok(if step { self.lone(p, &self.sig_named(n)) } else { p });
+            return Ok(if step { self.lone(p, self.sig_named(n)) } else { p });
         }
         if let Some(s) = get(n).filter(|s| s.gives_nothing()) {
             return self.no_result(Some(n), &s, Vec::new());
@@ -1531,7 +1531,7 @@ impl<'a> Elab<'a> {
             }
             if matches!(p.ty, Ty::Fn(..)) && !into_macro {
                 for x in c.items[c.k..].iter().take(if p.rep == Rep::Many { usize::MAX } else { 1 }) {
-                    self.no_macro_value(x, &whose)?;
+                    self.no_macro_value(x, whose)?;
                 }
             }
             args.push(match (&p.ty, p.rep) {

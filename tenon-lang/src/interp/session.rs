@@ -9,7 +9,6 @@ use crate::parse::source::{Program, Text, items_of, shown, top_assignment};
 use crate::types::Ty;
 use crate::interp::vars::{parsing, with_values};
 use crate::{Error, Library, install};
-use std::rc::Rc;
 
 /// A program read and run item by item; it reads and writes nothing itself.
 pub struct Session {
@@ -25,7 +24,7 @@ pub struct Session {
     pub(crate) history: String,
     /// The import the program started with, which is its library and so not among its items.
     library: Option<String>,
-    output: Option<Rc<dyn Fn(&str)>>,
+    output: crate::interp::eval::Output,
 }
 
 /// What an item fed to a session gave.
@@ -59,7 +58,7 @@ impl Session {
     }
 
     /// The output channel of the items fed from now on, as `Options::output`.
-    pub fn set_output(&mut self, out: Option<Rc<dyn Fn(&str)>>) {
+    pub fn set_output(&mut self, out: crate::interp::eval::Output) {
         self.output = out;
     }
 
@@ -251,7 +250,7 @@ impl Session {
                 return rest.trim_start().starts_with('=');
             }
             let rest = rest.trim_start();
-            let head = rest.split_whitespace().skip_while(|w| w.starts_with('@')).next().unwrap_or("");
+            let head = rest.split_whitespace().find(|w| !w.starts_with('@')).unwrap_or("");
             let name = head.trim_start_matches('(').split(|c: char| c == ')' || c.is_whitespace()).next().unwrap_or("");
             name == n || crate::parse::names::split(name) == (m, n)
         };
@@ -290,7 +289,7 @@ impl Session {
             out += &match item {
                 Item::Assign { shown, value } => format!("{shown} = {value}\n"),
                 Item::Import { path, qualified } => format!("(import {}{})\n", if qualified { "@qualified " } else { "" }, crate::quoted(path)),
-                Item::Statement(s) | Item::TypeItem(s) => format!("{s}\n"),
+                Item::Statement(s) | Item::Type(s) => format!("{s}\n"),
                 Item::Def { comment, pretty } => format!("# {comment}\n{pretty}\n"),
             };
         }

@@ -359,7 +359,7 @@ impl<'p> Gen<'p> {
         let head = fc.declared.take_head();
         match f.loops {
             true => write!(body, "'top: loop {{\n{head}{stmts}break 'top Ok({ret});\n}}\n").unwrap(),
-            false => write!(body, "{head}{stmts}Ok({ret})\n").unwrap(),
+            false => writeln!(body, "{head}{stmts}Ok({ret})").unwrap(),
         }
         let name = match me {
             Some(i) => format!("f{i}"),

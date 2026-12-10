@@ -493,7 +493,8 @@ fn install_reports_tail_parameters_that_do_not_fit() {
     let tail = |l: &mut Library| {
         l.typed("t1.f", typed!(tail_first));
     };
-    let cases: [(&str, fn(&mut Library), &str); 7] = [
+    type Case = (&'static str, fn(&mut Library), &'static str);
+    let cases: [Case; 7] = [
         ("(rust host)
 # f.
 (extern (tail_first @tail p:a->a x:a) a)", |l| {

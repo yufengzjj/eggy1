@@ -165,6 +165,41 @@ impl PartialEq for WhereCell {
     }
 }
 
+/// The implementations of every module read, in the order read, and the places of each trait's.
+#[derive(Clone, Default)]
+pub(crate) struct Impls {
+    all: Vec<Arc<ImplDef>>,
+    by_trait: crate::hash::FastMap<Full, Vec<u32>>,
+}
+
+impl PartialEq for Impls {
+    fn eq(&self, o: &Impls) -> bool {
+        self.all == o.all
+    }
+}
+
+impl std::fmt::Debug for Impls {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.all.fmt(f)
+    }
+}
+
+impl Impls {
+    pub(crate) fn push(&mut self, i: Arc<ImplDef>) {
+        self.by_trait.entry(Full::new(i.tr.module, i.tr.name)).or_default().push(self.all.len() as u32);
+        self.all.push(i);
+    }
+
+    pub(crate) fn iter(&self) -> std::slice::Iter<'_, Arc<ImplDef>> {
+        self.all.iter()
+    }
+
+    /// The implementations of `t`, in the order read.
+    pub(crate) fn of<'a>(&'a self, t: &Trait) -> impl Iterator<Item = &'a Arc<ImplDef>> {
+        self.by_trait.get(&Full::new(t.module, t.name)).into_iter().flatten().map(|k| &self.all[*k as usize])
+    }
+}
+
 /// An implementation `(impl (TRAIT TYPE) ...)`: the type with its letters as variables 0, 1,
 /// ..., and a method for each of the trait's.
 pub struct ImplDef {
@@ -921,7 +956,7 @@ fn find_for(t: &Arc<Trait>, ty: &Ty, who: &(impl std::fmt::Display + ?Sized)) ->
 /// letters stand for; `None` for a letter no part of `ty` fixes.
 pub(crate) fn find(t: &Arc<Trait>, ty: &Ty) -> Option<(Arc<ImplDef>, Vec<Option<Ty>>)> {
     crate::parse::names::with(|s| {
-        s.impls.iter().filter(|i| *i.tr == **t).find_map(|i| {
+        s.impls.of(t).find_map(|i| {
             let mut got = vec![None; i.letters.len()];
             matches(&i.head, ty, &mut got).then(|| (i.clone(), got))
         })
@@ -1029,8 +1064,11 @@ fn next_seq() -> u64 {
 /// Reads the item `(trait ...)` of the module of the parse under way: the trait, its methods as
 /// functions of the module; in a source the language or the host registers (`registered`), the
 /// trait made before its declarations were read (`registered_trait`).
-pub(crate) fn trait_item(item: &str, defs: &crate::sema::defs::Defs, registered: bool) -> Result<(), String> {
-    let toks = crate::parse::lexer::lex(item)?;
+pub(crate) fn trait_item(item: &str, toks: Option<&[Token<'_>]>, defs: &crate::sema::defs::Defs, registered: bool) -> Result<(), String> {
+    let toks = match toks {
+        Some(t) => std::borrow::Cow::Borrowed(t),
+        None => std::borrow::Cow::Owned(crate::parse::lexer::lex(item)?),
+    };
     let crate::parse::reader::TraitDecl { attrs, rust, name, params, methods } = crate::parse::reader::trait_item(&toks, item)?;
     let rusts = rust.iter().chain(methods.iter().filter_map(|m| m.rust.as_ref())).map(|_| Sym::RUST);
     if !registered && let Some(a) = attrs.into_iter().chain(rusts).next() {
@@ -1148,8 +1186,13 @@ static REGISTERED: std::sync::LazyLock<Result<Vec<Arc<Trait>>, String>> = std::s
         let module = s.module;
         for (n, _, item) in &s.items.traits {
             let read = || -> Result<Arc<Trait>, String> {
-                let toks = crate::parse::lexer::lex(item)?;
-                let crate::parse::reader::TraitDecl { attrs, rust, name, params, methods } = crate::parse::reader::trait_item_static(&toks, item)?;
+                // The item as written where the source lexed, else on one line (`item`).
+                let lexed = s.items.lexed.items.binary_search_by_key(n, |(l, _)| *l).ok().map(|k| s.items.lexed.items[k].1).and_then(|t| Some((s.items.lexed.at(t.as_ptr() as usize - s.text.as_ptr() as usize)?, t)));
+                let decl = match lexed {
+                    Some((toks, text)) => crate::parse::reader::trait_item_static(toks, text)?,
+                    None => crate::parse::reader::trait_item_static(&crate::parse::lexer::lex(item)?, item)?,
+                };
+                let crate::parse::reader::TraitDecl { attrs, rust, name, params, methods } = decl;
                 let letter = letter_of(&name, &params)?;
                 let sigs = method_sigs(&name, Sym::of_static(module), letter, &methods, item)?;
                 let rust = match rust {
@@ -1406,19 +1449,22 @@ pub(crate) fn impl_item(item: &str, toks: Option<&[Token<'_>]>, defs: &crate::se
     if own != tr.module && own != module {
         return Err(format!("{} is written in module {own}; an impl is written in the module of {} ({}) or of {head_text} ({module})", shown(), tr.shown(), tr.module));
     }
-    if let Some(o) = crate::parse::names::with(|s| s.impls.iter().find(|i| (Arc::ptr_eq(&i.tr, &tr) || i.tr == tr) && overlaps(&i.head, &head)).cloned()) {
+    if let Some(o) = crate::parse::names::with(|s| s.impls.of(&tr).find(|i| overlaps(&i.head, &head)).cloned()) {
         return Err(format!("{} {} is implemented in {} and in {own}: one impl for a type", tr.shown(), pattern(&head), o.module));
     }
     let seq = next_seq();
     let names: Vec<&str> = tr.methods.iter().map(|b| b.name.as_str()).collect();
-    let mut written: Vec<Option<(usize, std::borrow::Cow<[Token<'_>]>, Option<&crate::parse::reader::ExternHead>)>> = vec![None; tr.methods.len()];
+    let mut written: Vec<Option<WrittenMethod<'_, '_>>> = vec![None; tr.methods.len()];
     let texts = std::cell::OnceCell::new();
     let text = |j: usize| texts.get_or_init(|| inner_items(item, 1))[j];
     let parts = match installed {
         Some((r, _)) => Some(r.parts.iter().map(|p| &r.toks[p.clone()]).collect()),
         None => toks.map(|t| inner_tokens(t, 1)),
     };
-    let spaced = toks.is_none_or(spaced_tokens);
+    let spaced = match installed {
+        Some((r, _)) => r.spaced,
+        None => toks.is_none_or(spaced_tokens),
+    };
     let is_extern = |j: usize, stoks: &[Token<'_>]| match parts.is_some() && !spaced {
         true => starts_extern(stoks),
         false => text(j).starts_with("(extern"),
@@ -1513,10 +1559,14 @@ pub(crate) fn impl_item(item: &str, toks: Option<&[Token<'_>]>, defs: &crate::se
     Ok(Read { imp, defs: out })
 }
 
+/// A method an `impl` item writes: the place of its part, its tokens and, for an `extern` one
+/// `install` read, that.
+type WrittenMethod<'a, 's> = (usize, std::borrow::Cow<'a, [Token<'s>]>, Option<&'a crate::parse::reader::ExternHead>);
+
 /// The methods of an `impl` item of a registered source to be read when first asked for, where
 /// each is an `extern` that `install` read, its tokens and text the installed source's: for each
 /// method of the trait (`written`, all of them) the place of its part and of its `extern`.
-fn lazy_methods(installed: (&'static crate::host::registry::ImplRead, &'static str), written: &[Option<(usize, std::borrow::Cow<[Token<'_>]>, Option<&crate::parse::reader::ExternHead>)>], head_text: Sym, own: Sym) -> Option<Lazy> {
+fn lazy_methods(installed: (&'static crate::host::registry::ImplRead, &'static str), written: &[Option<WrittenMethod<'_, '_>>], head_text: Sym, own: Sym) -> Option<Lazy> {
     let (read, item) = installed;
     let (toks, externs) = (&read.toks[..], &read.externs[..]);
     let at = |e: &crate::parse::reader::ExternHead| externs.iter().position(|x| std::ptr::eq(x, e));
@@ -1650,7 +1700,7 @@ pub(crate) fn derive(w: Sym, alias: &str, head: &Ty, letters: &[char], tags: Vec
         };
         return Err(format!("@derive takes {takes}; found {w}: write (impl ({w} {alias}) ...)"));
     }
-    if let Some(o) = crate::parse::names::with(|s| s.impls.iter().find(|i| (Arc::ptr_eq(&i.tr, &tr) || i.tr == tr) && overlaps(&i.head, head)).cloned()) {
+    if let Some(o) = crate::parse::names::with(|s| s.impls.of(&tr).find(|i| overlaps(&i.head, head)).cloned()) {
         return match o.derived {
             true => Ok(None),
             false => Err(format!("{} {} is implemented in {} and by @derive in {}: one impl for a type", tr.shown(), pattern(head), o.module, crate::parse::names::own())),

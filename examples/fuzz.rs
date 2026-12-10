@@ -137,7 +137,7 @@ impl Gen {
             0..=5 => num(s),
             6..=8 => num(v as i64),
             // garbage above the width
-            _ => num((v | (self.r.next() << (self.w() % 64)) * (self.w() < 64) as u64) as i64),
+            _ => num((v | ((self.r.next() << (self.w() % 64)) * (self.w() < 64) as u64)) as i64),
         }
     }
 

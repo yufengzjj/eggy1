@@ -249,7 +249,10 @@ pub(crate) enum Impl {
 
 /// The Rust code of a built-in: the call and its last parameter to the result.
 #[derive(Clone)]
-pub struct NativeFn(Arc<Code<dyn Fn(&Call, Last<'_>) -> Result<Value, Error> + Send + Sync>>);
+pub struct NativeFn(Arc<Code<Run>>);
+
+/// What a built-in's code runs: the call and its last parameter to the result.
+type Run = dyn Fn(&Call, Last<'_>) -> Result<Value, Error> + Send + Sync;
 
 /// What `NativeFn` holds, in one allocation, the code it runs last.
 struct Code<F: ?Sized> {
@@ -263,12 +266,16 @@ struct Code<F: ?Sized> {
 /// on words: called on them (`call`), or its call made one code with the code of its operands
 /// (`code`), the function inlined there.
 pub(crate) struct Words {
-    pub(crate) call: Box<dyn Fn(&[u64]) -> Result<u64, Error> + Send + Sync>,
-    pub(crate) code: Box<dyn Fn(Vec<crate::interp::exec::W>) -> crate::interp::exec::W + Send + Sync>,
+    pub(crate) call: Box<WordCall>,
+    pub(crate) code: Box<WordCode>,
 }
 
 /// The code of a built-in whose result is the value of one of its `@tail` parameters
 /// (`NativeFn::with_tail`): the parameter's position and the value to call it on.
+pub(crate) type WordCall = dyn Fn(&[u64]) -> Result<u64, Error> + Send + Sync;
+
+pub(crate) type WordCode = dyn Fn(Vec<crate::interp::exec::W>) -> crate::interp::exec::W + Send + Sync;
+
 pub(crate) type Choose = dyn Fn(&Call, Last<'_>) -> Result<(usize, Value), Error> + Send + Sync;
 
 impl NativeFn {

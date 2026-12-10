@@ -183,7 +183,7 @@ pub struct Named<F> {
 /// `crate::` is from the root of the crate it is used in.
 #[macro_export]
 macro_rules! rust_path {
-    (crate :: $($p:tt)+) => {
+    ($crate :: $($p:tt)+) => {
         concat!(env!("CARGO_CRATE_NAME"), "::", stringify!($($p)+))
     };
     ($($p:tt)+) => {
@@ -230,8 +230,9 @@ pub(crate) struct Items {
     /// The place in the source of the text of each of `impls`, from its first code as
     /// `source::items_of` starts it, so that its tokens' places are the item's.
     pub(crate) impl_spans: Vec<std::ops::Range<usize>>,
-    /// Every item of the source and its line (`source::items_of`), which the prelude reads.
-    pub(crate) all: Vec<(usize, &'static str)>,
+    /// Every item of the source and its line (`source::items_of`), which the prelude reads, and
+    /// their tokens where the source lexes (`source::items_lexed`).
+    pub(crate) lexed: crate::parse::source::LexedItems<'static>,
 }
 
 /// What `install` read of an `impl` item of a registered source, which the prelude's reading of
@@ -246,6 +247,8 @@ pub(crate) struct ImplRead {
     pub(crate) parts: Vec<std::ops::Range<usize>>,
     /// Its `extern` methods, in order, read as far as `install` needs them.
     pub(crate) externs: Vec<crate::parse::reader::ExternHead>,
+    /// `traits::spaced_tokens` of `toks`.
+    pub(crate) spaced: bool,
 }
 
 type Bucket = fn(&mut Items) -> &mut Vec<Item>;
@@ -255,13 +258,19 @@ type Spans = fn(&mut Items) -> Option<&mut Vec<std::ops::Range<usize>>>;
 impl Items {
     /// The items of `text`, read once.
     pub(crate) fn of(text: &'static str) -> Result<Items, String> {
-        let Ok(all) = crate::parse::source::items_of(text) else { return Items::by_lines(text) };
+        let lexed = match crate::parse::source::items_lexed(text) {
+            Some(l) => l,
+            None => match crate::parse::source::items_of(text) {
+                Ok(all) => crate::parse::source::LexedItems::unlexed(all),
+                Err(_) => return Items::by_lines(text),
+            },
+        };
         let mut items = Items::default();
         let at = |l: &str| l.as_ptr() as usize - text.as_ptr() as usize;
-        for &(line, item) in &all {
+        for &(line, item) in &lexed.items {
             let Some((bucket, spans)) = Items::bucket(item) else { continue };
             let span = at(item)..at(item) + item.len();
-            spans(&mut items).map(|s| s.push(span.clone()));
+            if let Some(s) = spans(&mut items) { s.push(span.clone()) }
             // These are read from their place in the source, `extern`, `rust` and `crate` ones
             // written on one line only where they do not lex (`read_item`).
             let from_span = ["(extern", "(rust", "(crate", "(impl"].iter().any(|h| item.starts_with(h));
@@ -271,7 +280,7 @@ impl Items {
                 items.impl_spans.push(span);
             }
         }
-        items.all = all;
+        items.lexed = lexed;
         Ok(items)
     }
 
@@ -333,7 +342,7 @@ impl Items {
     pub(crate) fn read_externs(&mut self, text: &'static str) -> Result<(), String> {
         for ((n, ..), span) in self.externs.iter().zip(&self.extern_spans) {
             let at = |e: String| format!("line {n}: {e}");
-            let e = read_item(text, span.clone(), crate::parse::reader::extern_item_static, crate::parse::reader::extern_item).map_err(at)?;
+            let e = read_item(text, span.clone(), &self.lexed, crate::parse::reader::extern_item_static, crate::parse::reader::extern_item).map_err(at)?;
             self.read.push(e);
         }
         Ok(())
@@ -387,9 +396,13 @@ fn doc_before(text: &str, at: usize) -> Option<String> {
 fn read_item<T>(
     text: &'static str,
     span: std::ops::Range<usize>,
+    lexed: &crate::parse::source::LexedItems<'static>,
     of_static: fn(&[crate::parse::lexer::Token<'static>], &'static str) -> Result<T, String>,
     of: fn(&[crate::parse::lexer::Token<'_>], &str) -> Result<T, String>,
 ) -> Result<T, String> {
+    if let Some(t) = lexed.at(span.start) {
+        return of_static(t, &text[span]);
+    }
     let src = &text[span];
     match crate::parse::lexer::lex(src) {
         Ok(t) => of_static(&t, src),
@@ -522,9 +535,9 @@ pub fn installed() -> &'static Registry {
 
 /// The items of the installed source whose text is `text` (`Items::all`), where `install` split
 /// it into some.
-pub(crate) fn items_of_source(text: &str) -> Option<&'static [(usize, &'static str)]> {
+pub(crate) fn items_of_source(text: &str) -> Option<&'static crate::parse::source::LexedItems<'static>> {
     let s = INSTALLED.get()?.sources.iter().find(|s| std::ptr::eq(s.text, text))?;
-    (!s.items.all.is_empty()).then_some(&s.items.all[..])
+    (!s.items.lexed.items.is_empty()).then_some(&s.items.lexed)
 }
 
 /// The tokens `install` lexed of the `impl` item at line `line` of the installed source of
@@ -542,8 +555,9 @@ pub(crate) fn impl_tokens(module: &str, line: usize, text: &str) -> Option<&'sta
 pub(crate) fn impl_read(toks: &[crate::parse::lexer::Token<'_>], item: &str) -> Option<(&'static ImplRead, &'static str)> {
     let r = INSTALLED.get()?;
     let s = r.sources.iter().find(|s| s.text.as_bytes().as_ptr_range().contains(&item.as_ptr()))?;
-    let read = s.items.impl_read.iter().flatten().find(|r| std::ptr::eq(&r.toks[..], toks))?;
     let at = item.as_ptr() as usize - s.text.as_ptr() as usize;
+    let i = s.items.impl_spans.binary_search_by_key(&at, |r| r.start).ok()?;
+    let read = s.items.impl_read[i].as_ref().filter(|r| std::ptr::eq(&r.toks[..], toks))?;
     Some((read, &s.text[at..at + item.len()]))
 }
 
@@ -870,13 +884,14 @@ fn read_names(
         return Err(at(*n)("a source has one (rust MODULE)".into()));
     }
     let module_path = match (items.rust.first(), items.rust_spans.first()) {
-        (Some((n, ..)), Some(span)) => Some(read_item(text, span.clone(), rust_item_static, rust_item).map_err(at(*n))?),
+        (Some((n, ..)), Some(span)) => Some(read_item(text, span.clone(), &items.lexed, rust_item_static, rust_item).map_err(at(*n))?),
         _ => None,
     };
     for ((n, ..), span) in items.crates.iter().zip(&items.crate_spans) {
         let src = &text[span.clone()];
         let one = || one_line(src);
-        let c = lex(src).and_then(|t| crate::parse::reader::crate_item(&t, src)).or_else(|_| lex(&one()).and_then(|t| crate::parse::reader::crate_item(&t, &one()))).map_err(at(*n))?;
+        let toks = items.lexed.at(span.start).map_or_else(|| lex(src), |t| Ok(t.to_vec()));
+        let c = toks.and_then(|t| crate::parse::reader::crate_item(&t, src)).or_else(|_| lex(&one()).and_then(|t| crate::parse::reader::crate_item(&t, &one()))).map_err(at(*n))?;
         if items.crate_read.iter().any(|d| d.name == c.name) {
             return Err(at(*n)(format!("crate \"{}\" is written twice", c.name)));
         }
@@ -899,7 +914,7 @@ fn read_names(
         let src = &text[span.clone()];
         let item = src;
         let head_part = crate::types::traits::impl_head_part(item);
-        let whole = lex(src).ok().filter(|_| !head_part.contains('"'));
+        let whole = items.lexed.at(span.start).map_or_else(|| lex(src).ok(), |t| Some(t.to_vec())).filter(|_| !head_part.contains('"'));
         let (attrs, written_tr, head) = match &whole {
             Some(t) => impl_head_static(t, src),
             None => impl_head(&lex(head_part).map_err(at(*n))?, head_part),
@@ -950,13 +965,13 @@ fn read_names(
         }
         drop(parts);
         let read = match (whole, ranges) {
-            (Some(toks), Some(parts)) => Some(ImplRead { toks, attrs, tr: written_tr, head, parts, externs: read }),
+            (Some(toks), Some(parts)) => Some(ImplRead { toks, attrs, tr: written_tr, head, parts, externs: read, spaced }),
             _ => None,
         };
         items.impl_read.push(read);
     }
     for ((n, ..), span) in items.foreign.iter().zip(&items.foreign_spans) {
-        let f = read_item(text, span.clone(), foreign_item_static, foreign_item).map_err(at(*n))?;
+        let f = read_item(text, span.clone(), &items.lexed, foreign_item_static, foreign_item).map_err(at(*n))?;
         let unknown = || at(*n)(format!("{}: unknown carrier {}", f.name, f.carrier));
         let carrier = Carrier::named(&f.carrier).ok_or_else(unknown)?;
         let path = f.path.or_else(|| own.module.filter(|_| is_ident(&f.name)).map(|m| Sym::of_fmt(format_args!("{m}::{}", f.name))));

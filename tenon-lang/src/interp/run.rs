@@ -90,7 +90,7 @@ pub const DEFAULT_MAX_DEPTH: u32 = 2000;
 #[derive(Clone)]
 pub struct Options {
     pub max_depth: u32,
-    pub output: Option<std::rc::Rc<dyn Fn(&str)>>,
+    pub output: crate::interp::eval::Output,
 }
 
 impl Default for Options {

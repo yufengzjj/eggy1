@@ -142,7 +142,7 @@ fn is_left_associative(_op: &str) -> bool {
 fn parse_infix_expr(tokens: &[Token], min_prec: u8) -> Result<(Ast, &[Token]), String> {
     let (mut left, mut rest) = parse_atom(tokens)?;
 
-    while let Some(&Token::Operator(ref op)) = rest.first() {
+    while let Some(Token::Operator(op)) = rest.first() {
         let prec = precedence(op);
         if prec < min_prec {
             break;
@@ -315,11 +315,10 @@ fn normalize_nums(ast: Ast, norm: &impl Fn(i64) -> i64) -> Ast {
     match ast {
         Ast::Num(n) => Ast::Num(norm(n as i64) as u64),
         Ast::UnaryOp(op, inner) => {
-            if op == "-" {
-                if let Ast::Num(n) = *inner {
+            if op == "-"
+                && let Ast::Num(n) = *inner {
                     return Ast::Num(norm((n as i64).wrapping_neg()) as u64);
                 }
-            }
             Ast::UnaryOp(op, Box::new(normalize_nums(*inner, norm)))
         }
         Ast::BinaryOp(op, l, r) => Ast::BinaryOp(

@@ -1424,7 +1424,7 @@ impl<'a, 'c> Fb<'a, 'c> {
 
     /// `f` on `x` as the cell `cell` feeds it: through its junction, each value it fills made by
     /// its conversion, `f` given the value before that, which the site's arguments read.
-    fn feed(&mut self, cell: &Cell, x: Atom, _read: Option<Atom>, f: &mut dyn FnMut(&mut Self, Option<Atom>, Atom) -> R<Atom>) -> R<Atom> {
+    fn feed(&mut self, cell: &Cell, x: Atom, _read: Option<Atom>, f: &mut Fill<'_, Self>) -> R<Atom> {
         let j = match cell.joint() {
             Some(j) if !j.plain => j,
             _ => return f(self, None, x),
@@ -1614,8 +1614,8 @@ impl<'a, 'c> Fb<'a, 'c> {
         if let Some(t) = self.wanted(&args.cell).filter(|_| !sig.gives_nothing()) {
             match_ty(&sig.result, &t, &mut s);
         }
-        for i in 0..n {
-            if vals[i].is_some() {
+        for (i, val) in vals.iter_mut().enumerate().take(n) {
+            if val.is_some() {
                 continue;
             }
             let p = sig.param(i).expect("a parameter");
@@ -1623,7 +1623,7 @@ impl<'a, 'c> Fb<'a, 'c> {
             let in_tail = tail && p.tail && args.cell.wrap(i).is_none();
             let v = self.fn_arg(args, i, &t, in_tail)?;
             match_ty(&p.ty, &self.ty(&v), &mut s);
-            vals[i] = Some(v);
+            *val = Some(v);
         }
         let mut vals: Vec<Atom> = vals.into_iter().map(|v| v.expect("each argument")).collect();
         vals.truncate(args_of);
@@ -1872,9 +1872,9 @@ impl<'a, 'c> Fb<'a, 'c> {
 
     /// `t` with the variables `s` binds put in place, each it does not bound to a free one.
     fn subst(&mut self, t: &Ty, s: &mut [Option<Ty>]) -> Ty {
-        for k in 0..s.len() {
-            if s[k].is_none() && t.holds_var(k as u32) {
-                s[k] = Some(self.fresh_var());
+        for (k, v) in s.iter_mut().enumerate() {
+            if v.is_none() && t.holds_var(k as u32) {
+                *v = Some(self.fresh_var());
             }
         }
         t.map_vars(&mut |k| s.get(k as usize).cloned().flatten().unwrap_or(Ty::Var(k)))
@@ -2843,3 +2843,7 @@ pub(super) fn match_ty(p: &Ty, a: &Ty, s: &mut [Option<Ty>]) {
         _ => {}
     }
 }
+
+/// What `feed` does with the value a site fills: given the value before it, which the site's
+/// arguments read.
+type Fill<'f, S> = dyn FnMut(&mut S, Option<Atom>, Atom) -> R<Atom> + 'f;

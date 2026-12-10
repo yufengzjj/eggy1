@@ -64,7 +64,7 @@ pub(crate) fn drop_unused_pass(t: &T, w: &Ctx, lim: &RegionLims, sub: &Sub) -> O
     drop_unused(t, &region_leaves(t, w), w, lim, sub)
 }
 pub(crate) fn semi_linear_pass(t: &T, w: &Ctx, lim: &SemiLims, sub: &Sub, on: &[u64; 9], max_leaves: u64, budget: &crate::counter::Counter) -> Option<T> {
-    semi_linear(t, &region_leaves(t, w), w, lim, sub, on, max_leaves, budget)
+    semi_linear(t, w, lim, sub, on, max_leaves, budget)
 }
 pub(crate) fn rebuild_values_pass(t: &T, w: &Ctx, lim: &LinearLims) -> Option<T> {
     let (lv, vals) = region_values(t, w);

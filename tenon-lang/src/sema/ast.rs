@@ -1024,12 +1024,9 @@ impl Pipe {
     /// fills makes, and the step a junction is given.
     pub fn fed_whole(&self) -> Pipe {
         let p = self.with_fresh_cell();
-        match (self, &p) {
-            (Pipe::App(_, a), Pipe::App(_, b)) => {
-                b.cell.copy_whole(&a.cell);
-                b.cell.0.serial.store(a.cell.serial() | crate::host::fun::FED, Ordering::Relaxed);
-            }
-            _ => {}
+        if let (Pipe::App(_, a), Pipe::App(_, b)) = (self, &p) {
+            b.cell.copy_whole(&a.cell);
+            b.cell.0.serial.store(a.cell.serial() | crate::host::fun::FED, Ordering::Relaxed);
         }
         p
     }

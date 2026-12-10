@@ -632,8 +632,8 @@ pub fn magic_u(d: i64, w: u32) -> Option<(u128, u32, bool)> {
             q1 = 2 * q1 + 1;
             r1 = 2 * r1 - nc;
         } else {
-            q1 = 2 * q1;
-            r1 = 2 * r1;
+            q1 *= 2;
+            r1 *= 2;
         }
         if r2 + 1 >= dv - r2 {
             if q2 >= two_wm1 - 1 {
@@ -645,7 +645,7 @@ pub fn magic_u(d: i64, w: u32) -> Option<(u128, u32, bool)> {
             if q2 >= two_wm1 {
                 a = true;
             }
-            q2 = 2 * q2;
+            q2 *= 2;
             r2 = 2 * r2 + 1;
         }
         let delta = dv - 1 - r2;
@@ -873,14 +873,14 @@ fn init_egg_function(eg: &mut EGraph) {
     add_primitive!(eg, "covers-high" = |m: i64, c: i64, w: i64| -?> () { (c >= 1 && c < w && ((m as u64) | ((1u64 << c) - 1)) & width_mask(w) == width_mask(w)).then_some(()) });
     add_primitive!(eg, "below-pow2" = |c: i64, p: i64, k: i64, w: i64| -?> () { {let m = width_mask(w); let p = (p as u64) & m; (p > 1 && p & (p - 1) == 0 && (c as u64) & m < p && (c as u64) & m != 0 && { let s = 64 - w as u32; let k = (((k as u64) << s) as i64) >> s; !(-16..16).contains(&k) }).then_some(())} });
     add_primitive!(eg, "covers-low" = |m: i64, p: i64, w: i64| -?> () { covers_low(m, p, w).then_some(()) });
-    add_primitive!( eg, "is-shl-in-i64" = |a: i64| -?> () { (a >= 1 && a <= 63).then_some(()) });
-    add_primitive!( eg, "is-shl-in-u64" = |a: i64| -?> () { (a >= 1 && a <= 63).then_some(()) });
-    add_primitive!( eg, "is-shl-in-i32" = |a: i64| -?> () { (a >= 1 && a <= 31).then_some(()) });
-    add_primitive!( eg, "is-shl-in-u32" = |a: i64| -?> () { (a >= 1 && a <= 31).then_some(()) });
-    add_primitive!( eg, "is-shl-in-i16" = |a: i64| -?> () { (a >= 1 && a <= 15).then_some(()) });
-    add_primitive!( eg, "is-shl-in-u16" = |a: i64| -?> () { (a >= 1 && a <= 15).then_some(()) });
-    add_primitive!( eg, "is-shl-in-i8" = |a: i64| -?> () { (a >= 1 && a <= 7).then_some(()) });
-    add_primitive!( eg, "is-shl-in-u8" = |a: i64| -?> () { (a >= 1 && a <= 7).then_some(()) });
+    add_primitive!( eg, "is-shl-in-i64" = |a: i64| -?> () { (1..=63).contains(&a).then_some(()) });
+    add_primitive!( eg, "is-shl-in-u64" = |a: i64| -?> () { (1..=63).contains(&a).then_some(()) });
+    add_primitive!( eg, "is-shl-in-i32" = |a: i64| -?> () { (1..=31).contains(&a).then_some(()) });
+    add_primitive!( eg, "is-shl-in-u32" = |a: i64| -?> () { (1..=31).contains(&a).then_some(()) });
+    add_primitive!( eg, "is-shl-in-i16" = |a: i64| -?> () { (1..=15).contains(&a).then_some(()) });
+    add_primitive!( eg, "is-shl-in-u16" = |a: i64| -?> () { (1..=15).contains(&a).then_some(()) });
+    add_primitive!( eg, "is-shl-in-i8" = |a: i64| -?> () { (1..=7).contains(&a).then_some(()) });
+    add_primitive!( eg, "is-shl-in-u8" = |a: i64| -?> () { (1..=7).contains(&a).then_some(()) });
 
     add_primitive!( eg, "is-nonzero-i64" = |a: i64| -?> () { (a != 0).then_some(()) });
     add_primitive!( eg, "is-nonzero-u64" = |a: i64| -?> () { ((a as u64) != 0).then_some(()) });

@@ -190,13 +190,12 @@ fn move_groups(groups: &[Vec<(u64, T)>], konst: u64, size0: usize, w: &Ctx, lim:
                         let alt = build_sum(&all, k_out, w);
                         if size(&alt) < size(best) {
                             *best = alt;
-                        } else if let Some(near) = near.as_deref_mut().filter(|_| a != 0 && n <= near_groups && size(&alt) <= size0.saturating_add(slack)) {
-                            if !near.iter().any(|(_, _, x)| *x == alt) {
+                        } else if let Some(near) = near.as_deref_mut().filter(|_| a != 0 && n <= near_groups && size(&alt) <= size0.saturating_add(slack))
+                            && !near.iter().any(|(_, _, x)| *x == alt) {
                                 let mut moved: Vec<Vec<(u64, T)>> = (0..n).filter(|&k| k != i && k != j).map(|k| groups[k].clone()).collect();
                                 moved.extend([vec![(1, ri)], vec![(1, rj.clone())]]);
                                 near.push((moved, k_out, alt));
                             }
-                        }
                     }
                 }
             }

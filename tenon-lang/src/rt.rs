@@ -121,7 +121,10 @@ pub trait Func<A, B> {
 
 /// A function value: a function of the run's context and its parameters (a tuple where it
 /// takes several), its name and its number (`Func::id`).
-pub struct FnVal<A, B>(Rc<dyn Fn(&Cx, A) -> Result<B, Error>>, &'static str, Option<u64>);
+pub struct FnVal<A, B>(Rc<FnCode<A, B>>, &'static str, Option<u64>);
+
+/// The code of a function value.
+type FnCode<A, B> = dyn Fn(&Cx, A) -> Result<B, Error>;
 
 impl<A, B> FnVal<A, B> {
     #[inline]
@@ -975,14 +978,20 @@ impl<T: Conv> Conv for Option<T> {
 /// declared by its source alone.
 pub struct Held<T>(std::cell::RefCell<Option<Rc<T>>>);
 
+/// The wrapper of a held type's `show`.
+pub type HeldShow = fn(&crate::interp::eval::Value) -> Result<crate::interp::eval::Value, Error>;
+
+/// The wrapper of a held type's `==`.
+pub type HeldEq = fn(&crate::interp::eval::Value, &crate::interp::eval::Value) -> Result<crate::interp::eval::Value, Error>;
+
 /// What a library's source says of a type whose values are `Held`, registered by the code
 /// `tenonc` writes (`held`): its name, and the code of its `show` and `==` where the source
 /// implements them, which `Obj::show` and `Obj::same` run (Python's `str` and `==`).
 #[derive(Clone, Copy)]
 pub struct HeldType {
     pub name: &'static str,
-    pub show: Option<fn(&crate::interp::eval::Value) -> Result<crate::interp::eval::Value, Error>>,
-    pub eq: Option<fn(&crate::interp::eval::Value, &crate::interp::eval::Value) -> Result<crate::interp::eval::Value, Error>>,
+    pub show: Option<HeldShow>,
+    pub eq: Option<HeldEq>,
 }
 
 static HELD_TYPES: std::sync::LazyLock<std::sync::RwLock<std::collections::HashMap<std::any::TypeId, HeldType>>> = std::sync::LazyLock::new(Default::default);

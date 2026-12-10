@@ -268,7 +268,7 @@ pub(super) fn split_bits(t: T, depth: usize, budget: &std::cell::Cell<usize>, w:
         let d = run(&op(Op::Sub, vec![r1, r0.clone()]));
         let ty = crate::eval::NumType { bits: w.w, signed: false };
         // Only T-function operations: `/ % >> mulhi` depend on the signedness, which `w` does not give.
-        let c = Some(()).filter(|_| crate::eval::vars(&d).is_empty() && crate::minimal::t_term(&d)).and_then(|_| crate::eval::eval(&d, ty, &|_| 0));
+        let c = if crate::eval::vars(&d).is_empty() && crate::minimal::t_term(&d) { crate::eval::eval(&d, ty, &|_| 0) } else { None };
         let sel = match c {
             Some(c) if c & (m - 1) == 0 => op(Op::Mul, vec![op(Op::And, vec![var.clone(), T::Num(w.signed(m))]), T::Num(w.signed(c >> k))]),
             _ if k == 0 => op(Op::Mul, vec![op(Op::And, vec![var.clone(), T::Num(1)]), d]),

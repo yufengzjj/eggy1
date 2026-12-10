@@ -65,9 +65,11 @@ impl Foreign for Counter {
     }
 }
 
+type Taken = Vec<(Rc<Node>, u64)>;
+
 thread_local! {
     /// The counters taken from inside each `undone` under way, and what they had left before.
-    static UNDO: RefCell<Vec<Vec<(Rc<Node>, u64)>>> = const { RefCell::new(Vec::new()) };
+    static UNDO: RefCell<Vec<Taken>> = const { RefCell::new(Vec::new()) };
 }
 
 /// `f()` with what it takes from counters given back after.

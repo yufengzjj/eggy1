@@ -375,9 +375,9 @@ fn start(s: &Start) {
     MEMO_HITS.with(|h| h.set(0));
 }
 
-/// The library `toy`: the sources `sym`, which every program opens, and `toy`.
 include!("registered.rs");
 
+/// The library `toy`: the sources `sym`, which every program opens, and `toy`.
 pub fn library() -> Library {
     let mut l = Library::new("toy");
     l.source("sym", include_str!("sym.tn"), "the toy host's element type");

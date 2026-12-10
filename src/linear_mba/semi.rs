@@ -14,7 +14,9 @@ use super::*;
 /// `+ x` makes them 0, 1, 2. Each source of forms runs where its switch in `on` (in the order
 /// of `mba.semi_switches`) is not 0; each split `bit_split` rebuilds takes one from `budget`.
 /// Regions of more than `max_leaves` leaves are left as they are.
-pub(super) fn semi_linear(t: &T, lv: &[T], w: &Ctx, lim: &SemiLims, sub: &Sub, on: &[u64; 9], max_leaves: u64, budget: &crate::counter::Counter) -> Option<T> {
+pub(super) fn semi_linear(t: &T, w: &Ctx, lim: &SemiLims, sub: &Sub, on: &[u64; 9], max_leaves: u64, budget: &crate::counter::Counter) -> Option<T> {
+    let region = region_leaves(t, w);
+    let lv: &[T] = &region;
     if lv.len() as u64 > looked(Part::SemiLeaves, max_leaves) {
         return None;
     }
@@ -50,9 +52,9 @@ pub(super) fn semi_linear(t: &T, lv: &[T], w: &Ctx, lim: &SemiLims, sub: &Sub, o
     let mut from = vec![(cands.len(), "semi_grouped")];
     let mut peels = Vec::new();
     let mut best: Option<((u64, u64), usize)> = None;
-    for i in 0..lv.len() {
+    for (i, &u) in used.iter().enumerate() {
         for a in [1i64, -1, 2, -2, 3, -3] {
-            let peeled = |j: u32, q: usize| base[j as usize * pts + q].wrapping_sub((a as u64).wrapping_mul(((q >> used[i] & 1) as u64) << j)) & m;
+            let peeled = |j: u32, q: usize| base[j as usize * pts + q].wrapping_sub((a as u64).wrapping_mul(((q >> u & 1) as u64) << j)) & m;
             let Some((e0, gs)) = groups_from(&peeled, full_lv.len(), w) else { continue };
             let gs = project(gs);
             let s = spread(&gs, w);
@@ -217,7 +219,9 @@ fn bit_split(groups: &[(Vec<u64>, u64)], lv: &[T], arith: bool, e0: u64, w: &Ctx
     let full = pts - 1;
     // Variants 0-2 give constant bits each constant pair; 3 and 4 leave the side that
     // does not decide such bits (`q` in `1 | q`) the table of the widest other bits.
-    let pick = |op: Op, a: usize, b: usize, v: usize| -> Option<(Vec<(u64, u64)>, Vec<(u64, u64)>)> {
+    // The bits of one side `P` or `Q`: each mask with its table.
+    type Side = Vec<(u64, u64)>;
+    let pick = |op: Op, a: usize, b: usize, v: usize| -> Option<(Side, Side)> {
         let mut split_all = Vec::new();
         for &(_, t) in &funcs {
             split_all.push(if t == 0 || t == all { None } else { Some(split(op, t, a, b)?) });
@@ -269,7 +273,7 @@ fn bit_split(groups: &[(Vec<u64>, u64)], lv: &[T], arith: bool, e0: u64, w: &Ctx
         tables.dedup();
         dep as u32 + tables.len() as u32
     };
-    let mut found: Vec<(u32, Op, usize, usize, Vec<(u64, u64)>, Vec<(u64, u64)>)> = Vec::new();
+    let mut found: Vec<(u32, Op, usize, usize, Side, Side)> = Vec::new();
     for code in 0..3usize.pow(n as u32) {
         let (mut a, mut b, mut c) = (0usize, 0usize, code);
         for i in 0..n {
@@ -576,7 +580,7 @@ pub(super) fn semi_split(groups: &[(Vec<u64>, u64)], lv: &[T], e0: u64, w: &Ctx,
         out.sort_by_key(|(_, mask)| mask.trailing_zeros());
         out
     };
-    let parts: Vec<(Vec<(Vec<u64>, u64)>, Vec<T>)> = sets.iter().map(|s| (restrict(s), s.iter().map(|&i| lv[i].clone()).collect())).collect();
+    let parts: Vec<(Vec<Group>, Vec<T>)> = sets.iter().map(|s| (restrict(s), s.iter().map(|&i| lv[i].clone()).collect())).collect();
     let free: Vec<Option<T>> = parts.iter().map(|(gs, sl)| semi_from_groups(gs, sl, 0, w, lim, limit)).collect();
     let mut best: Option<T> = None;
     let mut keep = |cand: T| {
@@ -606,12 +610,11 @@ pub(super) fn semi_split(groups: &[(Vec<u64>, u64)], lv: &[T], e0: u64, w: &Ctx,
                 }
             }
             let (gs, sl) = &parts[last];
-            if terms.len() == others.len() {
-                if let Some(t) = memo.entry((last, target)).or_insert_with(|| semi_from_groups(gs, sl, target, w, lim, limit)) {
+            if terms.len() == others.len()
+                && let Some(t) = memo.entry((last, target)).or_insert_with(|| semi_from_groups(gs, sl, target, w, lim, limit)) {
                     terms.push((1, t.clone()));
                     keep(build_sum(&terms, 0, w));
                 }
-            }
             let mut a = 0;
             loop {
                 if a == choice.len() {
@@ -708,7 +711,7 @@ pub(super) fn spread(groups: &[(Vec<u64>, u64)], w: &Ctx) -> (u64, u64) {
 
 /// `e(0)` and the bits of the semi-linear region `t` grouped by table, as
 /// `(table, mask)`; `None` if `t` is not semi-linear.
-fn bit_groups(t: &T, lv: &[T], w: &Ctx) -> Option<(u64, Vec<(Vec<u64>, u64)>)> {
+fn bit_groups(t: &T, lv: &[T], w: &Ctx) -> Option<(u64, Vec<Group>)> {
     let prog = Prog::new(t, lv, w);
     let pts = 1usize << lv.len();
     let vals: Vec<u64> = (0..w.w).flat_map(|j| prog.run_many(pts, |i, q| ((q >> i & 1) as u64) << j, w)).collect();
@@ -716,10 +719,10 @@ fn bit_groups(t: &T, lv: &[T], w: &Ctx) -> Option<(u64, Vec<(Vec<u64>, u64)>)> {
 }
 
 /// `bit_groups` from `at(j, q)`, the value with leaf `i` set to bit `j` of `q >> i & 1`.
-pub(super) fn groups_from(at: &dyn Fn(u32, usize) -> u64, n: usize, w: &Ctx) -> Option<(u64, Vec<(Vec<u64>, u64)>)> {
+pub(super) fn groups_from(at: &dyn Fn(u32, usize) -> u64, n: usize, w: &Ctx) -> Option<(u64, Vec<Group>)> {
     let m = w.mask;
     let e0 = at(0, 0);
-    let mut groups: Vec<(Vec<u64>, u64)> = Vec::new();
+    let mut groups: Vec<Group> = Vec::new();
     for j in 0..w.w {
         let rest = w.w - j;
         let rest_mask = if rest == 64 { u64::MAX } else { (1u64 << rest) - 1 };

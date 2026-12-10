@@ -304,8 +304,9 @@ impl Compiled {
         let _reading = Reading::of(text);
         let registered = lets.registered();
         let split;
-        let items = match registered.then(|| crate::host::registry::items_of_source(text)).flatten() {
-            Some(all) => all,
+        let source = registered.then(|| crate::host::registry::items_of_source(text)).flatten();
+        let items = match source {
+            Some(l) => &l.items[..],
             None => {
                 split = items_of(text)?;
                 &split[..]
@@ -317,6 +318,7 @@ impl Compiled {
             .map(|&(line, s)| match registered {
                 true if declared_only(s) => Ok(std::borrow::Cow::Borrowed(&[][..])),
                 true if let Some(t) = head(s).filter(|h| *h == "impl").and_then(|_| crate::host::registry::impl_tokens(&own, line, s)) => Ok(std::borrow::Cow::Borrowed(t)),
+                _ if let Some(t) = source.and_then(|l| l.at(s.as_ptr() as usize - text.as_ptr() as usize)) => Ok(std::borrow::Cow::Borrowed(t)),
                 _ => lex(s).map(std::borrow::Cow::Owned),
             })
             .collect();
@@ -382,11 +384,11 @@ impl Compiled {
             Some("crate") => return Err(NO_CRATE.into()),
             Some("def" | "extern") => return self.form(item, toks, defs, lets),
             Some("type") => {
-                let derived = crate::types::sums::item(item, defs, lets.registered())?;
+                let derived = crate::types::sums::item(item, toks, defs, lets.registered())?;
                 lets.impls.extend(derived);
                 return Ok(());
             }
-            Some("trait") => return crate::types::traits::trait_item(item, defs, lets.registered()),
+            Some("trait") => return crate::types::traits::trait_item(item, toks, defs, lets.registered()),
             Some("infix" | "prefix") => {
                 let lexed;
                 let toks = match toks {
@@ -416,7 +418,6 @@ impl Compiled {
             Some("impl") => return self.impl_item(item, toks, defs, lets),
             _ => {}
         }
-        let default = lets.in_library();
         let Some((name, val)) = top_assignment(item) else { return self.statement(item, toks, defs, lets) };
         let name = Sym::of(name);
         let f = super::names::defined(name).map_err(|e| format!("{}: {e}", shown(item)))?;
@@ -439,10 +440,7 @@ impl Compiled {
         if lets.top.has_value(name) && super::names::qualified(&name).is_none() {
             return Err(format!("{}: {name} is a local variable of the statements before; NAME = VALUE defines a global variable", shown(item)));
         }
-        let mut used = Vec::new();
-        let r = self.assign_top(f, item, val, default, &lets.top, defs, &mut used).map_err(|e| format!("{}: {e}", shown(item)));
-        lets.used.extend(used);
-        r
+        self.assign_top(f, item, val, defs, lets).map_err(|e| format!("{}: {e}", shown(item)))
     }
 
     /// `(impl ...)`: the implementation, its methods' definitions held in the program.
@@ -628,9 +626,9 @@ impl Compiled {
     }
 
     /// `name = val` as the top-level item `item`, `name` a full name: the definition of the variable
-    /// `name`, in place of an earlier one (`place`). `top`: the local variables the statements
-    /// before bound, and whether one gave a value.
-    pub(crate) fn assign_top(&mut self, name: Full, item: &str, val: &str, default: bool, top: &TopNames, defs: &Defs, used: &mut Vec<Sym>) -> Result<(), String> {
+    /// `name`, in place of an earlier one (`place`), the names it uses added to `lets.used`.
+    pub(crate) fn assign_top(&mut self, name: Full, item: &str, val: &str, defs: &Defs, lets: &mut Lets) -> Result<(), String> {
+        let (default, top, used) = (lets.in_library(), &lets.top, &mut lets.used);
         let new = !parsed_defines(name);
         if new {
             let short = name.name;
@@ -701,8 +699,7 @@ static PRELUDE: std::sync::LazyLock<Result<(Compiled, Defs), String>> = std::syn
         Ok::<_, String>(())
     })?;
     globals.space.own = super::names::none();
-    let mut p = Compiled::default();
-    p.defaults = passes.program.len();
+    let mut p = Compiled { defaults: passes.program.len(), ..Compiled::default() };
     (p.default_globals, p.default_defs) = (globals.vars.len(), passes.defs.len());
     (p.program, p.globals, p.defs, p.def_at, p.seqs) = (passes.program, globals, passes.defs, passes.def_at, passes.seqs);
     Ok((p, defs))
@@ -760,6 +757,67 @@ pub(crate) fn items_of(text: &str) -> Result<Vec<(usize, &str)>, String> {
         return Err(format!("line {start}: unclosed form: {}", shown(&text[from..to])));
     }
     Ok(items)
+}
+
+/// The items of a source text and their tokens, lexed once (`items_lexed`).
+#[derive(Default)]
+pub(crate) struct LexedItems<'s> {
+    /// What `items_of` gives.
+    pub(crate) items: Vec<(usize, &'s str)>,
+    /// The tokens of every item, each at its place in its item's text.
+    toks: Vec<Token<'s>>,
+    /// For each item, the place of its text in the source and of its tokens in `toks`.
+    spans: Vec<(usize, std::ops::Range<u32>)>,
+}
+
+impl<'s> LexedItems<'s> {
+    /// The items `items`, without tokens.
+    pub(crate) fn unlexed(items: Vec<(usize, &'s str)>) -> LexedItems<'s> {
+        LexedItems { items, toks: Vec::new(), spans: Vec::new() }
+    }
+
+    /// The tokens of the item whose text starts at `at` in the source.
+    pub(crate) fn at(&self, at: usize) -> Option<&[Token<'s>]> {
+        let k = self.spans.binary_search_by_key(&at, |s| s.0).ok()?;
+        let r = &self.spans[k].1;
+        Some(&self.toks[r.start as usize..r.end as usize])
+    }
+}
+
+/// `items_of(text)` and the tokens of each item, as `lex` gives them, from one lexing of the
+/// whole text; `None` where it does not lex or an item is unclosed.
+pub(crate) fn items_lexed(text: &str) -> Option<LexedItems<'_>> {
+    let mut toks = lex(text).ok()?;
+    let b = text.as_bytes();
+    let mut out = LexedItems { items: Vec::new(), toks: Vec::new(), spans: Vec::new() };
+    let (mut depth, mut first, mut line, mut counted) = (0i32, 0usize, 1usize, 0usize);
+    for k in 0..toks.len() {
+        match toks[k].tok {
+            Tok::Open => depth += 1,
+            Tok::Close => depth -= 1,
+            _ => {}
+        }
+        if depth > 0 {
+            continue;
+        }
+        // As `items_of`, an item ends with a line where no `|>` joins the next.
+        let end = toks[k].end as usize;
+        let next = toks.get(k + 1).map(|t| t.start as usize);
+        if next.is_some_and(|n| !b[end..n].contains(&b'\n') || text[n..].starts_with("|>")) || text[..end].ends_with("|>") {
+            continue;
+        }
+        let from = toks[first].start as usize;
+        line += super::lexer::newlines(&b[counted..from]);
+        counted = from;
+        out.items.push((line, &text[from..end]));
+        out.spans.push((from, first as u32..k as u32 + 1));
+        for t in &mut toks[first..=k] {
+            t.start -= from as u32;
+            t.end -= from as u32;
+        }
+        (first, depth) = (k + 1, 0);
+    }
+    (first == toks.len()).then_some(LexedItems { toks, ..out })
 }
 
 /// The item `item` (`items_of`) as messages and listings write it: each line without its
@@ -1289,6 +1347,10 @@ fn components(deps: &Lists) -> Lists {
         }
     }
     let n = deps.len();
+    // Where no node uses a later one, each is a component of its own, in the order of the nodes.
+    if (0..n).all(|v| deps.get(v).iter().all(|w| *w <= v)) {
+        return Lists { items: (0..n).collect(), starts: (0..=n).collect() };
+    }
     let comps = Lists::with_capacity(n, n);
     let mut t = Tarjan { deps, index: vec![None; n], low: vec![0; n], on: vec![false; n], stack: Vec::with_capacity(n), next: 0, comp: vec![0; n], comps };
     for v in 0..n {

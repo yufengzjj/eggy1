@@ -1494,7 +1494,7 @@ impl<'t> Reader<'t> {
         if self.type_sym("<") {
             out.iter_mut().for_each(|o| o.push('<'));
             loop {
-                self.rust_path_into(out.as_mut().map(|o| &mut **o))?;
+                self.rust_path_into(out.as_deref_mut())?;
                 if self.type_sym(",") {
                     out.iter_mut().for_each(|o| o.push(','));
                     continue;
@@ -1601,7 +1601,7 @@ impl<'t> Reader<'t> {
                     None
                 }
                 true => {
-                    let (at, rest) = (self.at, self.rest.clone());
+                    let (at, rest) = (self.at, self.rest);
                     if let Ok((ty, _)) = self.ty(Some(&mut TypeCx { vars: None, this: None, recursive: false }), "a type after :")
                         && (!matches!(ty, Ty::Fn(..)) || ty.is_function())
                     {
@@ -1787,7 +1787,7 @@ mod tests {
             Pipe::App(Fun::Builtin(b), _) if crate::types::sums::cases(b).is_some() => leaf("case"),
             Pipe::App(Fun::Builtin(b), args) => applied(&b.sig.full(), args),
             Pipe::App(Fun::Def(c), args) => applied(&c.def.full().to_string(), args),
-            Pipe::Seq(ps) => steps(seq_shapes(&ps[..]).into_iter()),
+            Pipe::Seq(ps) => steps(seq_shapes(&ps[..])),
             Pipe::Bind(s, rhs, _) => Shape::Assign(slot(s), Box::new(built(rhs))),
             Pipe::FnValue(q) => built(q),
             Pipe::Choice(c) => c.shown().map_or_else(|| leaf("?"), built),

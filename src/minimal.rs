@@ -88,9 +88,7 @@ fn none_smaller_low(t: &Term, bits: u32, lim: &MinimalLims) -> bool {
     }
     let mut seen: crate::eval::FastSet<[u8; LANES_CAP]> = Default::default();
     let mut levels: Vec<Vec<[u8; LANES_CAP]>> = vec![Vec::new(), Vec::new()];
-    for v in 0..names.len() {
-        levels[1].push(std::array::from_fn(|i| points[i][v] as u8));
-    }
+    levels[1].extend((0..names.len()).map(|v| std::array::from_fn(|i| points[i][v] as u8)));
     for c in 0..=m {
         levels[1].push([c; LANES_CAP]);
     }

@@ -1603,7 +1603,7 @@ fn arg<'a>(cx: &mut Infer<'a>, t: &Ty, a: &'a Pipe, previous: &Ty, owner: Owner<
     cx.junction(Rule::Arg, &gives, t, t, at, Allow::Any, None, move |cx, f, g, w| {
         Some(match a {
             a if f == Fault::Default => opt_needed(cx, &super::ast::stage(a), g),
-            Pipe::Var(Slot::Local(n, Holds::Value)) if cx.names[base..base + cx.span].iter().any(|m| *n == *m) => format!("{}; parameter {n} is {}", owner.show(cx), cx.zonk(g)),
+            Pipe::Var(Slot::Local(n, Holds::Value)) if cx.names[base..base + cx.span].contains(n) => format!("{}; parameter {n} is {}", owner.show(cx), cx.zonk(g)),
             a if noun(cx, w) => value_error(cx, f, g, w, a, &owner.show(cx)),
             _ if let Some(m) = mapped(cx, a, g, w) => m,
             Pipe::Var(Slot::Param(i, ..)) => format!("{}; parameter {} is {}", owner.show(cx), cx.names[base + *i], cx.zonk(g)),
@@ -1710,7 +1710,7 @@ pub(crate) fn check_defs(group: &[DefCheck]) -> Result<Vec<DefTypes>, String> {
         }
         let before = d.result.is_some();
         cx.site(Kind::Result, None, || d.what.to_string());
-        let (body, start) = (d.body, d.lead.is_none().then(|| "(the body starts with no previous output)"));
+        let (body, start) = (d.body, d.lead.is_none().then_some("(the body starts with no previous output)"));
         cx.junction(Rule::Arg, &gives[k], result, result, At::Out(k), Allow::Any, None, move |cx, _, g, r| match before {
             true => Some(format!("the body gives {}{}, where its definition before gives {}", cx.zonk(g), unfed(cx, body, g, start), cx.zonk(r))),
             false => Some(format!("the body gives {}{}, where its calls in the functions it calls each other with take {}", cx.zonk(g), unfed(cx, body, g, start), cx.zonk(r))),

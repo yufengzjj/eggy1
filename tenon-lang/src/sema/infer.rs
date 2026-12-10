@@ -59,7 +59,7 @@ impl<'a> Elab<'a> {
     /// its type from the check of the body.
     pub(crate) fn step_param(&mut self, n: crate::sym::Sym) -> Result<(), String> {
         match self.param(n).and_then(|i| self.params[i].ty.clone()) {
-            Some(t) if matches!(t, Ty::Fn(..)) => {
+            Some(Ty::Fn(..)) => {
                 self.count_param(n);
                 Ok(())
             }
@@ -1659,7 +1659,7 @@ impl<'a> Infer<'a> {
                 }
             }
         };
-        let param = self.params.iter().position(|t| holds(t)).map(|i| &self.names[i]);
+        let param = self.params.iter().position(holds).map(|i| &self.names[i]);
         let what = param.map_or_else(|| "a value".to_string(), |n| format!("parameter {n}"));
         let write = param.map_or_else(|| "write the type".to_string(), |n| format!("write {n}:TYPE"));
         format!("{what} goes where {}; the types written do not tell which it is: {write}", by.join(" and where "))

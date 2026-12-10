@@ -518,11 +518,10 @@ fn wide_blocks_uncached(t: &T, lv: Vec<T>, w: &Ctx, lim: &BlockLims) -> Option<T
             let mut f = vec![0u64; (1usize << k).div_ceil(64)];
             block_functions(0, &mut f, k, &own[e], c, w, &mut { steps }, limit.saturating_sub(seen.len()), &mut fs);
             for f in fs {
-                if seen.insert((c, f.clone())) {
-                    if let Some(b) = wide_bool_expr(&f, k, dec) {
+                if seen.insert((c, f.clone()))
+                    && let Some(b) = wide_bool_expr(&f, k, dec) {
                         found.push((b_size(&b, vars, &leaf_size), c, f, b));
                     }
-                }
             }
         }
         found.sort_by_key(|x| x.0);
@@ -623,8 +622,8 @@ pub(super) fn factored_sum(terms: &[(u64, T)], konst: u64, w: &Ctx) -> T {
     // `c·t + c` is `-c·~t` before grouping, as in `build_sum`.
     let mut terms = terms.to_vec();
     let mut konst = konst;
-    if konst != 0 && (konst != 1 || terms.len() > 1) {
-        if let Some(e) = terms.iter_mut().find(|(c, _)| *c == konst) {
+    if konst != 0 && (konst != 1 || terms.len() > 1)
+        && let Some(e) = terms.iter_mut().find(|(c, _)| *c == konst) {
             let not = match &e.1 {
                 T::Op(Op::Not, a) => a[0].clone(),
                 t => T::Op(Op::Not, vec![t.clone()]),
@@ -632,7 +631,6 @@ pub(super) fn factored_sum(terms: &[(u64, T)], konst: u64, w: &Ctx) -> T {
             *e = (konst.wrapping_neg() & w.mask, not);
             konst = 0;
         }
-    }
     let pos = |c: u64| if w.signed(c) < 0 { c.wrapping_neg() & w.mask } else { c };
     let mut outer: Vec<(u64, T)> = Vec::new();
     let mut done = vec![false; terms.len()];
@@ -720,7 +718,7 @@ fn block_functions(q: usize, f: &mut Vec<u64>, k: usize, target: &[Option<u64>],
     while p != 0 {
         p = (p - 1) & q;
         let v = (f[p >> 6] >> (p & 63) & 1) as i64;
-        rest += if (q.count_ones() - p.count_ones()) % 2 == 0 { v } else { -v };
+        rest += if (q.count_ones() - p.count_ones()).is_multiple_of(2) { v } else { -v };
     }
     let ok = |v: u64| target[q].is_none_or(|t| c.wrapping_mul(v.wrapping_add(rest as u64)) & w.mask == t);
     let ok = [ok(0), ok(1)];
@@ -755,8 +753,9 @@ fn wide_bool_cost(f: &[u64], k: usize, dec: Dec) -> Option<(usize, B)> {
             _ => None,
         };
     }
+    type Cache = crate::eval::FastMap<(Vec<u64>, usize, Dec), Option<(usize, B)>>;
     thread_local! {
-        static CACHE: std::cell::RefCell<crate::eval::FastMap<(Vec<u64>, usize, Dec), Option<(usize, B)>>> = Default::default();
+        static CACHE: std::cell::RefCell<Cache> = Default::default();
     }
     if let Some(r) = CACHE.with(|c| c.borrow().get(&(f.to_vec(), k, dec)).cloned()) {
         return r;
@@ -936,11 +935,13 @@ fn clustered_in(t: &T, w: &Ctx, most: usize, sub: &Sub) -> Option<T> {
     Some(if size(&flat) <= size(&whole) { flat } else { whole }).filter(|r| size(r) < size(t))
 }
 
+pub(super) type LeafGroup = (Vec<u64>, Vec<(u64, T)>);
+
 /// The terms of a region grouped by the leaves they use, a group whose leaves are a subset
 /// of another's (of at most `most` leaves, `max_leaves`) joining the smallest such; each
 /// group with the hashes of its leaves, fewest leaves first.
-pub(super) fn leaf_groups(terms: Vec<(u64, T)>, w: &Ctx, most: usize) -> Vec<(Vec<u64>, Vec<(u64, T)>)> {
-    let mut groups: Vec<(Vec<u64>, Vec<(u64, T)>)> = Vec::new();
+pub(super) fn leaf_groups(terms: Vec<(u64, T)>, w: &Ctx, most: usize) -> Vec<LeafGroup> {
+    let mut groups: Vec<LeafGroup> = Vec::new();
     for (c, x) in terms {
         let mut lv = Vec::new();
         leaves(&x, w, &mut lv);
