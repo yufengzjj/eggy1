@@ -378,11 +378,12 @@ impl Space {
     pub fn resolve_type(&self, w: Sym) -> Result<Option<Full>, String> {
         let having = |n: Sym| self.types.get(&n).map_or(&[][..], Vec::as_slice);
         let Some((m, n)) = split_sym(w) else {
-            let found: Vec<Full> = self.visible().filter(|m| having(w).contains(m)).map(|m| Full::new(m, w)).collect();
-            return match found[..] {
-                [] => Ok(None),
-                [f] => Ok(Some(f)),
-                _ => Err(ambiguous(w, &found)),
+            let has = having(w);
+            let mut found = self.visible().filter(|m| has.contains(m));
+            return match (found.next(), found.next()) {
+                (None, _) => Ok(None),
+                (Some(m), None) => Ok(Some(Full::new(m, w))),
+                _ => Err(ambiguous(w, &self.visible().filter(|m| has.contains(m)).map(|m| Full::new(m, w)).collect::<Vec<_>>())),
             };
         };
         if !self.is_loaded(m) && m != self.own {

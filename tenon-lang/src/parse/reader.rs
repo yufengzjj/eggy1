@@ -213,21 +213,21 @@ pub(crate) fn trait_item_static(toks: &[Token<'static>], src: &'static str) -> R
 
 fn trait_of(mut r: Reader<'_>) -> Result<TraitDecl, String> {
     let bad = |r: &Reader| format!("expected (trait [@ATTR] (NAME a) (METHOD PARAM:TYPE ...) RESULT ...), found {}", r.found());
-    if r.next().as_deref() != Some(&Tok::Open) || !matches!(r.next().as_deref(), Some(Tok::Name(n)) if *n == "trait") {
+    if !matches!(r.next().as_deref(), Some(Tok::Open)) || !matches!(r.next().as_deref(), Some(Tok::Name(n)) if *n == "trait") {
         return Err(bad(&r));
     }
     let (attrs, rust) = r.attrs()?;
-    if r.next().as_deref() != Some(&Tok::Open) {
+    if !matches!(r.next().as_deref(), Some(Tok::Open)) {
         return Err(bad(&r));
     }
     let name = r.name_sym("a trait name after (trait (")?;
     let mut params = Vec::new();
-    while r.peek() != Some(&Tok::Close) {
+    while !matches!(r.peek(), Some(Tok::Close)) {
         params.push(r.name_sym(|| format!("a letter or ) in (trait ({name} ...)"))?);
     }
     r.bump();
     let mut methods = Vec::new();
-    while r.peek() != Some(&Tok::Close) {
+    while !matches!(r.peek(), Some(Tok::Close)) {
         let (mut attrs, method_rust) = r.attrs()?;
         let (mut name, params, param_attrs) = r.signature("(trait")?;
         if let Some(i) = attrs.iter().position(|a| *a == "prefix") {
@@ -264,15 +264,15 @@ pub(crate) fn impl_head_static(toks: &[Token<'static>], src: &'static str) -> Re
 
 fn impl_head_of(mut r: Reader<'_>) -> Result<(Vec<Sym>, Sym, Sym), String> {
     let bad = |r: &Reader| format!("expected (impl (TRAIT TYPE) (def ...) ...), found {}", r.found());
-    if r.next().as_deref() != Some(&Tok::Open) || !matches!(r.next().as_deref(), Some(Tok::Name(n)) if *n == "impl") {
+    if !matches!(r.next().as_deref(), Some(Tok::Open)) || !matches!(r.next().as_deref(), Some(Tok::Name(n)) if *n == "impl") {
         return Err(bad(&r));
     }
     let mut attrs = Vec::new();
-    while r.peek() == Some(&Tok::At) {
+    while matches!(r.peek(), Some(Tok::At)) {
         r.bump();
         attrs.push(r.name_sym("an attribute after @")?);
     }
-    if r.next().as_deref() != Some(&Tok::Open) {
+    if !matches!(r.next().as_deref(), Some(Tok::Open)) {
         return Err(bad(&r));
     }
     let name = r.name_sym("a trait name after (impl (")?;
@@ -322,7 +322,7 @@ pub(crate) fn foreign_item_static(toks: &[Token<'static>], src: &'static str) ->
 
 fn foreign_of(mut r: Reader<'_>) -> Result<ForeignItem, String> {
     let bad = |r: &Reader| format!("expected (foreign [@ATTR ...] NAME CARRIER) or (foreign [@ATTR ...] (NAME PARAM ...) CARRIER), found {}", r.found());
-    if r.next().as_deref() != Some(&Tok::Open) || !matches!(r.next().as_deref(), Some(Tok::Name(n)) if *n == "foreign") {
+    if !matches!(r.next().as_deref(), Some(Tok::Open)) || !matches!(r.next().as_deref(), Some(Tok::Name(n)) if *n == "foreign") {
         return Err(bad(&r));
     }
     let (attrs, path) = r.attrs()?;
@@ -331,7 +331,7 @@ fn foreign_of(mut r: Reader<'_>) -> Result<ForeignItem, String> {
             r.bump();
             let name = r.name_sym("a type name after (foreign (")?;
             let mut params = Vec::new();
-            while r.peek() != Some(&Tok::Close) {
+            while !matches!(r.peek(), Some(Tok::Close)) {
                 params.push(r.name_sym(|| format!("a type parameter or ) in (foreign ({name} ...)"))?);
             }
             r.bump();
@@ -392,7 +392,7 @@ pub(crate) fn fixity_item(toks: &[Token<'_>]) -> Result<(super::names::Fixity, V
         syms.push(sym);
         r.bump();
     }
-    if syms.is_empty() || r.peek() != Some(&Tok::Close) {
+    if syms.is_empty() || !matches!(r.peek(), Some(Tok::Close)) {
         return Err(bad(&r));
     }
     r.bump();
@@ -421,7 +421,7 @@ pub(crate) enum Literals {
 pub(crate) fn literal_item(toks: &[Token<'_>], item: &str) -> Result<LiteralItem, String> {
     let shape = "(literal integer TYPE), (literal integer SUFFIX MODULE.FN), (literal float TYPE), (literal float SUFFIX MODULE.FN) or (literal string TYPE MODULE.FN)";
     let names: Option<Vec<&str>> = match toks {
-        [first, inner @ .., last] if first.tok == Tok::Open && last.tok == Tok::Close => inner
+        [first, inner @ .., last] if matches!(first.tok, Tok::Open) && matches!(last.tok, Tok::Close) => inner
             .iter()
             .map(|t| match t.tok {
                 Tok::Name(n) => Some(n),
@@ -456,7 +456,7 @@ pub(crate) fn literal_item(toks: &[Token<'_>], item: &str) -> Result<LiteralItem
 pub(crate) fn after_attrs(toks: &[Token<'_>], at: usize) -> usize {
     let mut r = Reader::new(toks, "");
     r.at = at;
-    while r.peek() == Some(&Tok::At) {
+    while matches!(r.peek(), Some(Tok::At)) {
         r.bump();
         if let Some(Tok::Name(n)) = r.next().as_deref()
             && *n == "rust"
@@ -478,7 +478,7 @@ pub(crate) fn rust_item_static(toks: &[Token<'static>], src: &'static str) -> Re
 }
 
 fn rust_of(mut r: Reader<'_>) -> Result<Sym, String> {
-    if r.next().as_deref() != Some(&Tok::Open) || !matches!(r.next().as_deref(), Some(Tok::Name(n)) if *n == "rust") {
+    if !matches!(r.next().as_deref(), Some(Tok::Open)) || !matches!(r.next().as_deref(), Some(Tok::Name(n)) if *n == "rust") {
         return Err(format!("expected (rust PATH), found {}", r.found()));
     }
     let path = r.rust_path()?;
@@ -491,7 +491,7 @@ fn rust_of(mut r: Reader<'_>) -> Result<Sym, String> {
 pub(crate) fn crate_item(toks: &[Token<'_>], src: &str) -> Result<CrateItem, String> {
     let mut r = Reader::new(toks, src);
     let shape = "(crate \"NAME\" \"VERSION\") or (crate \"NAME\" @path \"DIR\" [\"VERSION\"])";
-    if r.next().as_deref() != Some(&Tok::Open) || !matches!(r.next().as_deref(), Some(Tok::Name(n)) if *n == "crate") {
+    if !matches!(r.next().as_deref(), Some(Tok::Open)) || !matches!(r.next().as_deref(), Some(Tok::Name(n)) if *n == "crate") {
         return Err(format!("expected {shape}, found {}", r.found()));
     }
     let text = |r: &mut Reader<'_>| match r.next().as_deref() {
@@ -523,7 +523,7 @@ pub(crate) fn crate_item(toks: &[Token<'_>], src: &str) -> Result<CrateItem, Str
     if version.is_none() && path.is_none() {
         return Err(format!("expected {shape}: (crate \"{name}\") needs a version or @path"));
     }
-    if r.next().as_deref() != Some(&Tok::Close) {
+    if !matches!(r.next().as_deref(), Some(Tok::Close)) {
         return Err(format!("expected {shape}, found {}", r.found()));
     }
     r.end()?;
@@ -553,11 +553,11 @@ pub(crate) fn head_at(toks: &[Token<'_>], item: &str) -> Option<(Head, usize)> {
 pub(crate) fn type_item<'t>(toks: &'t [Token<'t>], src: &'t str) -> Result<TypeItem<'t>, String> {
     let mut r = Reader::new(toks, src);
     let bad = |r: &Reader| format!("expected (type NAME <...>) or (type (NAME PARAM ...) <...>), found {}", r.found());
-    if r.next().as_deref() != Some(&Tok::Open) || !matches!(r.next().as_deref(), Some(Tok::Name(n)) if *n == "type") {
+    if !matches!(r.next().as_deref(), Some(Tok::Open)) || !matches!(r.next().as_deref(), Some(Tok::Name(n)) if *n == "type") {
         return Err(bad(&r));
     }
     let (mut derives, mut postfix, mut default) = (Vec::new(), false, None);
-    while r.peek() == Some(&Tok::At) {
+    while matches!(r.peek(), Some(Tok::At)) {
         r.bump();
         match r.name_sym("an attribute after @")?.as_str() {
             "derive" => derives.push(r.name_sym("a trait after @derive")?),
@@ -573,7 +573,7 @@ pub(crate) fn type_item<'t>(toks: &'t [Token<'t>], src: &'t str) -> Result<TypeI
             r.bump();
             let name = r.name_sym("a type name after (type (")?;
             let mut params = Vec::new();
-            while r.peek() != Some(&Tok::Close) {
+            while !matches!(r.peek(), Some(Tok::Close)) {
                 params.push(r.name_sym(|| format!("a type parameter or ) in (type ({name} ...)"))?);
             }
             r.bump();
@@ -803,7 +803,7 @@ impl<'t> Reader<'t> {
 
     fn pipeline(&mut self) -> Result<Pipeline<'t>, String> {
         let mut stages = vec![self.stage()?];
-        while self.peek() == Some(&Tok::Pipe) {
+        while matches!(self.peek(), Some(Tok::Pipe)) {
             self.bump();
             stages.push(self.stage()?);
         }
@@ -864,7 +864,7 @@ impl<'t> Reader<'t> {
             return Ok(Syn { node: Node::Assign(Lhs::Names(names), Box::new(rhs)), at, start, end: self.end_pos() as u32 });
         }
         let e = self.ops()?;
-        if self.peek() != Some(&Tok::Assign) {
+        if !matches!(self.peek(), Some(Tok::Assign)) {
             return Ok(e);
         }
         let lhs = match &e.node {
@@ -890,7 +890,7 @@ impl<'t> Reader<'t> {
     }
 
     fn typed_names_at(&mut self) -> Option<Vec<(Sym, Option<TypeToks<'t>>)>> {
-        if self.peek() != Some(&Tok::Open) {
+        if !matches!(self.peek(), Some(Tok::Open)) {
             return None;
         }
         self.bump();
@@ -918,7 +918,7 @@ impl<'t> Reader<'t> {
             }
         }
         self.bump();
-        (names.len() >= 2 && names.iter().any(|(_, t)| t.is_some()) && self.peek() == Some(&Tok::Assign)).then_some(names)
+        (names.len() >= 2 && names.iter().any(|(_, t)| t.is_some()) && matches!(self.peek(), Some(Tok::Assign))).then_some(names)
     }
 
     /// The names of `(a, b, ...) = ...`.
@@ -1009,11 +1009,11 @@ impl<'t> Reader<'t> {
         let node = match self.peek() {
             Some(Tok::Comma) => {
                 let mut ps = vec![first];
-                while self.peek() == Some(&Tok::Comma) {
+                while matches!(self.peek(), Some(Tok::Comma)) {
                     self.bump();
                     ps.push(self.pipeline()?);
                 }
-                if self.peek() != Some(&Tok::Close) {
+                if !matches!(self.peek(), Some(Tok::Close)) {
                     return Err(format!("expected , or ) in a tuple, found {}", self.found()));
                 }
                 Node::Tuple(ps)
@@ -1112,10 +1112,10 @@ impl<'t> Reader<'t> {
                 None => Ok((word(cx, w)?, false)),
             };
         }
-        if self.peek() == Some(&Tok::OpenList) {
+        if matches!(self.peek(), Some(Tok::OpenList)) {
             self.bump();
             let (e, _) = self.ty(cx.as_deref_mut(), "a type after :")?;
-            if self.peek() != Some(&Tok::CloseList) {
+            if !matches!(self.peek(), Some(Tok::CloseList)) {
                 return Err(self.bad(cx.is_some(), "] after a list type"));
             }
             self.bump();
@@ -1124,7 +1124,7 @@ impl<'t> Reader<'t> {
         if self.type_sym("<") {
             return Ok((self.sum(cx, start)?, false));
         }
-        if self.peek() == Some(&Tok::Open) {
+        if matches!(self.peek(), Some(Tok::Open)) {
             self.bump();
             return self.type_paren(cx, start);
         }
@@ -1141,7 +1141,7 @@ impl<'t> Reader<'t> {
         while self.type_sym(",") {
             ts.push(self.ty(cx.as_deref_mut(), "a type after :")?.0);
         }
-        if self.peek() != Some(&Tok::Close) {
+        if !matches!(self.peek(), Some(Tok::Close)) {
             return Err(self.bad(cx.is_some(), ") after a tuple type"));
         }
         self.bump();
@@ -1186,7 +1186,7 @@ impl<'t> Reader<'t> {
         while !matches!(self.peek(), Some(Tok::Close) | None) {
             args.push(self.postfix(cx.as_deref_mut(), "a type argument")?.0);
         }
-        if self.peek() != Some(&Tok::Close) {
+        if !matches!(self.peek(), Some(Tok::Close)) {
             return Err(self.bad(cx.is_some(), ") after a tuple type"));
         }
         self.bump();
@@ -1322,12 +1322,12 @@ impl<'t> Reader<'t> {
     /// symbol where it is one.
     fn extern_item(&mut self) -> Result<Extern, String> {
         let bad = |r: &Self| format!("expected (extern [@ATTR ...] (NAME PARAM:TYPE ... LAST:TYPE) RESULT), found {}", r.found());
-        if self.next().as_deref() != Some(&Tok::Open) || !matches!(self.next().as_deref(), Some(Tok::Name(n)) if *n == "extern") {
+        if !matches!(self.next().as_deref(), Some(Tok::Open)) || !matches!(self.next().as_deref(), Some(Tok::Name(n)) if *n == "extern") {
             self.at = self.at.saturating_sub(1);
             return Err(bad(self));
         }
         let (mut attrs, path) = self.attrs()?;
-        if self.peek() != Some(&Tok::Open) {
+        if !matches!(self.peek(), Some(Tok::Open)) {
             return Err(bad(self));
         }
         let (mut name, params, param_attrs) = self.signature("(extern")?;
@@ -1378,11 +1378,15 @@ impl<'t> Reader<'t> {
         let (mut attrs, mut path) = (Vec::with_capacity(2), None);
         while matches!(self.peek(), Some(Tok::At)) {
             self.bump();
-            match self.name_sym("an attribute after @")? {
-                a if a == "rust" && path.is_some() => return Err("@rust is written once".into()),
-                a if a == "rust" => path = Some(self.rust_path()?),
-                a => attrs.push(a),
+            if matches!(self.peek(), Some(Tok::Name("rust"))) {
+                if path.is_some() {
+                    return Err("@rust is written once".into());
+                }
+                self.bump();
+                path = Some(self.rust_path()?);
+                continue;
             }
+            attrs.push(self.name_sym("an attribute after @")?);
         }
         Ok((attrs, path))
     }
@@ -1434,8 +1438,8 @@ impl<'t> Reader<'t> {
         self.expect(Tok::Open, || format!("( of a signature after {after}"))?;
         let name = self.defined_name_sym(|| format!("a name after {after} ("))?;
         let (mut params, mut attrs) = (Vec::with_capacity(4), Vec::new());
-        while self.peek() != Some(&Tok::Close) {
-            while self.peek() == Some(&Tok::At) {
+        while !matches!(self.peek(), Some(Tok::Close)) {
+            while matches!(self.peek(), Some(Tok::At)) {
                 self.bump();
                 attrs.push((params.len(), self.name_sym("an attribute after @")?));
             }
@@ -1469,7 +1473,7 @@ impl<'t> Reader<'t> {
         let mut role = None;
         let mut kind = DefKind::Run;
         let mut prefix = false;
-        while self.peek() == Some(&Tok::At) {
+        while matches!(self.peek(), Some(Tok::At)) {
             self.bump();
             let a: &'t str = match self.next().as_deref() {
                 Some(Tok::Name(a)) => a,
@@ -1510,7 +1514,7 @@ impl<'t> Reader<'t> {
         if prefix {
             name = prefixed_sym(name, "def")?;
         }
-        while self.peek() != Some(&Tok::Close) {
+        while !matches!(self.peek(), Some(Tok::Close)) {
             let n = self.name_sym(|| format!("a parameter name or ) in (def ({} ...)", lexer::written_name(&name)))?;
             let ty = match self.type_sym(":") {
                 false => None,

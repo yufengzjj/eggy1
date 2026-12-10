@@ -280,7 +280,14 @@ impl Elem {
     }
 
     pub fn named(w: &str) -> Option<Elem> {
-        foreign_types().iter().position(|t| t.name == w).map(|i| Elem(i as u8))
+        static NAMED: LazyLock<crate::hash::FastMap<&'static str, Elem>> = LazyLock::new(|| {
+            let mut by_name = crate::hash::FastMap::default();
+            for (i, t) in foreign_types().iter().enumerate() {
+                by_name.entry(t.name.as_str()).or_insert(Elem(i as u8));
+            }
+            by_name
+        });
+        NAMED.get(w).copied()
     }
 }
 

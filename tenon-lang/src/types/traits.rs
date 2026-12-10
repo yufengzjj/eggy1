@@ -957,6 +957,7 @@ fn matches(head: &Ty, ty: &Ty, got: &mut Vec<Option<Ty>>) -> bool {
 fn overlaps(a: &Ty, b: &Ty) -> bool {
     match (a, b) {
         (Ty::Foreign(e, _), Ty::Foreign(f, _)) if e != f => false,
+        (Ty::Foreign(..), Ty::Sum(_) | Ty::Rec(_)) | (Ty::Sum(_) | Ty::Rec(_), Ty::Foreign(..)) => false,
         _ => crate::sema::flow::unifiable(a, b),
     }
 }
@@ -1312,6 +1313,11 @@ pub(crate) fn starts_extern(toks: &[Token<'_>]) -> bool {
 
 /// The tokens of the items `inner_items` finds in the item lexed as `toks`.
 pub(crate) fn inner_tokens<'a, 's>(toks: &'a [Token<'s>], skip: usize) -> Vec<&'a [Token<'s>]> {
+    inner_token_ranges(toks, skip).into_iter().map(|r| &toks[r]).collect()
+}
+
+/// The places in `toks` of `inner_tokens`.
+pub(crate) fn inner_token_ranges(toks: &[Token<'_>], skip: usize) -> Vec<std::ops::Range<usize>> {
     let (mut out, mut depth, mut start, mut seen) = (Vec::new(), 0i32, 0, 0);
     for (i, t) in toks.iter().enumerate() {
         match t.tok {
@@ -1326,7 +1332,7 @@ pub(crate) fn inner_tokens<'a, 's>(toks: &'a [Token<'s>], skip: usize) -> Vec<&'
                 if depth == 1 {
                     seen += 1;
                     if seen > skip {
-                        out.push(&toks[start..=i]);
+                        out.push(start..i + 1);
                     }
                 }
             }
@@ -1347,18 +1353,25 @@ pub(crate) struct Read {
 /// held from the place `slot` of the program; `registered` where the source may write
 /// `extern` methods; the names of the functions its methods use are added to `used`.
 pub(crate) fn impl_item(item: &str, toks: Option<&[Token<'_>]>, defs: &crate::sema::defs::Defs, slot: usize, registered: bool, used: &mut Vec<Sym>) -> Result<Read, String> {
-    let head_part = impl_head_part(item);
-    // Where a string in the head could set its parentheses apart from the text's, the parts are lexed apart.
-    let toks = toks.filter(|_| !head_part.contains('"'));
-    let lexed;
-    let head_toks = match toks {
-        Some(t) => t,
+    // What `install` read of an item of a registered source: its head and parts as read here.
+    let installed = toks.filter(|_| registered).and_then(|t| crate::host::registry::impl_read(t, item));
+    let (toks, (attrs, tname, head_text)) = match installed {
+        Some((r, _)) => (Some(&r.toks[..]), (r.attrs.clone(), r.tr, r.head)),
         None => {
-            lexed = crate::parse::lexer::lex(head_part)?;
-            &lexed[..]
+            let head_part = impl_head_part(item);
+            // Where a string in the head could set its parentheses apart from the text's, the parts are lexed apart.
+            let toks = toks.filter(|_| !head_part.contains('"'));
+            let lexed;
+            let head_toks = match toks {
+                Some(t) => t,
+                None => {
+                    lexed = crate::parse::lexer::lex(head_part)?;
+                    &lexed[..]
+                }
+            };
+            (toks, crate::parse::reader::impl_head(head_toks, if toks.is_some() { item } else { head_part })?)
         }
     };
-    let (attrs, tname, head_text) = crate::parse::reader::impl_head(head_toks, if toks.is_some() { item } else { head_part })?;
     let own = crate::parse::names::own();
     let tr = match lookup(tname)? {
         Some(t) => t,
@@ -1401,13 +1414,16 @@ pub(crate) fn impl_item(item: &str, toks: Option<&[Token<'_>]>, defs: &crate::se
     let mut written: Vec<Option<(usize, std::borrow::Cow<[Token<'_>]>, Option<&crate::parse::reader::Extern>)>> = vec![None; tr.methods.len()];
     let texts = std::cell::OnceCell::new();
     let text = |j: usize| texts.get_or_init(|| inner_items(item, 1))[j];
-    let parts = toks.map(|t| inner_tokens(t, 1));
+    let parts = match installed {
+        Some((r, _)) => Some(r.parts.iter().map(|p| &r.toks[p.clone()]).collect()),
+        None => toks.map(|t| inner_tokens(t, 1)),
+    };
     let spaced = toks.is_none_or(spaced_tokens);
     let is_extern = |j: usize, stoks: &[Token<'_>]| match parts.is_some() && !spaced {
         true => starts_extern(stoks),
         false => text(j).starts_with("(extern"),
     };
-    let mut read = toks.filter(|_| registered && parts.is_some()).and_then(crate::host::registry::impl_externs).map(|r| r.iter());
+    let mut read = installed.map(|(r, _)| r.externs.iter());
     let count = parts.as_ref().map_or_else(|| texts.get_or_init(|| inner_items(item, 1)).len(), Vec::len);
     for j in 0..count {
         let stoks = match &parts {
@@ -1418,7 +1434,7 @@ pub(crate) fn impl_item(item: &str, toks: Option<&[Token<'_>]>, defs: &crate::se
         let (method, prefix) = match stoks.get(1).map(|t| &t.tok) {
             Some(Tok::Name(k)) if *k == "def" || *k == "extern" => {
                 let i = crate::parse::reader::after_attrs(&stoks, 2);
-                let prefix = stoks[2..i].windows(2).any(|w| w[0].tok == Tok::At && matches!(&w[1].tok, Tok::Name(a) if *a == "prefix"));
+                let prefix = stoks[2..i].windows(2).any(|w| matches!(w[0].tok, Tok::At) && matches!(&w[1].tok, Tok::Name(a) if *a == "prefix"));
                 match (stoks.get(i).map(|t| &t.tok), stoks.get(i + 1).map(|t| &t.tok)) {
                     (Some(Tok::Open), Some(Tok::Name(n))) => (*n, false),
                     (Some(Tok::Open), Some(Tok::Sym(n, _))) => (*n, prefix),
@@ -1448,7 +1464,7 @@ pub(crate) fn impl_item(item: &str, toks: Option<&[Token<'_>]>, defs: &crate::se
         };
         written[k] = Some((j, stoks, e));
     }
-    if let Some(lazy) = lazy_methods(registered, toks, item, &written, head_text, own) {
+    if let Some(lazy) = installed.and_then(|i| lazy_methods(i, &written, head_text, own)) {
         let imp = Arc::new(ImplDef { tr, module: own, head, letters, methods: OnceLock::new(), lazy: Some(Box::new(lazy)), item: crate::parse::source::written(item), seq, context: WhereCell::default(), derived: false, marked, structural: OnceLock::new(), _count: crate::interp::live::Counted::new(crate::interp::live::Kind::ImplDef) });
         LAZY.lock().unwrap_or_else(|e| e.into_inner()).push(imp.clone());
         crate::parse::names::parsed_mut(|p| p.space.add_impl(imp.clone()));
@@ -1500,11 +1516,18 @@ pub(crate) fn impl_item(item: &str, toks: Option<&[Token<'_>]>, defs: &crate::se
 /// The methods of an `impl` item of a registered source to be read when first asked for, where
 /// each is an `extern` that `install` read, its tokens and text the installed source's: for each
 /// method of the trait (`written`, all of them) the place of its part and of its `extern`.
-fn lazy_methods(registered: bool, toks: Option<&[Token<'_>]>, item: &str, written: &[Option<(usize, std::borrow::Cow<[Token<'_>]>, Option<&crate::parse::reader::Extern>)>], head_text: Sym, own: Sym) -> Option<Lazy> {
-    let (toks, item, externs) = crate::host::registry::impl_static(toks.filter(|_| registered)?, item)?;
+fn lazy_methods(installed: (&'static crate::host::registry::ImplRead, &'static str), written: &[Option<(usize, std::borrow::Cow<[Token<'_>]>, Option<&crate::parse::reader::Extern>)>], head_text: Sym, own: Sym) -> Option<Lazy> {
+    let (read, item) = installed;
+    let (toks, externs) = (&read.toks[..], &read.externs[..]);
     let at = |e: &crate::parse::reader::Extern| externs.iter().position(|x| std::ptr::eq(x, e));
     let picks = written.iter().map(|w| w.as_ref().and_then(|(j, _, e)| Some((*j, at((*e)?)?)))).collect::<Option<Vec<_>>>()?;
-    let space = crate::parse::names::with(Clone::clone);
+    // Reading an `extern` method reads no implementation; without them the space shares none, so
+    // the next `add_impl` copies none.
+    let space = crate::parse::names::with(|s| {
+        let mut space = s.clone();
+        space.impls = Default::default();
+        space
+    });
     Some(Lazy { item, toks, externs, picks, head_text, own, space })
 }
 

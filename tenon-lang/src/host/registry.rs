@@ -197,7 +197,7 @@ macro_rules! typed {
 }
 
 /// An item of a registered source: the line it starts on, the comment line right before it,
-/// and its code on one line (empty for `extern`, `rust` and `crate` items, which `read_item` reads
+/// and its code on one line (empty for `extern`, `rust`, `crate` and `impl` items, which are read
 /// from their place in the source).
 pub(crate) type Item = (usize, Option<String>, String);
 
@@ -221,13 +221,27 @@ pub(crate) struct Items {
     pub(crate) crate_spans: Vec<std::ops::Range<usize>>,
     /// The `extern` items read (`read_externs`), in order.
     pub(crate) read: Vec<crate::parse::reader::Extern>,
-    /// For each of `impls`, its tokens and its `extern` methods read, in order, where it lexes.
-    pub(crate) impl_read: Vec<Option<(Vec<crate::parse::lexer::Token<'static>>, Vec<crate::parse::reader::Extern>)>>,
+    /// What was read of each of `impls`, where it lexes and its parts are those of its text.
+    pub(crate) impl_read: Vec<Option<ImplRead>>,
     /// The place in the source of the text of each of `impls`, from its first code as
     /// `source::items_of` starts it, so that its tokens' places are the item's.
     pub(crate) impl_spans: Vec<std::ops::Range<usize>>,
     /// Every item of the source and its line (`source::items_of`), which the prelude reads.
     pub(crate) all: Vec<(usize, &'static str)>,
+}
+
+/// What `install` read of an `impl` item of a registered source, which the prelude's reading of
+/// it takes.
+pub(crate) struct ImplRead {
+    pub(crate) toks: Vec<crate::parse::lexer::Token<'static>>,
+    pub(crate) attrs: Vec<Sym>,
+    /// The trait's name as written.
+    pub(crate) tr: Sym,
+    pub(crate) head: Sym,
+    /// The places in `toks` of its parts after the head (`traits::inner_tokens`).
+    pub(crate) parts: Vec<std::ops::Range<usize>>,
+    /// Its `extern` methods, in order.
+    pub(crate) externs: Vec<crate::parse::reader::Extern>,
 }
 
 type Bucket = fn(&mut Items) -> &mut Vec<Item>;
@@ -244,9 +258,9 @@ impl Items {
             let Some((bucket, spans)) = Items::bucket(item) else { continue };
             let span = at(item)..at(item) + item.len();
             spans(&mut items).map(|s| s.push(span.clone()));
-            // These are read from their place in the source (`read_item`), and written on one
-            // line only where they do not lex.
-            let from_span = ["(extern", "(rust", "(crate"].iter().any(|h| item.starts_with(h));
+            // These are read from their place in the source, `extern`, `rust` and `crate` ones
+            // written on one line only where they do not lex (`read_item`).
+            let from_span = ["(extern", "(rust", "(crate", "(impl"].iter().any(|h| item.starts_with(h));
             let decl = if from_span { String::new() } else { one_line(item) };
             bucket(&mut items).push((line, doc_before(text, at(item)), decl));
             if items.impls.len() > items.impl_spans.len() {
@@ -515,24 +529,18 @@ pub(crate) fn impl_tokens(module: &str, line: usize, text: &str) -> Option<&'sta
     let source = INSTALLED.get()?.source(module)?;
     let items = &source.items;
     let i = items.impls.binary_search_by_key(&line, |(n, ..)| *n).ok()?;
-    let (toks, _) = items.impl_read[i].as_ref()?;
-    std::ptr::eq(&source.text[items.impl_spans[i].clone()], text).then_some(&toks[..])
+    let read = items.impl_read[i].as_ref()?;
+    std::ptr::eq(&source.text[items.impl_spans[i].clone()], text).then_some(&read.toks[..])
 }
 
-/// The tokens `toks` and the text `item` as the installed sources hold them, for the rest of the
-/// process, with the `extern` methods `install` read of that `impl` item; where they are those.
-pub(crate) fn impl_static(toks: &[crate::parse::lexer::Token<'_>], item: &str) -> Option<(&'static [crate::parse::lexer::Token<'static>], &'static str, &'static [crate::parse::reader::Extern])> {
+/// What `install` read of the `impl` item it lexed as `toks`, and the text `item` as the installed
+/// sources hold it, for the rest of the process; where they are those.
+pub(crate) fn impl_read(toks: &[crate::parse::lexer::Token<'_>], item: &str) -> Option<(&'static ImplRead, &'static str)> {
     let r = INSTALLED.get()?;
-    let (t, e) = r.sources.iter().flat_map(|s| s.items.impl_read.iter().flatten()).find(|(t, _)| std::ptr::eq(&t[..], toks))?;
     let s = r.sources.iter().find(|s| s.text.as_bytes().as_ptr_range().contains(&item.as_ptr()))?;
+    let read = s.items.impl_read.iter().flatten().find(|r| std::ptr::eq(&r.toks[..], toks))?;
     let at = item.as_ptr() as usize - s.text.as_ptr() as usize;
-    Some((&t[..], &s.text[at..at + item.len()], &e[..]))
-}
-
-/// The `extern` methods `install` read of the `impl` item it lexed as `toks`, in order.
-pub(crate) fn impl_externs(toks: &[crate::parse::lexer::Token<'_>]) -> Option<&'static [crate::parse::reader::Extern]> {
-    let mut read = INSTALLED.get()?.sources.iter().flat_map(|s| s.items.impl_read.iter().flatten());
-    read.find(|(t, _)| std::ptr::eq(&t[..], toks)).map(|(_, e)| &e[..])
+    Some((read, &s.text[at..at + item.len()]))
 }
 
 #[cold]
@@ -882,23 +890,26 @@ fn read_names(
             own.written.insert(e.name, p);
         }
     }
-    for ((n, _, item), span) in items.impls.iter().zip(&items.impl_spans) {
-        let head_part = crate::types::traits::impl_head_part(item);
+    for ((n, ..), span) in items.impls.iter().zip(&items.impl_spans) {
+        // Read from its text, as the prelude's reading of it does.
         let src = &text[span.clone()];
+        let item = src;
+        let head_part = crate::types::traits::impl_head_part(item);
         let whole = lex(src).ok().filter(|_| !head_part.contains('"'));
-        let (_, tr, head) = match &whole {
+        let (attrs, written_tr, head) = match &whole {
             Some(t) => impl_head_static(t, src),
             None => impl_head(&lex(head_part).map_err(at(*n))?, head_part),
         }
         .map_err(at(*n))?;
-        let tr = match crate::parse::names::qualified(&tr) {
+        let tr = match crate::parse::names::qualified(&written_tr) {
             Some((_, t)) => Sym::of(t),
-            None => tr,
+            None => written_tr,
         };
         let spaced = whole.as_deref().map_or_else(|| crate::types::traits::spaced(item), crate::types::traits::spaced_tokens);
         // Without a string, the parentheses of the tokens are those of the text.
         let texts = (whole.is_none() || spaced || item.contains('"')).then(|| crate::types::traits::inner_items(item, 1));
-        let parts = whole.as_deref().map(|t| crate::types::traits::inner_tokens(t, 1)).filter(|p| texts.as_ref().is_none_or(|s| p.len() == s.len()));
+        let ranges = whole.as_deref().map(|t| crate::types::traits::inner_token_ranges(t, 1)).filter(|p| texts.as_ref().is_none_or(|s| p.len() == s.len()));
+        let parts: Option<Vec<&[crate::parse::lexer::Token<'static>]>> = ranges.as_ref().map(|rs| rs.iter().map(|r| &whole.as_deref().expect("the tokens of the parts")[r.clone()]).collect());
         let count = parts.as_ref().map_or_else(|| texts.as_ref().map_or(0, Vec::len), Vec::len);
         let mut read = Vec::new();
         for j in 0..count {
@@ -933,8 +944,12 @@ fn read_names(
             }
             read.push(e);
         }
-        let keep = parts.is_some();
-        items.impl_read.push(whole.filter(|_| keep).map(|t| (t, read)));
+        drop(parts);
+        let read = match (whole, ranges) {
+            (Some(toks), Some(parts)) => Some(ImplRead { toks, attrs, tr: written_tr, head, parts, externs: read }),
+            _ => None,
+        };
+        items.impl_read.push(read);
     }
     for ((n, ..), span) in items.foreign.iter().zip(&items.foreign_spans) {
         let f = read_item(text, span.clone(), foreign_item_static, foreign_item).map_err(at(*n))?;

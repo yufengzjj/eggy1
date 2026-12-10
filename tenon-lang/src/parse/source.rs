@@ -1261,12 +1261,14 @@ fn components(deps: &[Vec<usize>]) -> Vec<Vec<usize>> {
     let m = t.comps.len();
     let mut waits = vec![0usize; m];
     let mut users: Vec<Vec<usize>> = vec![Vec::new(); m];
+    let mut seen: Vec<usize> = Vec::new();
     for (v, ds) in deps.iter().enumerate() {
-        let mut seen: Vec<usize> = ds.iter().map(|w| t.comp[*w]).filter(|c| *c != t.comp[v]).collect();
+        seen.clear();
+        seen.extend(ds.iter().map(|w| t.comp[*w]).filter(|c| *c != t.comp[v]));
         seen.sort_unstable();
         seen.dedup();
         waits[t.comp[v]] += seen.len();
-        for c in seen {
+        for &c in &seen {
             users[c].push(t.comp[v]);
         }
     }
