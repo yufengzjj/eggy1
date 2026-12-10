@@ -2,6 +2,7 @@
 name = "eggy1"
 version = "0.1.1"
 edition = "2024"
+default-run = "eggy1"
 
 [workspace]
 members = [".", "py"]
