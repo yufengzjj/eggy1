@@ -1,6 +1,0 @@
-# A library's source: a Rust package and the functions it has, read only by tenonc build.
-(crate "regex" "1")
-(rust regex)
-
-# Whether the pattern p matches s.
-(extern (matches p:text s:text) num)

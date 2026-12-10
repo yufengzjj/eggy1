@@ -1,6 +1,6 @@
-"""Builds the Python modules tenon and eggy1 into a virtualenv under target/ and runs their tests.
+"""Builds the Python module eggy1 into a virtualenv under target/ and runs its tests.
 
-python -I scripts/py-tests.py [--tenon] [PYTEST ARGS...]   --tenon: only the module tenon (tenon-lang/tenon-py)
+python -I scripts/py-tests.py [PYTEST ARGS...]
 """
 import os
 import subprocess
@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 VENV = ROOT / "target" / "py-venv"
-CRATES = [ROOT / "tenon-lang" / "tenon-py", ROOT / "py"]
+CRATES = [ROOT / "py"]
 
 
 def main():
@@ -23,8 +23,7 @@ def main():
         if subprocess.run([str(python), "-m", package, "--version"], env=env, capture_output=True).returncode != 0:
             subprocess.run([str(python), "-m", "pip", "install", "-q", package], env=env, check=True)
     args = sys.argv[1:]
-    crates = CRATES[:1] if "--tenon" in args else CRATES
-    args = [a for a in args if a != "--tenon"]
+    crates = CRATES
     for crate in crates:
         subprocess.run([str(python), "-m", "maturin", "develop", "-q", "--release", "-m", str(crate / "Cargo.toml")], env=env, check=True)
     tests = [str(c / "tests") for c in crates]

@@ -1,4 +1,0 @@
-# A module whose first statement needs a previous output.
-(def (double n:num) n * 2)
-(def (add k n:num) n + k)
-add |> double

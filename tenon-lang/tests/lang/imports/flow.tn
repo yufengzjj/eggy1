@@ -1,9 +1,0 @@
-# The junctions of the core tests: the value as it is, each element of a list with the results
-# kept, joined or with their nones dropped; and a value made the some of it where a step takes
-# X?, or the list of it alone where it takes [X].
-(def @junction (apply step x) (step x))
-(def @junction (map step l) (list.map step l))
-(def @junction (each step l) (list.flat_map step l))
-(def @junction (keep_some step l) (list.filter_map step l))
-(def @convert (some x) (opt.some x))
-(def @convert (one x) (list.one x))

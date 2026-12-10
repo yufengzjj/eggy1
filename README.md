@@ -85,7 +85,7 @@ eggy1 --program my.tn -n u32 "expr"
 ```
 
 [docs/cli.md](docs/cli.md) lists the command line and the program items for common changes; the
-language is described in [tenon-lang/docs/](tenon-lang/docs/README.md) (in Chinese).
+language is described in [Tenon's docs](https://github.com/tenon-pl/tenon/blob/master/docs/README.md) (in Chinese).
 
 ## Benchmarks and fuzzing
 
@@ -116,7 +116,6 @@ cargo test --lib                            # unit tests
 | `src/lib.rs` | egglog rules (`make_egg`), primitives, CLI, driver |
 | `src/mba.tn`, `src/term.tn` | the driver and the passes' pipelines, written in Tenon |
 | `src/builtin_passes.rs`, `src/lims.rs`, `src/schedule.rs` | the built-in functions of the library `mba`, its limits, the egglog schedule |
-| `tenon-lang/` | the language Tenon: reader, checker, executor, Rust generator, Python module |
 | `src/linear_mba/` | linear and semi-linear rebuilds, wide regions, `relate`, `halve`, `split_bits`, polish |
 | `src/poly_mba.rs` | polynomial MBA expansion and factoring |
 | `src/lowbits.rs`, `src/known_bits.rs` | known-bits reasoning |

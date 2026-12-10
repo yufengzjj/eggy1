@@ -66,7 +66,7 @@ mba.use_relate = 0                 # 关掉一个内部 pass
 eggy1 --program my.tn -n u32 "expr"
 ```
 
-命令行和常用改动的程序项见 [docs/cli.md](docs/cli.md)，语言见 [tenon-lang/docs/](tenon-lang/docs/README.md)。
+命令行和常用改动的程序项见 [docs/cli.md](docs/cli.md)，语言见 [Tenon 的文档](https://github.com/tenon-pl/tenon/blob/master/docs/README.md)。
 
 ## Benchmark 与 fuzz
 
@@ -94,7 +94,6 @@ cargo test --lib                            # 单元测试
 | `src/lib.rs` | egglog 规则（`make_egg`）、原语、命令行、驱动 |
 | `src/mba.tn`、`src/term.tn` | 用 Tenon 写的驱动和各遍的管线 |
 | `src/builtin_passes.rs`、`src/lims.rs`、`src/schedule.rs` | 库 `mba` 的内置函数、上限、egglog 的调度 |
-| `tenon-lang/` | Tenon 语言：读入、检查、执行、Rust 生成器、Python 模块 |
 | `src/linear_mba/` | 线性与半线性重建、宽区域、`relate`、`halve`、`split_bits`、polish |
 | `src/poly_mba.rs` | 多项式 MBA 的展开与因式分解 |
 | `src/lowbits.rs`、`src/known_bits.rs` | 已知位推理 |

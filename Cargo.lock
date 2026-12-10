@@ -1494,16 +1494,17 @@ dependencies = [
 [[package]]
 name = "tenon-lang"
 version = "0.1.0"
+source = "git+https://github.com/tenon-pl/tenon.git?rev=66ba4e698547535ae324875a3ed0e66a8194fd40#66ba4e698547535ae324875a3ed0e66a8194fd40"
 dependencies = [
  "rustc-hash",
  "rustyline",
  "stacker",
- "tenon-lang",
 ]
 
 [[package]]
 name = "tenon-py"
 version = "0.1.0"
+source = "git+https://github.com/tenon-pl/tenon.git?rev=66ba4e698547535ae324875a3ed0e66a8194fd40#66ba4e698547535ae324875a3ed0e66a8194fd40"
 dependencies = [
  "pyo3",
  "tenon-lang",
@@ -1512,18 +1513,11 @@ dependencies = [
 [[package]]
 name = "tenon-rust"
 version = "0.1.0"
+source = "git+https://github.com/tenon-pl/tenon.git?rev=66ba4e698547535ae324875a3ed0e66a8194fd40#66ba4e698547535ae324875a3ed0e66a8194fd40"
 dependencies = [
  "rustc-hash",
  "serde_json",
  "tenon-lang",
-]
-
-[[package]]
-name = "tenon-rust-toy"
-version = "0.1.0"
-dependencies = [
- "tenon-lang",
- "tenon-rust",
 ]
 
 [[package]]

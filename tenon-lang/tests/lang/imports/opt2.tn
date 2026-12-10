@@ -1,2 +1,0 @@
-# An alias of the same structure as other modules' maybe.
-(type (maybe a) <nothing | just: a>)

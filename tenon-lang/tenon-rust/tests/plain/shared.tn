@@ -1,6 +1,0 @@
-(import "plain.tn")
-
-t = (tally 1)
-ps = (diagonal 3i64)
-(print (count t) (ys ps) (ys ps))
-(print (sum_x ps))

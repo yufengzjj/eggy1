@@ -1,3 +1,0 @@
-(import "sub/b.tn")
-(print "a.tn runs")
-imported_a = imported_b + 1

@@ -1,6 +1,0 @@
-# Global variables of std's integer types narrower than num, which Settings can bind in place of
-# their definitions.
-half = 7u32
-byte = 7u8
-small = 7i16
-(print half byte small)

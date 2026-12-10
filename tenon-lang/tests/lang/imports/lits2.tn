@@ -1,2 +1,0 @@
-# The type of integer literals, which num binds already.
-(literal integer num)

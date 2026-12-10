@@ -1,8 +1,0 @@
-# A function argument binding a variable of the run it is written in: called as an argument it
-# binds that run's variable; as a function value each call binds its own, starting from the
-# copies made with it.
-(import "toy")
-(def (twice q:num->num x:num) h:num->num = q |> (h x) + (h x) + (q x))
-(def (go n:num) newest = 0 |> low = n |> a = (twice (newest = id |> low = low + newest |> newest) 1) |> (print a low newest) |> (twice (twice (newest = id + 1 |> low = low + newest |> newest)) 2) + low + newest)
-(def (lowest g:[sym]) low = g |> newest = empty |> g |> (repeat 2 (low = (newest = all_of |> low |> (best 1 id newest)))) |> low)
-(print (go 10) ((sym "abc") |> lowest))

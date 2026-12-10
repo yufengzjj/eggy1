@@ -1,8 +1,0 @@
-# The module opt: values that may be missing. X? is written for (opt X) and printed so. Every
-# program opens it.
-
-# A value of a, some v, or none; where an a is needed, (else D X) gives one.
-(type @postfix @default else (opt a) <none | some: a>)
-
-# x where it has a value, else d, as in (else 0 (index 0 l)).
-(def @inline (else d x) (case (some v) v none d x))

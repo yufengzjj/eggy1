@@ -1,8 +1,0 @@
-==== command
-tenon tests/golden/fixtures/modname.tn
-==== exit
-0
-==== stdout
-42
-==== stderr
-f runs

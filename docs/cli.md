@@ -4,7 +4,7 @@
 
 程序文件不经 `eggy1` 运行，用 `tenon`（`tenon-lang` 的 `tenon` 只有 std；eggy1 的 feature `tenon` 编出装了 mba 的 `tenon-mba`，用法相同：`cargo run --features tenon --bin tenon-mba -- FILE`）：`tenon FILE.tn` 执行一个程序文件（文件里的 `import` 按它所在的目录找），`tenon -e SOURCE` 执行一段源代码字符串，`tenon -` 从标准输入读入程序（这两种的 `import` 按当前目录找）：警告和错误写到 stderr（`warning: ...`、`error: ...`，出错时退出码 1），程序的值写到 stdout：数写十进制，文本照写，列表写成 `[a, b, ...]`，元素（单独的也一样，如以 `main` 结束的程序）按它自己的类型写成中缀，none 写成 `none`，元组写成 `(v1, v2)`，函数值写成 `function`；最后一条语句没有值时什么都不写。`print` 写到 stderr。
 
-`eggy1 --show-builtins` 按模块写出内置函数：每个模块一节，节里按源里的顺序写每个声明的说明和用全名写的 `extern` 声明（核心的带类型变量和 `where`），再写这个模块的 `type`、`trait`、`impl` 项（`opt` 一节是 `(type @postfix @default else (opt a) <none | some: a>)`，节末是 `@inline (opt.else d x)`；`num`、`io` 两节各加一行注释说明元组的规则，《[trait 和实现](../tenon-lang/docs/traits.md#builtin-traits)》 第 7 节），节末是这个模块的 `def` 的签名；有 `--program` 时，程序自己定义的 `def` 的签名在最后一节。
+`eggy1 --show-builtins` 按模块写出内置函数：每个模块一节，节里按源里的顺序写每个声明的说明和用全名写的 `extern` 声明（核心的带类型变量和 `where`），再写这个模块的 `type`、`trait`、`impl` 项（`opt` 一节是 `(type @postfix @default else (opt a) <none | some: a>)`，节末是 `@inline (opt.else d x)`；`num`、`io` 两节各加一行注释说明元组的规则，《[trait 和实现](https://github.com/tenon-pl/tenon/blob/master/docs/traits.md#builtin-traits)》 第 7 节），节末是这个模块的 `def` 的签名；有 `--program` 时，程序自己定义的 `def` 的签名在最后一节。
 
 ## 1. 选项
 
@@ -17,7 +17,7 @@
 | `--time-limit MS` | `mba.time_limit = clock + MS`：从程序开始执行起 `MS` 毫秒（《[化简库的变量](mba/variables.md)》 第 3 节）；`0` 是已经过去的截止时刻；`inf` 不限，写成 `mba.time_limit = unlimited`（`clock + MS` 会超过最大的数时也是）；不写时是 `mba.tn` 的 `unlimited`。`MS` 不是十进制的数或 `inf` 时报 `invalid value ... for '--time-limit <MS>'`，退出码 2 |
 | `--program FILE` | 文件里的各项（第 2 节） |
 
-这些定义写全名，照《[变量与作用域](../tenon-lang/docs/variables.md#top-level-definitions)》 第 7 节在 `mba.tn` 里的定义的位置替换它们，所以 `mba.tn` 里排在后面、读它们的定义（`semi_leaves = max_leaves`）读到的是命令行给的值。`--stats` 把各个 pass 的计数、时间写到 stderr，不改程序。
+这些定义写全名，照《[变量与作用域](https://github.com/tenon-pl/tenon/blob/master/docs/variables.md#top-level-definitions)》 第 7 节在 `mba.tn` 里的定义的位置替换它们，所以 `mba.tn` 里排在后面、读它们的定义（`semi_leaves = max_leaves`）读到的是命令行给的值。`--stats` 把各个 pass 的计数、时间写到 stderr，不改程序。
 
 <a id="program"></a>
 ## 2. --program
@@ -63,11 +63,11 @@ python -I scripts/pass-value.py out/base relate=out/no_relate
 
 ## 3. 源文件
 
-`src/mba.tn`、`import` 读的文件和 `--program` 的文件都是源文件，由《[程序](../tenon-lang/docs/program.md#program)》 第 1 节的顶层项组成，一行一项（《[词法和语法](../tenon-lang/docs/syntax.md#lines)》 第 2 节；`import` 读的文件是一个模块，名字是文件名去掉 `.tn`，《[名字和模块](../tenon-lang/docs/modules.md#import)》 第 3 节）；`mba.tn` 只写定义：
+`src/mba.tn`、`import` 读的文件和 `--program` 的文件都是源文件，由《[程序](https://github.com/tenon-pl/tenon/blob/master/docs/program.md#program)》 第 1 节的顶层项组成，一行一项（《[词法和语法](https://github.com/tenon-pl/tenon/blob/master/docs/syntax.md#lines)》 第 2 节；`import` 读的文件是一个模块，名字是文件名去掉 `.tn`，《[名字和模块](https://github.com/tenon-pl/tenon/blob/master/docs/modules.md#import)》 第 3 节）；`mba.tn` 只写定义：
 
 - 括号形式 `(def ...)`（`extern` 只在语言和宿主登记的源里），可以跨行；
-- 定义行 `NAME = VALUE`，到行尾为止。它**定义** `NAME`：之后它就是《[变量与作用域](../tenon-lang/docs/variables.md#global-scope)》 第 1 节的全局变量，值是这一步的结果。是程序顶层的一步，在导入的位置按出现的顺序执行；后面（程序里、命令行写的）同名的定义在它的位置替换它（《[变量与作用域](../tenon-lang/docs/variables.md#top-level-definitions)》 第 7 节）。`mba.tn` 里的定义（`restarts = unlimited`、`time_limit = unlimited`、`rewrites = (new_counter unlimited)`……）也是这样的定义。
-- 语句（《[程序](../tenon-lang/docs/program.md#program)》 第 1 节），`mba.tn` 里没有。
+- 定义行 `NAME = VALUE`，到行尾为止。它**定义** `NAME`：之后它就是《[变量与作用域](https://github.com/tenon-pl/tenon/blob/master/docs/variables.md#global-scope)》 第 1 节的全局变量，值是这一步的结果。是程序顶层的一步，在导入的位置按出现的顺序执行；后面（程序里、命令行写的）同名的定义在它的位置替换它（《[变量与作用域](https://github.com/tenon-pl/tenon/blob/master/docs/variables.md#top-level-definitions)》 第 7 节）。`mba.tn` 里的定义（`restarts = unlimited`、`time_limit = unlimited`、`rewrites = (new_counter unlimited)`……）也是这样的定义。
+- 语句（《[程序](https://github.com/tenon-pl/tenon/blob/master/docs/program.md#program)》 第 1 节），`mba.tn` 里没有。
 - `#` 到行尾是注释。
 
 ```
@@ -86,7 +86,7 @@ rewrites = (new_counter unlimited)
 
 ## 4. Python 模块 `eggy1`
 
-crate `eggy1-py`（目录 `py/`）编出 Python 模块 `eggy1`：Tenon 的 Python 绑定装上 mba（《[Python 绑定](../tenon-lang/docs/python.md)》，`run`、`check`、`Program`、`Session`、`Error` 等都有，程序 `(import "mba")` 用化简库），加上命令行的化简：
+crate `eggy1-py`（目录 `py/`）编出 Python 模块 `eggy1`：Tenon 的 Python 绑定装上 mba（《[Python 绑定](https://github.com/tenon-pl/tenon/blob/master/docs/python.md)》，`run`、`check`、`Program`、`Session`、`Error` 等都有，程序 `(import "mba")` 用化简库），加上命令行的化简：
 
 | 函数 | 给出 |
 |---|---|
@@ -96,7 +96,7 @@ crate `eggy1-py`（目录 `py/`）编出 Python 模块 `eggy1`：Tenon 的 Pytho
 - 出错（表达式读不了、`num_type` 不认得、`program` 读入或检查的错误、化简时的失败）是 `eggy1.Error`。
 - 每次调用同命令行：没有 `program` 时跑编译好的程序，有时读、查、跑一个程序（库的源每个进程只读一次；第 5 节）。
 - 调用期间释放 GIL：几个 Python 线程可以同时化简，各在自己的线程上跑。
-- 编译、测试：`maturin develop --release -m py/Cargo.toml`；`python -I scripts/py-tests.py` 跑两个模块的测试（《[Python 绑定](../tenon-lang/docs/python.md#build)》 第 1 节）。
+- 编译、测试：`maturin develop --release -m py/Cargo.toml`；`python -I scripts/py-tests.py` 跑它的测试（《[Python 绑定](https://github.com/tenon-pl/tenon/blob/master/docs/python.md#build)》 第 1 节）。
 
 <a id="compiled"></a>
 ## 5. 编译好的程序和闭包编译

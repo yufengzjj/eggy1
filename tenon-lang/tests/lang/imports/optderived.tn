@@ -1,2 +1,0 @@
-# An alias of the same structure as other modules' maybe, with its impls derived.
-(type @derive eq @derive show (maybe a) <nothing | just: a>)

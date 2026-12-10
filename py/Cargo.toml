@@ -11,8 +11,8 @@ doctest = false
 
 [dependencies]
 eggy1 = { path = ".." }
-tenon-lang = { path = "../tenon-lang", default-features = false }
-tenon-py = { path = "../tenon-lang/tenon-py", default-features = false }
+tenon-lang = { git = "https://github.com/tenon-pl/tenon.git", rev = "66ba4e698547535ae324875a3ed0e66a8194fd40", default-features = false }
+tenon-py = { git = "https://github.com/tenon-pl/tenon.git", rev = "66ba4e698547535ae324875a3ed0e66a8194fd40", default-features = false }
 pyo3 = { version = "0.29", features = ["abi3-py38"] }
 
 [features]

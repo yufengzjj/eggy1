@@ -1,2 +1,0 @@
-# A module with a @junction def.
-(def @junction (apply step x) (step x))
