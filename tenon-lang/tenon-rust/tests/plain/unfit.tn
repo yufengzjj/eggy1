@@ -1,0 +1,23 @@
+# Functions of plain-lib (tests/plain-lib, module unfit) declared with signatures they do not fit.
+
+(crate "plain-lib" @path "../plain-lib")
+(rust plain_lib::unfit)
+
+# x + 1, x a &mut u64.
+(extern (bump x:num) num)
+# The numbers below n, an iterator.
+(extern (below n:num) [num])
+# x written, x a &dyn Display.
+(extern (shown x:text) text)
+# The length of s, declared with a number.
+(extern (len s:num) num)
+# Pairs, a Vec of tuples.
+(extern (pairs) [(text, num)])
+# a, declared with two parameters.
+(extern @rust plain_lib::unfit::one (single a:num b:num) num)
+# f of x, f a closure.
+(extern (apply f:num->num x:num) num)
+# The characters of s, an impl AsRef<str>.
+(extern (chars s:text) num)
+# No such function.
+(extern (missing a:num) num)

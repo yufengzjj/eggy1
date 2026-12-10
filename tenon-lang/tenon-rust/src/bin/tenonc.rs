@@ -10,6 +10,8 @@
 //! `tenonc python FILE.tn ... [--name NAME] [-o DIR] [--debug]`: the same libraries in the Python
 //! module `NAME` (default `tenon`; `tenon_py::module`), a crate in `DIR` built by `cargo build`;
 //! the module file, copied into `DIR` under the name Python imports, to stdout.
+//! A build's compiler errors in a call of a library's Rust function are written as the `extern`
+//! item it does not fit and why (`tenon_rust::diagnose`).
 
 #![forbid(unsafe_code)]
 
@@ -231,13 +233,36 @@ fn cargo_build(name: &str, out: Option<&str>, kind: &Kind, release: bool) -> Res
     }
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let mut cmd = std::process::Command::new(&cargo);
-    cmd.arg("build").current_dir(&dir).stdout(std::io::stderr());
+    cmd.args(["build", "--message-format=json"]).current_dir(&dir).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
     if release {
         cmd.arg("--release");
     }
-    let status = cmd.status().map_err(|e| format!("cannot run {cargo}: {}", e.kind()))?;
-    if !status.success() {
-        return Err(format!("cargo build of {} failed", dir.display()));
+    let mut child = cmd.spawn().map_err(|e| format!("cannot run {cargo}: {}", e.kind()))?;
+    // Cargo's count of the compiler's errors is not the count of those written below.
+    let progress = child.stderr.take().map(|err| {
+        std::thread::spawn(move || {
+            for line in std::io::BufRead::lines(std::io::BufReader::new(err)).map_while(Result::ok) {
+                if !line.starts_with("error: could not compile") {
+                    eprintln!("{line}");
+                }
+            }
+        })
+    });
+    let built = child.wait_with_output().map_err(|e| format!("cannot run {cargo}: {}", e.kind()))?;
+    if let Some(p) = progress {
+        let _ = p.join();
+    }
+    let (src, text) = match kind {
+        Kind::Bin(main) => ("main.rs", main),
+        Kind::Python(lib) => ("lib.rs", lib),
+    };
+    let (messages, errors) = tenon_rust::diagnose::diagnose(&String::from_utf8_lossy(&built.stdout), &dir.join("src").join(src), text);
+    eprint!("{messages}");
+    if !built.status.success() {
+        return Err(match errors {
+            0 => format!("cargo build of {} failed", dir.display()),
+            n => format!("cargo build of {} failed: {n} error{}", dir.display(), if n == 1 { "" } else { "s" }),
+        });
     }
     let target = match std::env::var_os("CARGO_TARGET_DIR") {
         Some(t) => dir.join(t),

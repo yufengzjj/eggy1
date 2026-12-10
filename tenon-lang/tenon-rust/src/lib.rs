@@ -9,6 +9,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod diagnose;
 mod generate;
 
 pub use generate::{Source, generate, host_registration, registration};

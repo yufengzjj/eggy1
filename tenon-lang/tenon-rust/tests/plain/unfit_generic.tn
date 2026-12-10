@@ -1,0 +1,10 @@
+# Functions of plain-lib (tests/plain-lib, module unfit) that run in process declared with
+# signatures they do not fit.
+
+(crate "plain-lib" @path "../plain-lib")
+(rust plain_lib::unfit)
+
+# x + 1, x a &mut u64.
+(extern (bump x:num) num)
+# The characters of s, an impl AsRef<str>.
+(extern (chars s:text) num)

@@ -269,3 +269,39 @@ pub mod shapes {
         s.as_ref().chars().count()
     }
 }
+
+/// Functions whose signatures a declaration does not fit (`tests/plain/unfit.tn`).
+pub mod unfit {
+    pub fn bump(x: &mut u64) -> u64 {
+        *x += 1;
+        *x
+    }
+
+    pub fn below(n: u64) -> impl Iterator<Item = u64> {
+        0..n
+    }
+
+    pub fn shown(x: &dyn std::fmt::Display) -> String {
+        x.to_string()
+    }
+
+    pub fn len(s: &str) -> usize {
+        s.len()
+    }
+
+    pub fn pairs() -> Vec<(String, usize)> {
+        Vec::new()
+    }
+
+    pub fn one(a: u64) -> u64 {
+        a
+    }
+
+    pub fn apply(f: impl Fn(u64) -> u64, x: u64) -> u64 {
+        f(x)
+    }
+
+    pub fn chars(s: impl AsRef<str>) -> usize {
+        s.as_ref().chars().count()
+    }
+}

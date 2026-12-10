@@ -81,3 +81,46 @@ fn tenon_with_the_library_runs_the_programs_in_process() {
     let (_, named) = tenonc("tenon", "tests/plain/plain.tn", &["--name", "tenon-plain"], "tenon-plain", "tenon-plain");
     assert_eq!(failing(&named, &["tests/plain/shared.tn"]), SHARED);
 }
+
+/// The `error:` lines `tenonc COMMAND FILE` writes, which fails, but the last, which counts them.
+fn tenonc_errors(command: &str, file: &str, dir: &str) -> Vec<String> {
+    let root = root();
+    let out = Command::new(env!("CARGO_BIN_EXE_tenonc"))
+        .args([command, file, "--debug", "-o"])
+        .arg(root.join("../../target/tenon-rust-build").join(dir))
+        .current_dir(&root)
+        .env("CARGO_TARGET_DIR", root.join("../../target/tenon-rust-build/target"))
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "tenonc {command} {file} fails");
+    let err = String::from_utf8_lossy(&out.stderr);
+    let mut errors: Vec<String> = err.lines().filter(|l| l.starts_with("error")).map(String::from).collect();
+    let last = errors.pop().unwrap_or_default();
+    assert!(last.starts_with("error: cargo build of ") && last.ends_with(&format!("{dir} failed: {} errors", errors.len())), "{last}");
+    errors
+}
+
+#[test]
+fn a_rust_function_that_does_not_fit_its_declaration_is_named() {
+    let unfit = "the Rust function plain_lib::unfit";
+    assert_eq!(
+        tenonc_errors("build", "tests/plain/unfit_prog.tn", "unfit_prog"),
+        [
+            format!("error: unfit.missing: {unfit}::missing does not fit the declaration (missing a:num) num: there is no such Rust function (cannot find value `missing` in module `plain_lib::unfit`)"),
+            format!("error: unfit.bump: {unfit}::bump does not fit the declaration (bump x:num) num: its parameter for x:num is `&mut u64`; `&mut` parameters are not supported"),
+            format!("error: unfit.below: {unfit}::below does not fit the declaration (below n:num) [num]: it gives `impl Iterator<Item = u64>`; iterators are not supported"),
+            format!("error: unfit.shown: {unfit}::shown does not fit the declaration (shown x:text) text: its parameter for x:text is `&dyn std::fmt::Display`; trait objects are not supported"),
+            format!("error: unfit.len: {unfit}::len does not fit the declaration (len s:num) num: its parameter for s:num is `&str`, which the value is not passed as (tenonc.md 3.1)"),
+            format!("error: unfit.pairs: {unfit}::pairs does not fit the declaration (pairs) [(text, num)]: it gives `Vec<(String, usize)>`, which is not taken as [(text, num)] (tenonc.md 3.2)"),
+            format!("error: unfit.single: {unfit}::one does not fit the declaration (single a:num b:num) num: the number of its parameters is not the declaration's 2 (expected a tuple with 1 element, found one with 2 elements)"),
+            format!("error: unfit.apply: {unfit}::apply does not fit the declaration (apply f:num->num x:num) num: its parameter for f:num->num is a Rust closure (`impl Fn`); callbacks are not supported"),
+        ]
+    );
+    assert_eq!(
+        tenonc_errors("tenon", "tests/plain/unfit_generic.tn", "unfit_generic"),
+        [
+            format!("error: unfit_generic.bump: {unfit}::bump does not fit the declaration (bump x:num) num: its parameter for x:num is `&mut u64`; `&mut` parameters are not supported"),
+            format!("error: unfit_generic.chars: {unfit}::chars does not fit the declaration (chars s:text) num: it is generic: write its type arguments on the path (`@rust PATH::<T>`); `impl Trait` parameters are not supported"),
+        ]
+    );
+}
