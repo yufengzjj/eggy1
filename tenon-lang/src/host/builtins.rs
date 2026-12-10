@@ -249,11 +249,14 @@ pub(crate) enum Impl {
 
 /// The Rust code of a built-in: the call and its last parameter to the result.
 #[derive(Clone)]
-pub struct NativeFn {
-    run: Arc<dyn Fn(&Call, Last<'_>) -> Result<Value, Error> + Send + Sync>,
-    typed: Option<Arc<Typed>>,
+pub struct NativeFn(Arc<Code<dyn Fn(&Call, Last<'_>) -> Result<Value, Error> + Send + Sync>>);
+
+/// What `NativeFn` holds, in one allocation, the code it runs last.
+struct Code<F: ?Sized> {
+    typed: Option<Typed>,
     tail: Option<Arc<Choose>>,
-    words: Option<Arc<Words>>,
+    words: Option<Words>,
+    run: F,
 }
 
 /// A typed host function whose parameters and result are all words and that takes no context,
@@ -274,7 +277,7 @@ impl NativeFn {
     pub(crate) fn new(
         f: impl Fn(&Call, Last<'_>) -> Result<Value, Error> + Send + Sync + 'static,
     ) -> NativeFn {
-        NativeFn { run: Arc::new(f), typed: None, tail: None, words: None }
+        NativeFn(Arc::new(Code { typed: None, tail: None, words: None, run: f }))
     }
 
     /// The code of a built-in whose result is what one of its `@tail` function parameters gives:
@@ -290,7 +293,7 @@ impl NativeFn {
             let (i, v) = c(call, last)?;
             call.run(i, v)
         };
-        NativeFn { run: Arc::new(run), typed: Some(Arc::new(typed)), tail: Some(f), words: None }
+        NativeFn(Arc::new(Code { typed: Some(typed), tail: Some(f), words: None, run }))
     }
 
     /// `new` for the plain Rust function `typed` that `f` runs.
@@ -298,37 +301,37 @@ impl NativeFn {
         f: impl Fn(&Call, Last<'_>) -> Result<Value, Error> + Send + Sync + 'static,
         typed: Typed,
     ) -> NativeFn {
-        NativeFn { run: Arc::new(f), typed: Some(Arc::new(typed)), tail: None, words: None }
+        NativeFn(Arc::new(Code { typed: Some(typed), tail: None, words: None, run: f }))
     }
 
-    /// It with its code on words.
+    /// It with its code on words; `self` was just made.
     pub(crate) fn with_words(mut self, words: Option<Words>) -> NativeFn {
-        self.words = words.map(Arc::new);
+        Arc::get_mut(&mut self.0).expect("a code just made").words = words;
         self
     }
 
     /// Its code on words, where it is a typed host function on words.
     #[inline]
     pub(crate) fn words(&self) -> Option<&Words> {
-        self.words.as_deref()
+        self.0.words.as_ref()
     }
 
     /// Runs the code on the call `c` and the value of its last parameter.
     #[inline]
     pub(crate) fn call(&self, c: &Call, last: Last) -> Result<Value, Error> {
-        (self.run)(c, last)
+        (self.0.run)(c, last)
     }
 
     /// What code that calls it without making values needs of the plain Rust function it runs,
     /// where it was made from one (`NativeFn::of`).
     pub fn typed(&self) -> Option<&Typed> {
-        self.typed.as_deref()
+        self.0.typed.as_ref()
     }
 
     /// Where its host function gives a `Tail`, the code that chooses the parameter to call.
     #[inline]
     pub(crate) fn choose(&self) -> Option<&Arc<Choose>> {
-        self.tail.as_ref()
+        self.0.tail.as_ref()
     }
 }
 

@@ -157,8 +157,12 @@ impl Library {
             true => Sym::of_fmt(format_args!("{name}{}", crate::parse::lexer::PREFIX_MARK)),
             false => Sym::of_static(name),
         };
-        let full = Full::new(Sym::of_static(module), name);
-        self.defs.push((full, Impl::Native(NativeFn::of(f))));
+        // Most items are of the module of the one before.
+        let module = match self.defs.last() {
+            Some((f, _)) if f.module == module => f.module,
+            _ => Sym::of_static(module),
+        };
+        self.defs.push((Full::new(module, name), Impl::Native(NativeFn::of(f))));
         self
     }
 

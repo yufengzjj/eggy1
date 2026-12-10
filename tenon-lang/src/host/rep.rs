@@ -1090,7 +1090,7 @@ macro_rules! natives {
         {
             #[allow(non_snake_case, unused_variables, unused_mut, unused_assignments)]
             fn native(self, path: &'static str) -> NativeFn {
-                let shapes = vec![$((<$a as HostArg>::shape(), <$a as HostArg>::BORROWED),)* $((<$last as Arg>::shape(), <$last as Arg>::BORROWED))?];
+                let shapes = [$((<$a as HostArg>::shape(), <$a as HostArg>::BORROWED),)* $((<$last as Arg>::shape(), <$last as Arg>::BORROWED))?];
                 let typed = typed(path, std::any::type_name::<fn($($a,)* $($last)?) -> R>(), shapes, <R as HostRet>::shape(), <R as HostRet>::FALLIBLE);
                 let words = (!typed.takes_cx && typed.params.iter().all(|p| *p == Shape::Word) && typed.result == Shape::Word).then(|| Words {
                     call: Box::new(move |ws: &[u64]| {
@@ -1161,7 +1161,7 @@ macro_rules! natives_each {
         {
             #[allow(non_snake_case, unused_variables, unused_mut, unused_assignments)]
             fn native(self, path: &'static str) -> NativeFn {
-                let shapes = vec![$((<$a as HostArg>::shape(), <$a as HostArg>::BORROWED),)* (<X as EachArg>::shape(), true)];
+                let shapes = [$((<$a as HostArg>::shape(), <$a as HostArg>::BORROWED),)* (<X as EachArg>::shape(), true)];
                 let typed = typed(path, std::any::type_name::<fn($($a,)* X) -> R>(), shapes, <R as HostRet>::shape(), <R as HostRet>::FALLIBLE);
                 R::native(move |c, last| {
                     let mut k = 0;
@@ -1187,13 +1187,17 @@ natives_each!(A B C);
 
 /// The `Typed` of the function `f` at `path` of the signature `sig`, its parameters' shapes and
 /// whether each is borrowed `shapes`, the context first where it takes it.
-fn typed(path: &'static str, sig: &'static str, mut shapes: Vec<(Shape, bool)>, result: Shape, fallible: bool) -> Typed {
+fn typed<const N: usize>(path: &'static str, sig: &'static str, shapes: [(Shape, bool); N], result: Shape, fallible: bool) -> Typed {
     let takes_cx = shapes.first().is_some_and(|(s, _)| *s == Shape::Cx);
-    if takes_cx {
-        shapes.remove(0);
+    let mut params = Vec::with_capacity(N - takes_cx as usize);
+    let mut borrowed = 0u32;
+    for (i, (s, b)) in shapes.into_iter().skip(takes_cx as usize).enumerate() {
+        if i < 32 {
+            borrowed |= (b as u32) << i;
+        }
+        params.push(s);
     }
-    let borrowed = shapes.iter().take(32).enumerate().fold(0u32, |m, (i, (_, b))| m | (*b as u32) << i);
-    Typed { path, sig, params: shapes.into_iter().map(|(s, _)| s).collect(), borrowed, result, fallible, takes_cx }
+    Typed { path, sig, params, borrowed, result, fallible, takes_cx }
 }
 
 /// A function of the run's context alone.
