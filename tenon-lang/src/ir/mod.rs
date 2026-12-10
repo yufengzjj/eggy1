@@ -22,8 +22,7 @@ pub use dump::{dump, dump_with, ty_text};
 pub use lint::lint;
 pub(crate) use lower::{Left, Lowered, State};
 pub(crate) use mono::InstKey;
-pub use lower::{callee, extern_decl, extern_methods, extern_path, extern_sig, foreign_path, holds_rc, in_rc, lower, lower_with, module_externs, module_types, opt_tags, role_of, role_trait, rust_trait};
-pub use mono::{mono, mono_lazily};
+pub use lower::{callee, extern_decl, extern_methods, extern_path, extern_sig, foreign_path, holds_rc, in_rc, lower, module_externs, module_types, opt_tags, role_of, role_trait, rust_trait};
 pub use own::ownership;
 pub use text::Text;
 
@@ -581,7 +580,7 @@ impl FnDef {
     }
 }
 
-/// Lowers `c`, then makes it monomorphic and marks ownership, checking the program after each
+/// Lowers `c` and makes it monomorphic, then marks ownership, checking the program after each
 /// pass.
 pub fn compile(c: &crate::Compiled) -> Result<Program, crate::Error> {
     compile_with(c, &[])
@@ -589,9 +588,7 @@ pub fn compile(c: &crate::Compiled) -> Result<Program, crate::Error> {
 
 /// `compile`, with the functions of the full names `exports` and what they call too.
 pub fn compile_with(c: &crate::Compiled, exports: &[&str]) -> Result<Program, crate::Error> {
-    let p = lower_with(c, exports)?;
-    lint(&p)?;
-    let p = mono(&p)?;
+    let p = lower::mono_with(c, exports)?;
     lint(&p)?;
     let p = ownership(&p);
     lint(&p)?;

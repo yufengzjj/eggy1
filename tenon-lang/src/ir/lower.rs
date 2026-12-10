@@ -21,19 +21,24 @@ type R<T> = Result<T, String>;
 /// The variables past this one are free: a type nothing tells, which `mono` makes `Nothing`.
 pub(super) const FREE: u32 = 1 << 20;
 
-/// Lowers the checked program `c`: its top level and every function it may call.
+/// Lowers the checked program `c`: its top level and every function it may call, polymorphic.
 pub fn lower(c: &Compiled) -> Result<Program, Error> {
-    lower_with(c, &[])
-}
-
-/// `lower`, with the functions of the full names `exports` and what they call too.
-pub fn lower_with(c: &Compiled, exports: &[&str]) -> Result<Program, Error> {
     let mut st = State::new(c);
     st.all_globals(c);
     let (st, r) = lower_main(c, st);
     r.map_err(Error::new)?;
     let names = st.names.clone();
-    names.enter(|| Lowering { c, st }.all(exports)).map_err(Error::new)
+    names.enter(|| Lowering { c, st }.all()).map_err(Error::new)
+}
+
+/// `c` lowered, with the functions of the full names `exports`, and made monomorphic: each
+/// function that is reached, of the top level or of a function without type variables, once
+/// for each list of types it is called with; a type no code tells made `Nothing`.
+pub(super) fn mono_with(c: &Compiled, exports: &[&str]) -> Result<Program, Error> {
+    let mut st = State::new(c);
+    st.all_globals(c);
+    let names = st.names.clone();
+    names.enter(|| Lowering { c, st }.mono(exports)).map_err(Error::new)
 }
 
 /// What lowering a program has made so far: the functions lowered, those named and not lowered
@@ -196,11 +201,6 @@ impl std::fmt::Debug for Lowered {
 }
 
 impl Compiled {
-    /// Lowers its top level where it is not lowered yet.
-    pub(crate) fn lower_main(&self) -> Result<(), Error> {
-        self.lowering(lower_main)
-    }
-
     /// Lowers the function a call of `d` runs where it is not lowered yet, and gives its number.
     pub(crate) fn lower_def(&self, d: &Arc<Def>) -> Result<FnId, Error> {
         self.lowering(|c, st| lower_def(c, st, d))
@@ -219,26 +219,6 @@ impl Compiled {
         let (st, r) = f(self, st);
         *held = Some(st);
         r.map_err(Error::new)
-    }
-
-    /// The program lowered one function at a time, each in a lowering of its own, in the order
-    /// `lower` takes them.
-    #[cfg(test)]
-    pub(crate) fn lowered_lazily(&self) -> Result<Program, Error> {
-        self.lowering(|c, mut st| {
-            st.all_globals(c);
-            (st, Ok(()))
-        })?;
-        self.lower_main()?;
-        while let Some(d) = self.lowering(|_, mut st| {
-            let d = st.pending.pop().map(|f| st.named[f as usize].0.clone());
-            (st, Ok(d))
-        })? {
-            self.lower_def(&d)?;
-        }
-        let st = self.lowered.0.lock().unwrap_or_else(|e| e.into_inner()).take().ok_or_else(|| Error::new("nothing lowered"))?;
-        let names = st.names.clone();
-        names.enter(|| Lowering { c: self, st }.program()).map_err(Error::new)
     }
 }
 
@@ -394,50 +374,6 @@ impl Compiled {
             Ok(k(lw.st.insts.get(id).expect("an instance made"), lw.poly(f), &lw.st))
         })
     }
-
-    /// The instance reserved first among those not made yet.
-    pub(crate) fn next_instance(&self) -> Result<Option<InstId>, Error> {
-        self.with_lowering(|lw| Ok(lw.st.insts.next()))
-    }
-
-    /// The program made monomorphic one instance at a time, each in a lowering of its own, from
-    /// the top level and the functions without type variables, as `mono` takes them.
-    pub(crate) fn mono_lazily(&self) -> Result<Program, Error> {
-        self.lowering(|c, mut st| {
-            st.all_globals(c);
-            (st, Ok(()))
-        })?;
-        self.lower_main()?;
-        while let Some(d) = self.lowering(|_, mut st| {
-            let d = st.pending.pop().map(|f| st.named[f as usize].0.clone());
-            (st, Ok(d))
-        })? {
-            self.lower_def(&d)?;
-        }
-        let value = self.with_lowering(|lw| lw.value())?;
-        self.with_main_instance(|_, _, _| ())?;
-        let roots: Vec<FnId> = self.with_lowered(None, |_, st| st.fns.iter().enumerate().filter(|(_, f)| f.as_ref().is_some_and(|f| f.vars == 0 && f.dicts.is_empty())).map(|(i, _)| i as FnId).collect())?;
-        for f in roots {
-            self.reserve_instance(f, Vec::new(), Vec::new())?;
-        }
-        while let Some(id) = self.next_instance()? {
-            self.with_instance(id, |_, _, _| ())?;
-        }
-        let held = self.lowered.0.lock().unwrap_or_else(|e| e.into_inner());
-        let st = held.as_ref().ok_or_else(|| Error::new("nothing lowered"))?;
-        let mut impls = st.impls.clone();
-        st.insts.put_instances(&mut impls);
-        Ok(Program {
-            stage: Stage::Mono,
-            globals: st.globals.clone(),
-            impls,
-            fns: st.insts.clone().made(),
-            main: st.main_inst.clone().ok_or_else(|| Error::new("the top level not made"))?,
-            value,
-            literals: literals(self),
-            names: st.names.clone(),
-        })
-    }
 }
 
 #[cfg(debug_assertions)]
@@ -497,7 +433,13 @@ impl super::lint::Env for Lowering<'_> {
 impl<'c> Lowering<'c> {
     /// The program of the top level, the functions of `exports` and every function they may
     /// call.
-    fn all(mut self, exports: &[&str]) -> R<Program> {
+    fn all(mut self) -> R<Program> {
+        self.exports(&[])?;
+        self.program()
+    }
+
+    /// Names the functions of `exports` and lowers every function named so far.
+    fn exports(&mut self, exports: &[&str]) -> R<()> {
         let c = self.c;
         for e in exports {
             let full = Full::find(e);
@@ -507,7 +449,37 @@ impl<'c> Lowering<'c> {
         while let Some(id) = self.st.pending.pop() {
             self.function(id)?;
         }
-        self.program()
+        Ok(())
+    }
+
+    /// The program of the top level, the functions of `exports` and every function they may
+    /// call, made monomorphic: the top level first, then the functions without type variables
+    /// in order, then what those reserve.
+    fn mono(mut self, exports: &[&str]) -> R<Program> {
+        self.st.main = Some(self.main()?);
+        self.exports(exports)?;
+        let value = self.value()?;
+        let main = self.st.main.take().expect("the top level lowered");
+        let made = self.with_insts(|m, lw| m.make_main(lw, &main))?;
+        let roots: Vec<FnId> = (0..self.st.fns.len() as FnId).filter(|&f| self.st.fns[f as usize].as_ref().is_some_and(|f| f.vars == 0 && f.dicts.is_empty())).collect();
+        self.with_insts(|m, lw| {
+            for f in roots {
+                m.reserve(lw, f, Vec::new(), Vec::new())?;
+            }
+            m.drain(lw)
+        })?;
+        let mut impls = self.st.impls;
+        self.st.insts.put_instances(&mut impls);
+        Ok(Program {
+            stage: Stage::Mono,
+            globals: self.st.globals,
+            impls,
+            fns: self.st.insts.made(),
+            main: made,
+            value,
+            literals: literals(self.c),
+            names: self.st.names,
+        })
     }
 
     /// The program of what is lowered, each function it names lowered.

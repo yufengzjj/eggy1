@@ -1,49 +1,14 @@
 //! One function per instance: from the top level and each function without type variables,
-//! every call's types and dictionaries put in place in a copy of the function it calls.
+//! every call's types and dictionaries put in place in a copy of the function it calls, each
+//! function lowered when an instance of it is first made (`lower::Lowering` is the `Polys`).
 
 use super::*;
-use crate::error::Error;
 use crate::hash::FastMap;
 
 /// The instances a function may have before its calls are taken as polymorphic recursion.
 const MAX_INSTANCES: usize = 256;
 /// The nesting of a type past which a function's instances are taken as polymorphic recursion.
 const MAX_DEPTH: usize = 24;
-
-/// `p` made monomorphic: each function that is reached, of the top level or of a function
-/// without type variables, once for each list of types it is called with, those put in place
-/// of its variables and its dictionaries in place of its constraints; a type no code tells
-/// made `Nothing`.
-pub fn mono(p: &Program) -> Result<Program, Error> {
-    let mut src = Whole(p);
-    let mut m = Insts::default();
-    let main = m.make_main(&mut src, &p.main).map_err(Error::new)?;
-    for (i, f) in p.fns.iter().enumerate() {
-        if f.vars == 0 && f.dicts.is_empty() {
-            m.reserve(&mut src, i as FnId, Vec::new(), Vec::new()).map_err(Error::new)?;
-        }
-    }
-    m.drain(&mut src).map_err(Error::new)?;
-    let mut impls = p.impls.clone();
-    m.put_instances(&mut impls);
-    Ok(Program {
-        stage: Stage::Mono,
-        globals: p.globals.clone(),
-        impls,
-        fns: m.made(),
-        main,
-        value: p.value.clone(),
-        literals: p.literals.clone(),
-        names: p.names.clone(),
-    })
-}
-
-/// `mono` of the program `c` lowered, each function it may call lowered first, as `lower` does,
-/// then each instance made on its own as it is asked for, in the order `mono` makes them; what
-/// lowering has made of `c` is kept.
-pub fn mono_lazily(c: &crate::Compiled) -> Result<Program, Error> {
-    c.mono_lazily()
-}
 
 /// The number of an instance: a function of a monomorphic program.
 pub(crate) type InstId = FnId;
@@ -60,35 +25,6 @@ pub(crate) trait Polys {
     /// The function `f`, ready, its body moved out where its only instance may take it, else
     /// none.
     fn take(&mut self, f: FnId) -> Option<FnDef>;
-}
-
-/// The functions of a program lowered whole.
-struct Whole<'p>(&'p Program);
-
-impl Polys for Whole<'_> {
-    fn ready(&mut self, _: FnId) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn poly(&self, f: FnId) -> &FnDef {
-        self.0.function(f)
-    }
-
-    fn name(&self, f: FnId) -> Sym {
-        self.0.function(f).name
-    }
-
-    fn impls(&self) -> &[ImplInfo] {
-        &self.0.impls
-    }
-
-    fn literal_ty(&self, i: LitId) -> Ty {
-        self.0.literals[i as usize].ty.clone()
-    }
-
-    fn take(&mut self, _: FnId) -> Option<FnDef> {
-        None
-    }
 }
 
 /// An instance: the function it is made of, the types and dictionaries it is made for, and its

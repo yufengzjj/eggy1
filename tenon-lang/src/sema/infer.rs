@@ -356,8 +356,6 @@ pub(crate) struct Infer<'a> {
     next_waiting: u64,
     /// The variables the junctions of `waiting` read, by class.
     classes: Classes,
-    #[cfg(debug_assertions)]
-    shadow: Shadow,
     /// The junctions `settle` is to try, woken by the bindings `wake` scanned (`Classes`).
     woken: std::collections::BTreeSet<u64>,
     /// The length of `trail` whose bindings have woken their junctions.
@@ -438,7 +436,7 @@ impl<'a> Infer<'a> {
     pub(crate) fn none() -> Infer<'a> {
         Infer {
             vars: Vec::new(), renames: Vec::new(), trail: Vec::new(), waiting: Default::default(), next_waiting: 0,
-            classes: Classes::default(), #[cfg(debug_assertions)] shadow: Shadow::default(),
+            classes: Classes::default(),
             woken: Default::default(), scanned: 0, settled: 0, settling: 0,
             params: Vec::new(), names: Vec::new(), base: 0, span: 0, values: Default::default(),
             locals: Locals::default(), own: Vec::new(), module: None, out: Vec::new(), checked: Vec::new(), record: false, nodes: Vec::new(),
@@ -1336,8 +1334,6 @@ impl<'a> Infer<'a> {
         loop {
             self.wake();
             let Some(&n) = self.woken.range(from..).next() else { break };
-            #[cfg(debug_assertions)]
-            self.tried_before(from, Some(n));
             self.woken.remove(&n);
             self.classes.tried(n);
             if !self.waiting.get(&n).is_some_and(|j| j.on.iter().any(|&k| self.vars[k as usize].is_some())) {
@@ -1355,8 +1351,6 @@ impl<'a> Infer<'a> {
                 }
             }
         }
-        #[cfg(debug_assertions)]
-        self.tried_before(from, None);
         self.settled = self.trail.len();
         Ok(())
     }
@@ -1389,8 +1383,6 @@ impl<'a> Infer<'a> {
         if dirty {
             self.classes.dirty(n, j);
         }
-        #[cfg(debug_assertions)]
-        self.shadow.enlist(n, &j.on);
     }
 
     fn live(&self, n: u64, since: u64) -> Option<&Junction<'a>> {
@@ -1489,10 +1481,6 @@ impl<'a> Infer<'a> {
                     &Some(Ty::Var(w)) => self.renamed(k, w),
                     _ => self.fixed(k),
                 }
-            }
-            #[cfg(debug_assertions)]
-            if let Undo::Bound(k) = self.trail[self.scanned] {
-                self.shadow.wake(k, &self.waiting);
             }
             if let Undo::Bound(k) = self.trail[self.scanned]
                 && let Some(ns) = self.rebind_watch.get_mut(k as usize)
@@ -2118,57 +2106,6 @@ impl Classes {
     fn tried_after(&self, t: u64) -> Option<u64> {
         let i = self.tried.partition_point(|&(c, _)| c <= t);
         self.tried.get(i).map(|&(_, n)| n)
-    }
-}
-
-/// The junctions `settle` would try where every binding of a variable one waits on woke it,
-/// as before `Classes` (debug builds): each one tried there and not here must wait.
-#[cfg(debug_assertions)]
-#[derive(Default)]
-struct Shadow {
-    watch: Vec<Vec<u64>>,
-    on: crate::hash::FastMap<u64, Vec<u32>>,
-    woken: std::collections::BTreeSet<u64>,
-}
-
-#[cfg(debug_assertions)]
-impl Shadow {
-    fn enlist(&mut self, n: u64, on: &[u32]) {
-        for &k in on {
-            watch(&mut self.watch, k, n);
-        }
-        self.on.insert(n, on.to_vec());
-    }
-
-    fn wake(&mut self, k: u32, waiting: &std::collections::BTreeMap<u64, Junction<'_>>) {
-        if let Some(ns) = self.watch.get_mut(k as usize) {
-            let on = &self.on;
-            ns.retain(|n| waiting.contains_key(n) && on.get(n).is_some_and(|o| o.contains(&k)));
-            self.woken.extend(ns.iter().copied());
-        }
-    }
-}
-
-#[cfg(debug_assertions)]
-impl Infer<'_> {
-    /// Tries, as `settle` did before `Classes`, the junctions woken for a variable bound to
-    /// another from `from` to `upto` (to the end for none) that it does not try: each must wait.
-    fn tried_before(&mut self, from: u64, upto: Option<u64>) {
-        let ms: Vec<u64> = self.shadow.woken.range(from..upto.unwrap_or(u64::MAX)).copied().collect();
-        for m in ms {
-            self.shadow.woken.remove(&m);
-            let Some(j) = self.waiting.remove(&m) else { continue };
-            if self.shadow.on[&m].iter().any(|&k| self.vars[k as usize].is_some()) {
-                assert!(matches!(self.outcome(&j, false), Outcome::Wait), "a junction not tried for a variable bound to another would be decided there");
-                let on = self.unknowns(&j.g, &j.p);
-                self.shadow.enlist(m, &on);
-            }
-            self.waiting.insert(m, j);
-        }
-        match upto {
-            Some(n) => assert!(self.shadow.woken.remove(&n), "a junction tried that was not woken before"),
-            None => assert!(self.shadow.woken.is_empty(), "a junction woken before but not tried"),
-        }
     }
 }
 

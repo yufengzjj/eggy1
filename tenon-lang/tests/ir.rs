@@ -61,26 +61,12 @@ fn each_checked(dir: &Path, check: impl Fn(&tenon_lang::Compiled, &str, usize) -
 /// Each program of the `.tn` files of `dir` the check passes: its name and what lowering it gave.
 fn lowered(dir: &Path) -> (usize, Vec<(String, String)>) {
     each_checked(dir, |c, src, failed| {
-        let e = ir::compile(c).err()?;
+        let e = ir::lower(c).and_then(|p| ir::lint(&p)).and_then(|()| ir::compile(c).map(drop)).err()?;
         let dump = match (failed < 8, ir::lower(c)) {
             (true, Ok(l)) => format!("\n{src}\n{}", ir::dump(&l)),
             _ => String::new(),
         };
         Some(format!("{e}{dump}"))
-    })
-}
-
-/// Each program of the `.tn` files of `dir` the check passes whose instances made one at a time
-/// differ from those made whole: its name and the two.
-fn made_lazily(dir: &Path) -> (usize, Vec<(String, String)>) {
-    each_checked(dir, |c, _, _| {
-        let whole = ir::lower(c).and_then(|p| ir::mono(&p)).map(|p| ir::dump(&p));
-        let lazy = ir::mono_lazily(c).and_then(|p| ir::lint(&p).map(|()| ir::dump(&p)));
-        match (whole, lazy) {
-            (Ok(w), Ok(l)) if w == l => None,
-            (Err(w), Err(l)) if w.message() == l.message() => None,
-            (w, l) => Some(format!("whole:\n{}\none at a time:\n{}", w.unwrap_or_else(|e| e.to_string()), l.unwrap_or_else(|e| e.to_string()))),
-        }
     })
 }
 
@@ -94,18 +80,6 @@ fn every_checked_program_lowers() {
     failed.extend(more);
     let report: Vec<String> = failed.iter().map(|(p, e)| format!("{p}: {e}")).collect();
     assert!(failed.is_empty(), "{} of {} programs not lowered:\n{}", failed.len(), n + m, report.join("\n"));
-}
-
-#[test]
-fn instances_made_one_at_a_time_are_those_made_whole() {
-    install();
-    let lang = dir("tests/lang");
-    std::env::set_current_dir(&lang).unwrap();
-    let (n, mut failed) = made_lazily(&lang);
-    let (m, more) = made_lazily(&dir("tests/bench"));
-    failed.extend(more);
-    let report: Vec<String> = failed.iter().take(4).map(|(p, e)| format!("{p}: {e}")).collect();
-    assert!(failed.is_empty(), "{} of {} programs differ:\n{}", failed.len(), n + m, report.join("\n"));
 }
 
 #[test]
