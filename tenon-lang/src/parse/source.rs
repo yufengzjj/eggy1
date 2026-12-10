@@ -331,14 +331,15 @@ impl Compiled {
     }
 
     fn apply_ordered(&mut self, items: &[(usize, &str)], lexed: &[Lexed<'_>], text_at: usize, defs: &mut Defs, lets: &mut Lets) -> Result<(), (usize, String)> {
-        let (groups, new, deps) = order(items, lexed, defs)?;
+        let (groups, together, new, deps) = order(items, lexed, defs)?;
         // After the imports the text starts with, which may be libraries (`import`).
         let mut new = Some(new);
         let mut first = None;
         let mut failed: Vec<bool> = Vec::new();
-        for (group, together) in groups {
+        for (g, together) in together.into_iter().enumerate() {
+            let group = groups.get(g);
             // After an error, an item that uses one that failed is not read.
-            if first.is_some() && group.iter().any(|k| deps[*k].iter().any(|j| failed[*j])) {
+            if first.is_some() && group.iter().any(|k| deps.get(*k).iter().any(|j| failed[*j])) {
                 group.iter().for_each(|k| failed[*k] = true);
                 continue;
             }
@@ -356,7 +357,7 @@ impl Compiled {
                     super::names::read_at((text_at, k));
                     self.item(items[k].1, lexed[k].as_deref().ok(), defs, lets).map_err(|e| (k, e))
                 }
-                true => self.forms(&group, items, lexed, text_at, defs, lets),
+                true => self.forms(group, items, lexed, text_at, defs, lets),
             };
             if let Err(e) = r {
                 failed.resize(items.len(), false);
@@ -993,8 +994,8 @@ enum Defines {
 }
 
 /// The order the items of a source text are read in, as groups: each item after the items it
-/// uses, `true` for a group of `def` items that call each other (through `@inline` ones too),
-/// which are read together; and the full names of the functions the items define anew, in the
+/// uses, and for each group whether it is `def` items that call each other (through `@inline`
+/// ones too), which are read together; and the full names of the functions the items define anew, in the
 /// order of the items, which take their places in the program in that order; and the items
 /// each item uses. The functions (`def` without `@inline`) of the text are seen from every
 /// item, and a global variable's definition from the bodies of `def`s; statements, definitions
@@ -1002,7 +1003,7 @@ enum Defines {
 /// after it, an item that uses one before a later definition of it read first. Where items
 /// other than functions use each other, an error for one of them.
 #[allow(clippy::type_complexity)]
-fn order(items: &[(usize, &str)], lexed: &[Lexed<'_>], defs: &Defs) -> Result<(Vec<(Vec<usize>, bool)>, Vec<Full>, Vec<Vec<usize>>), (usize, String)> {
+fn order(items: &[(usize, &str)], lexed: &[Lexed<'_>], defs: &Defs) -> Result<(Lists, Vec<bool>, Vec<Full>, Lists), (usize, String)> {
     let n = items.len();
     let own = super::names::own();
     let mut kinds = Vec::with_capacity(n);
@@ -1121,7 +1122,7 @@ fn order(items: &[(usize, &str)], lexed: &[Lexed<'_>], defs: &Defs) -> Result<(V
             mentioned.entry(*m).or_default().push(j);
         }
     }
-    let mut deps: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut deps = Lists::with_capacity(n, 2 * n);
     let mut chain: Option<usize> = None;
     let mut import: Option<usize> = None;
     // Each type item uses the one before it, so using the last uses them all, which leaves the
@@ -1129,28 +1130,29 @@ fn order(items: &[(usize, &str)], lexed: &[Lexed<'_>], defs: &Defs) -> Result<(V
     let mut last_type: Option<usize> = None;
     for k in 0..n {
         let body = matches!(kinds[k], Defines::Function(_) | Defines::Inline(_) | Defines::Impl);
-        deps[k].extend(last_type);
+        deps.items.extend(last_type);
         if kinds[k] == Defines::Type {
-            deps[k].extend(import);
+            deps.items.extend(import);
             last_type = Some(k);
+            deps.close();
             continue;
         }
         match body {
-            true => deps[k].extend(import),
+            true => deps.items.extend(import),
             false => {
-                deps[k].extend(chain);
+                deps.items.extend(chain);
                 chain = Some(k);
             }
         }
         match &kinds[k] {
             Defines::Import => import = Some(k),
-            Defines::Function(f) => deps[k].extend(functions.get(f).filter(|j| **j != k)),
+            Defines::Function(f) => deps.items.extend(functions.get(f).filter(|j| **j != k)),
             Defines::Inline(f) => {
                 let (by, same) = (mentioned.get(f), inlines.get(f));
                 let mut js: Vec<usize> = by.into_iter().chain(same).flatten().copied().filter(|j| *j < k).collect();
                 js.sort_unstable();
                 js.dedup();
-                deps[k].extend(js);
+                deps.items.extend(js);
             }
             _ => {}
         }
@@ -1159,10 +1161,10 @@ fn order(items: &[(usize, &str)], lexed: &[Lexed<'_>], defs: &Defs) -> Result<(V
                 && defs.get_full(*m).is_none()
                 && (j != k || matches!(kinds[k], Defines::Function(_)))
             {
-                deps[k].push(j);
+                deps.push(j);
             }
             match inline.get(m) {
-                Some(js) if let Some(&j) = js.iter().rev().find(|j| **j < k) => deps[k].push(j),
+                Some(js) if let Some(&j) = js.iter().rev().find(|j| **j < k) => deps.push(j),
                 Some(_) if body && defs.get_full(*m).is_none() => {
                     let what = match matches!(&kinds[k], Defines::Inline(f) if f == m) {
                         true => "it cannot call itself: define it without @inline",
@@ -1177,20 +1179,22 @@ fn order(items: &[(usize, &str)], lexed: &[Lexed<'_>], defs: &Defs) -> Result<(V
                 _ => {}
             }
             if body && let Some(&j) = globals.get(m) {
-                deps[k].push(j);
+                deps.push(j);
             }
         }
+        deps.close();
     }
-    let comps = components(&deps);
-    let mut out = Vec::with_capacity(comps.len());
-    for c in comps {
-        let together = c.len() > 1 || deps[c[0]].contains(&c[0]);
-        if together && let Some(&k) = c.iter().find(|k| !matches!(kinds[**k], Defines::Function(_) | Defines::Inline(_))) {
+    let groups = components(&deps);
+    let mut together = Vec::with_capacity(groups.len());
+    for g in 0..groups.len() {
+        let c = groups.get(g);
+        let both = c.len() > 1 || deps.get(c[0]).contains(&c[0]);
+        if both && let Some(&k) = c.iter().find(|k| !matches!(kinds[**k], Defines::Function(_) | Defines::Inline(_))) {
             let other = c.iter().find(|j| **j != k).copied().unwrap_or(k);
             let line = |j: usize| items[j].0;
             return Err((k, format!("this item uses the item at line {}, which uses it: only functions (def without @inline) may use each other", line(other))));
         }
-        out.push((c, together));
+        together.push(both);
     }
     let mut seen = FastMap::<(bool, Full), ()>::default();
     let new = kinds.iter().enumerate().filter_map(|(k, d)| match d {
@@ -1202,22 +1206,55 @@ fn order(items: &[(usize, &str)], lexed: &[Lexed<'_>], defs: &Defs) -> Result<(V
         }
         _ => None,
     });
-    Ok((out, new.collect(), deps))
+    Ok((groups, together, new.collect(), deps))
 }
 
-/// The strongly connected components of the graph whose node `k` uses the nodes `deps[k]`,
+/// Lists of numbers kept one after another in one list, so that making one allocates nothing:
+/// list `k` is `items[starts[k]..starts[k + 1]]`.
+struct Lists {
+    items: Vec<usize>,
+    starts: Vec<usize>,
+}
+
+impl Lists {
+    fn with_capacity(lists: usize, items: usize) -> Lists {
+        let mut starts = Vec::with_capacity(lists + 1);
+        starts.push(0);
+        Lists { items: Vec::with_capacity(items), starts }
+    }
+
+    /// Adds `x` to the list being made.
+    fn push(&mut self, x: usize) {
+        self.items.push(x);
+    }
+
+    /// Ends the list being made.
+    fn close(&mut self) {
+        self.starts.push(self.items.len());
+    }
+
+    fn len(&self) -> usize {
+        self.starts.len() - 1
+    }
+
+    fn get(&self, k: usize) -> &[usize] {
+        &self.items[self.starts[k]..self.starts[k + 1]]
+    }
+}
+
+/// The strongly connected components of the graph whose node `k` uses the nodes `deps.get(k)`,
 /// each sorted, in an order where a component comes after those it uses and else by its
 /// first node.
-fn components(deps: &[Vec<usize>]) -> Vec<Vec<usize>> {
+fn components(deps: &Lists) -> Lists {
     struct Tarjan<'d> {
-        deps: &'d [Vec<usize>],
+        deps: &'d Lists,
         index: Vec<Option<usize>>,
         low: Vec<usize>,
         on: Vec<bool>,
         stack: Vec<usize>,
         next: usize,
         comp: Vec<usize>,
-        comps: Vec<Vec<usize>>,
+        comps: Lists,
     }
     impl Tarjan<'_> {
         fn visit(&mut self, v: usize) {
@@ -1226,7 +1263,7 @@ fn components(deps: &[Vec<usize>]) -> Vec<Vec<usize>> {
             self.next += 1;
             self.stack.push(v);
             self.on[v] = true;
-            for &w in &self.deps[v] {
+            for &w in self.deps.get(v) {
                 match self.index[w] {
                     None => {
                         self.visit(w);
@@ -1237,22 +1274,23 @@ fn components(deps: &[Vec<usize>]) -> Vec<Vec<usize>> {
                 }
             }
             if Some(self.low[v]) == self.index[v] {
-                let mut c = Vec::new();
+                let (c, from) = (self.comps.len(), self.comps.items.len());
                 while let Some(w) = self.stack.pop() {
                     self.on[w] = false;
-                    self.comp[w] = self.comps.len();
-                    c.push(w);
+                    self.comp[w] = c;
+                    self.comps.push(w);
                     if w == v {
                         break;
                     }
                 }
-                c.sort_unstable();
-                self.comps.push(c);
+                self.comps.items[from..].sort_unstable();
+                self.comps.close();
             }
         }
     }
     let n = deps.len();
-    let mut t = Tarjan { deps, index: vec![None; n], low: vec![0; n], on: vec![false; n], stack: Vec::new(), next: 0, comp: vec![0; n], comps: Vec::new() };
+    let comps = Lists::with_capacity(n, n);
+    let mut t = Tarjan { deps, index: vec![None; n], low: vec![0; n], on: vec![false; n], stack: Vec::with_capacity(n), next: 0, comp: vec![0; n], comps };
     for v in 0..n {
         if t.index[v].is_none() {
             t.visit(v);
@@ -1260,28 +1298,40 @@ fn components(deps: &[Vec<usize>]) -> Vec<Vec<usize>> {
     }
     let m = t.comps.len();
     let mut waits = vec![0usize; m];
-    let mut users: Vec<Vec<usize>> = vec![Vec::new(); m];
+    // Each component that uses another, by the one it uses, as (used, user).
+    let mut uses: Vec<(usize, usize)> = Vec::with_capacity(deps.items.len());
     let mut seen: Vec<usize> = Vec::new();
-    for (v, ds) in deps.iter().enumerate() {
+    for v in 0..n {
         seen.clear();
-        seen.extend(ds.iter().map(|w| t.comp[*w]).filter(|c| *c != t.comp[v]));
+        seen.extend(deps.get(v).iter().map(|w| t.comp[*w]).filter(|c| *c != t.comp[v]));
         seen.sort_unstable();
         seen.dedup();
         waits[t.comp[v]] += seen.len();
-        for &c in &seen {
-            users[c].push(t.comp[v]);
-        }
+        uses.extend(seen.iter().map(|&c| (c, t.comp[v])));
     }
-    let mut ready: std::collections::BinaryHeap<std::cmp::Reverse<(usize, usize)>> = (0..m).filter(|c| waits[*c] == 0).map(|c| std::cmp::Reverse((t.comps[c][0], c))).collect();
-    let mut out = Vec::with_capacity(m);
+    uses.sort_unstable_by_key(|(c, _)| *c);
+    let mut users = Lists::with_capacity(m, uses.len());
+    let mut at = 0;
+    for c in 0..m {
+        while at < uses.len() && uses[at].0 == c {
+            users.push(uses[at].1);
+            at += 1;
+        }
+        users.close();
+    }
+    let mut ready: std::collections::BinaryHeap<std::cmp::Reverse<(usize, usize)>> = (0..m).filter(|c| waits[*c] == 0).map(|c| std::cmp::Reverse((t.comps.get(c)[0], c))).collect();
+    let mut out = Lists::with_capacity(m, n);
     while let Some(std::cmp::Reverse((_, c))) = ready.pop() {
-        for &u in &users[c] {
+        for &u in users.get(c) {
             waits[u] -= 1;
             if waits[u] == 0 {
-                ready.push(std::cmp::Reverse((t.comps[u][0], u)));
+                ready.push(std::cmp::Reverse((t.comps.get(u)[0], u)));
             }
         }
-        out.push(std::mem::take(&mut t.comps[c]));
+        for &k in t.comps.get(c) {
+            out.push(k);
+        }
+        out.close();
     }
     out
 }
