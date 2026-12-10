@@ -155,9 +155,40 @@ pub(crate) struct Spacing {
     pub(crate) after: bool,
 }
 
+const NAME: u8 = 1;
+const NAME_START: u8 = 2;
+const SYMBOL: u8 = 4;
+
+/// The classes of the ASCII characters by byte: a lookup is a few instructions, where the
+/// comparisons of `char::is_ascii_alphanumeric` are a dozen per character of a name.
+static CLASS: [u8; 128] = {
+    let mut t = [0u8; 128];
+    let mut c = 0;
+    while c < 128 {
+        let b = c as u8;
+        if b.is_ascii_alphanumeric() || b == b'_' {
+            t[c] |= NAME;
+        }
+        if b.is_ascii_alphabetic() || b == b'_' {
+            t[c] |= NAME_START;
+        }
+        if matches!(b, b'!' | b'$' | b'%' | b'&' | b'*' | b'+' | b',' | b'-' | b'.' | b'/' | b':' | b'<' | b'=' | b'>' | b'?' | b'@' | b'^' | b'|' | b'~') {
+            t[c] |= SYMBOL;
+        }
+        c += 1;
+    }
+    t
+};
+
+#[inline]
+fn class(c: char) -> u8 {
+    CLASS.get(c as usize).copied().unwrap_or(0)
+}
+
 /// The characters a symbol run is made of.
+#[inline]
 pub(crate) fn symbol_char(c: char) -> bool {
-    matches!(c, '!' | '$' | '%' | '&' | '*' | '+' | ',' | '-' | '.' | '/' | ':' | '<' | '=' | '>' | '?' | '@' | '^' | '|' | '~')
+    class(c) & SYMBOL != 0
 }
 
 /// The token of the symbol run `s`: a reserved one, else an operator's name.
@@ -217,12 +248,14 @@ pub(crate) fn host_name(f: &str) -> String {
     }
 }
 
+#[inline]
 pub(crate) fn name_start(c: char) -> bool {
-    c.is_ascii_alphabetic() || c == '_'
+    class(c) & NAME_START != 0
 }
 
+#[inline]
 pub(crate) fn name_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_'
+    class(c) & NAME != 0
 }
 
 /// A token and the bytes `start..end` of the text it is lexed from that it is written with.
@@ -285,6 +318,15 @@ pub(crate) fn lex_into<'s>(s: &'s str, out: &mut Vec<Token<'s>>) -> Result<(), S
                 (Tok::Num(n), len)
             }
             c if name_start(c as char) => {
+                let mut e = i + 1;
+                while e < cs.len() && CLASS.get(cs[e] as usize).is_some_and(|k| k & NAME != 0) {
+                    e += 1;
+                }
+                if cs.get(e) != Some(&b'.') && !cs[e..].starts_with(b"::") {
+                    out.push(Token { tok: Tok::Name(&s[i..e]), start: i as u32, end: e as u32 });
+                    i = e;
+                    continue;
+                }
                 let len = name_len(&s[i..])?;
                 match &s[i + len..] {
                     r if r.starts_with('.') && r[1..].starts_with(|c: char| symbol_char(c) && c != '.') => {
@@ -430,6 +472,60 @@ pub fn code_part(s: &str) -> &str {
         }
     }
     s
+}
+
+/// The position of the first `\n` of `b` from `from` on, or its length: eight bytes at a time,
+/// since most of a source's text is comments.
+pub(crate) fn line_end(b: &[u8], mut from: usize) -> usize {
+    const ONES: u64 = 0x0101_0101_0101_0101;
+    while from + 8 <= b.len() {
+        let w = u64::from_le_bytes(b[from..from + 8].try_into().expect("eight bytes")) ^ (ONES * b'\n' as u64);
+        let zero = w.wrapping_sub(ONES) & !w & (ONES << 7);
+        if zero != 0 {
+            return from + (zero.trailing_zeros() / 8) as usize;
+        }
+        from += 8;
+    }
+    b[from..].iter().position(|&c| c == b'\n').map_or(b.len(), |k| from + k)
+}
+
+/// `text.lines().map(code_depth)` in one pass over the bytes: each line's code and the
+/// parentheses it opens less those it closes.
+pub(crate) fn line_codes(text: &str) -> Vec<(&str, i32)> {
+    let b = text.as_bytes();
+    let mut out = Vec::with_capacity(b.len() / 32 + 1);
+    let mut i = 0;
+    while i < b.len() {
+        let start = i;
+        let (mut d, mut code_end, mut string) = (0, None, false);
+        while i < b.len() && b[i] != b'\n' {
+            match b[i] {
+                b'#' => {
+                    code_end = Some(i);
+                    i = line_end(b, i);
+                    break;
+                }
+                b'(' => d += 1,
+                b')' => d -= 1,
+                b'"' => string = true,
+                _ => {}
+            }
+            i += 1;
+        }
+        let mut line = &text[start..i];
+        if i < b.len()
+            && let Some(l) = line.strip_suffix('\r')
+        {
+            line = l;
+        }
+        out.push(match (string, code_end) {
+            (true, _) => code_depth(line),
+            (false, Some(e)) => (&text[start..e], d),
+            (false, None) => (line, d),
+        });
+        i += 1;
+    }
+    out
 }
 
 /// `code_part(s)` and its `depth_of`, read in one pass where `s` has no string literal before a comment.

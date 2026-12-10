@@ -1375,7 +1375,7 @@ impl<'t> Reader<'t> {
     /// The attributes `@ATTR ...` of an `extern`, `foreign` or `trait` item or a method, and the
     /// Rust path of its `@rust PATH`.
     fn attrs(&mut self) -> Result<(Vec<Sym>, Option<Sym>), String> {
-        let (mut attrs, mut path) = (Vec::new(), None);
+        let (mut attrs, mut path) = (Vec::with_capacity(2), None);
         while matches!(self.peek(), Some(Tok::At)) {
             self.bump();
             match self.name_sym("an attribute after @")? {
@@ -1433,7 +1433,7 @@ impl<'t> Reader<'t> {
     fn signature(&mut self, after: &str) -> Result<(Sym, Vec<(Sym, Sym, bool)>, Vec<(usize, Sym)>), String> {
         self.expect(Tok::Open, || format!("( of a signature after {after}"))?;
         let name = self.defined_name_sym(|| format!("a name after {after} ("))?;
-        let (mut params, mut attrs) = (Vec::new(), Vec::new());
+        let (mut params, mut attrs) = (Vec::with_capacity(4), Vec::new());
         while self.peek() != Some(&Tok::Close) {
             while self.peek() == Some(&Tok::At) {
                 self.bump();

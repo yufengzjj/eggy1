@@ -274,3 +274,24 @@ fn calls_follow_signatures() {
     let (c, p) = probe("k = 0", "num", "(if k id id)").unwrap();
     assert_eq!(p, app("if", vec![Pipe::global(global(&c, "k")), id(), id()]), "a global variable in an expression");
 }
+
+#[test]
+fn line_codes_are_those_of_each_line() {
+    for t in ["", "a", "a\n", "a\n\n", "a\r\nb", "a\rb\n(c # d)\r\n", "x \"(#\" (y) # z\n((", "#\n# (\n", "a\r"] {
+        let want: Vec<(&str, i32)> = t.lines().map(crate::parse::lexer::code_depth).collect();
+        assert_eq!(crate::parse::lexer::line_codes(t), want, "{t:?}");
+    }
+    for (_, t) in crate::std::SOURCES {
+        let want: Vec<(&str, i32)> = t.lines().map(crate::parse::lexer::code_depth).collect();
+        assert_eq!(crate::parse::lexer::line_codes(t), want);
+    }
+}
+
+#[test]
+fn line_end_finds_the_first_newline() {
+    let t = b"0123456789abcdef\nxy\n0123456789";
+    for from in 0..t.len() {
+        let want = t[from..].iter().position(|&c| c == b'\n').map_or(t.len(), |k| from + k);
+        assert_eq!(crate::parse::lexer::line_end(t, from), want);
+    }
+}

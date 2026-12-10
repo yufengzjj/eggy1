@@ -1295,7 +1295,13 @@ pub(crate) fn inner_items(item: &str, skip: usize) -> Vec<&str> {
 /// Whether white space follows a `(` in `item`; where none does, a sub-item's text starts with
 /// `(extern` where its tokens do (`starts_extern`).
 pub(crate) fn spaced(item: &str) -> bool {
-    item.as_bytes().windows(2).any(|w| w[0] == b'(' && w[1].is_ascii_whitespace())
+    item.split('(').skip(1).any(|r| r.starts_with(|c: char| c.is_ascii_whitespace()))
+}
+
+/// `spaced` of the text the tokens `toks` are lexed from: a `(` whose next token does not start
+/// right after it.
+pub(crate) fn spaced_tokens(toks: &[Token<'_>]) -> bool {
+    toks.iter().enumerate().any(|(i, t)| matches!(t.tok, Tok::Open) && toks.get(i + 1).is_none_or(|n| n.start != t.end))
 }
 
 /// Whether the tokens `toks` of a sub-item start `(extern`, as its text does where it is not
@@ -1396,7 +1402,7 @@ pub(crate) fn impl_item(item: &str, toks: Option<&[Token<'_>]>, defs: &crate::se
     let texts = std::cell::OnceCell::new();
     let text = |j: usize| texts.get_or_init(|| inner_items(item, 1))[j];
     let parts = toks.map(|t| inner_tokens(t, 1));
-    let spaced = spaced(item);
+    let spaced = toks.is_none_or(spaced_tokens);
     let is_extern = |j: usize, stoks: &[Token<'_>]| match parts.is_some() && !spaced {
         true => starts_extern(stoks),
         false => text(j).starts_with("(extern"),

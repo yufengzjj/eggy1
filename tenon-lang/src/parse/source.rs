@@ -6,7 +6,7 @@ use crate::sema::ast::{Pipe, Slot};
 use crate::sema::defs::{Def, DefKind, Definition, Defs, Named, sig_of};
 use crate::hash::FastMap;
 use crate::sema::program::Compiled;
-use super::lexer::{NO_CRATE, NO_EXTERN, NO_FOREIGN, NO_RUST, Tok, Token, code_depth, lex};
+use super::lexer::{NO_CRATE, NO_EXTERN, NO_FOREIGN, NO_RUST, Tok, Token, lex};
 use crate::sema::elab::{TopNames, parse_assign_on, parse_statement};
 use crate::error::Error;
 use crate::types::Ty;
@@ -302,8 +302,15 @@ impl Compiled {
 
     fn apply_items(&mut self, text: &Text, defs: &mut Defs, lets: &mut Lets, lines: bool) -> Result<(), String> {
         let _reading = Reading::of(text);
-        let items = items_of(text)?;
         let registered = lets.registered();
+        let split;
+        let items = match registered.then(|| crate::host::registry::items_of_source(text)).flatten() {
+            Some(all) => all,
+            None => {
+                split = items_of(text)?;
+                &split[..]
+            }
+        };
         let own = super::names::own();
         let lexed: Vec<Lexed<'_>> = items
             .iter()
@@ -318,7 +325,7 @@ impl Compiled {
             p.space.next_text += 1;
             (p.space.next_text - 1, p.space.at)
         });
-        let r = self.apply_ordered(&items, &lexed, text_at, defs, lets).map_err(|(k, e)| at(k, e));
+        let r = self.apply_ordered(items, &lexed, text_at, defs, lets).map_err(|(k, e)| at(k, e));
         super::names::parsed_mut(|p| p.space.at = outer_at);
         r
     }
@@ -728,7 +735,7 @@ pub(crate) fn items_of(text: &str) -> Result<Vec<(usize, &str)>, String> {
     let (mut open, mut depth, mut start, mut from, mut to) = (false, 0i32, 0, 0, 0);
     let mut items: Vec<(usize, &str)> = Vec::new();
     let at = |l: &str| l.as_ptr() as usize - text.as_ptr() as usize;
-    let codes: Vec<(&str, i32)> = text.lines().map(code_depth).collect();
+    let codes = super::lexer::line_codes(text);
     // The code of the next line with any, which continues an item when it starts with `|>`.
     let next_code = |n: usize| codes[n + 1..].iter().map(|c| c.0.trim()).find(|c| !c.is_empty());
     for (n, &(code, d)) in codes.iter().enumerate() {
@@ -1075,7 +1082,11 @@ fn order(items: &[(usize, &str)], lexed: &[Lexed<'_>], defs: &Defs) -> Result<(V
     let operators = names.values().any(|f| super::lexer::is_operator_name(&f.name));
     let mentions: Vec<Vec<Full>> = (0..n)
         .map(|k| {
+            // An implementation whose methods are all `extern` uses nothing a body would.
             let toks = lexed[k].as_deref().unwrap_or(&[]);
+            if kinds[k] == Defines::Impl && !toks.iter().any(|t| matches!(t.tok, Tok::Name("def"))) {
+                return Vec::new();
+            }
             let body = &toks[starts[k].min(toks.len())..];
             let local = |m: &str| params[k].iter().any(|p| *p == m);
             let mut ns: Vec<Full> = Vec::new();
@@ -1113,13 +1124,15 @@ fn order(items: &[(usize, &str)], lexed: &[Lexed<'_>], defs: &Defs) -> Result<(V
     let mut deps: Vec<Vec<usize>> = vec![Vec::new(); n];
     let mut chain: Option<usize> = None;
     let mut import: Option<usize> = None;
-    let mut types: Vec<usize> = Vec::new();
+    // Each type item uses the one before it, so using the last uses them all, which leaves the
+    // order the same.
+    let mut last_type: Option<usize> = None;
     for k in 0..n {
         let body = matches!(kinds[k], Defines::Function(_) | Defines::Inline(_) | Defines::Impl);
-        deps[k].extend(types.iter().copied());
+        deps[k].extend(last_type);
         if kinds[k] == Defines::Type {
             deps[k].extend(import);
-            types.push(k);
+            last_type = Some(k);
             continue;
         }
         match body {

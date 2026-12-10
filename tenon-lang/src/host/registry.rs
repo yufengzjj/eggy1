@@ -197,7 +197,8 @@ macro_rules! typed {
 }
 
 /// An item of a registered source: the line it starts on, the comment line right before it,
-/// and its code on one line.
+/// and its code on one line (empty for `extern`, `rust` and `crate` items, which `read_item` reads
+/// from their place in the source).
 pub(crate) type Item = (usize, Option<String>, String);
 
 /// The items of a registered source the language reads before any program, by their head.
@@ -222,9 +223,11 @@ pub(crate) struct Items {
     pub(crate) read: Vec<crate::parse::reader::Extern>,
     /// For each of `impls`, its tokens and its `extern` methods read, in order, where it lexes.
     pub(crate) impl_read: Vec<Option<(Vec<crate::parse::lexer::Token<'static>>, Vec<crate::parse::reader::Extern>)>>,
-    /// The line each of `impls` ends on and its text's place in the source, from its first code
-    /// as `source::items_of` starts it, so that its tokens' places are the item's.
-    pub(crate) impl_spans: Vec<(usize, std::ops::Range<usize>)>,
+    /// The place in the source of the text of each of `impls`, from its first code as
+    /// `source::items_of` starts it, so that its tokens' places are the item's.
+    pub(crate) impl_spans: Vec<std::ops::Range<usize>>,
+    /// Every item of the source and its line (`source::items_of`), which the prelude reads.
+    pub(crate) all: Vec<(usize, &'static str)>,
 }
 
 type Bucket = fn(&mut Items) -> &mut Vec<Item>;
@@ -233,7 +236,29 @@ type Spans = fn(&mut Items) -> Option<&mut Vec<std::ops::Range<usize>>>;
 
 impl Items {
     /// The items of `text`, read once.
-    pub(crate) fn of(text: &str) -> Result<Items, String> {
+    pub(crate) fn of(text: &'static str) -> Result<Items, String> {
+        let Ok(all) = crate::parse::source::items_of(text) else { return Items::by_lines(text) };
+        let mut items = Items::default();
+        let at = |l: &str| l.as_ptr() as usize - text.as_ptr() as usize;
+        for &(line, item) in &all {
+            let Some((bucket, spans)) = Items::bucket(item) else { continue };
+            let span = at(item)..at(item) + item.len();
+            spans(&mut items).map(|s| s.push(span.clone()));
+            // These are read from their place in the source (`read_item`), and written on one
+            // line only where they do not lex.
+            let from_span = ["(extern", "(rust", "(crate"].iter().any(|h| item.starts_with(h));
+            let decl = if from_span { String::new() } else { one_line(item) };
+            bucket(&mut items).push((line, doc_before(text, at(item)), decl));
+            if items.impls.len() > items.impl_spans.len() {
+                items.impl_spans.push(span);
+            }
+        }
+        items.all = all;
+        Ok(items)
+    }
+
+    /// `of` line by line, for its error where `source::items_of` finds an item unclosed.
+    fn by_lines(text: &str) -> Result<Items, String> {
         let mut items = Items::default();
         let mut doc: Option<&str> = None;
         let (mut decl, mut decl_doc) = (String::new(), None);
@@ -273,7 +298,7 @@ impl Items {
                 if let Some(s) = spans(&mut items) {
                     s.push(span);
                 } else if items.impls.len() > items.impl_spans.len() {
-                    items.impl_spans.push((n + 1, span));
+                    items.impl_spans.push(span);
                 }
             }
         }
@@ -288,9 +313,9 @@ impl Items {
     /// Reads the `extern` items of the source `text` into `read`; an error gives the line of the
     /// item.
     pub(crate) fn read_externs(&mut self, text: &'static str) -> Result<(), String> {
-        for ((n, _, item), span) in self.externs.iter().zip(&self.extern_spans) {
+        for ((n, ..), span) in self.externs.iter().zip(&self.extern_spans) {
             let at = |e: String| format!("line {n}: {e}");
-            let e = read_item(text, span.clone(), item, crate::parse::reader::extern_item_static, crate::parse::reader::extern_item).map_err(at)?;
+            let e = read_item(text, span.clone(), crate::parse::reader::extern_item_static, crate::parse::reader::extern_item).map_err(at)?;
             self.read.push(e);
         }
         Ok(())
@@ -314,19 +339,46 @@ impl Items {
     }
 }
 
-/// The item at `span` of the source `text`, whose code on one line is `item`, read by `of_static`
-/// from the text's tokens, or by `of` from the code's where the text does not lex as it does.
+/// The code of the lines of `item`, each trimmed, joined by a space.
+fn one_line(item: &str) -> String {
+    let mut decl = String::with_capacity(item.len());
+    for (k, l) in item.split('\n').enumerate() {
+        if k > 0 {
+            decl.push(' ');
+        }
+        decl.push_str(crate::parse::lexer::code_part(l).trim());
+    }
+    decl
+}
+
+/// The comment of the line right before the line of byte `at` of `text`, where that line is a
+/// comment line and the comment is not empty.
+fn doc_before(text: &str, at: usize) -> Option<String> {
+    let line_start = text[..at].rfind('\n').map_or(0, |k| k + 1);
+    let before = text[..line_start.checked_sub(1)?].rfind('\n').map_or(0, |k| k + 1);
+    let line = &text[before..line_start - 1];
+    let line = line.strip_suffix('\r').unwrap_or(line);
+    match crate::parse::lexer::code_part(line).trim().is_empty() {
+        true => line.trim().strip_prefix('#').map(str::trim).filter(|d| !d.is_empty()).map(str::to_string),
+        false => None,
+    }
+}
+
+/// The item at `span` of the source `text`, read by `of_static` from the text's tokens, or by `of`
+/// from its code on one line where the text does not lex as it does.
 fn read_item<T>(
     text: &'static str,
     span: std::ops::Range<usize>,
-    item: &str,
     of_static: fn(&[crate::parse::lexer::Token<'static>], &'static str) -> Result<T, String>,
     of: fn(&[crate::parse::lexer::Token<'_>], &str) -> Result<T, String>,
 ) -> Result<T, String> {
     let src = &text[span];
     match crate::parse::lexer::lex(src) {
         Ok(t) => of_static(&t, src),
-        Err(_) => of(&crate::parse::lexer::lex(item)?, item),
+        Err(_) => {
+            let item = one_line(src);
+            of(&crate::parse::lexer::lex(&item)?, &item)
+        }
     }
 }
 
@@ -450,13 +502,21 @@ pub fn installed() -> &'static Registry {
     }
 }
 
+/// The items of the installed source whose text is `text` (`Items::all`), where `install` split
+/// it into some.
+pub(crate) fn items_of_source(text: &str) -> Option<&'static [(usize, &'static str)]> {
+    let s = INSTALLED.get()?.sources.iter().find(|s| std::ptr::eq(s.text, text))?;
+    (!s.items.all.is_empty()).then_some(&s.items.all[..])
+}
+
 /// The tokens `install` lexed of the `impl` item at line `line` of the installed source of
-/// `module`, where that item is `text`, which then spans the same lines.
+/// `module`, where `text` is that item's text in the source.
 pub(crate) fn impl_tokens(module: &str, line: usize, text: &str) -> Option<&'static [crate::parse::lexer::Token<'static>]> {
-    let items = &INSTALLED.get()?.source(module)?.items;
+    let source = INSTALLED.get()?.source(module)?;
+    let items = &source.items;
     let i = items.impls.binary_search_by_key(&line, |(n, ..)| *n).ok()?;
     let (toks, _) = items.impl_read[i].as_ref()?;
-    (line + text.bytes().filter(|&c| c == b'\n').count() == items.impl_spans[i].0).then_some(&toks[..])
+    std::ptr::eq(&source.text[items.impl_spans[i].clone()], text).then_some(&toks[..])
 }
 
 /// The tokens `toks` and the text `item` as the installed sources hold them, for the rest of the
@@ -798,12 +858,13 @@ fn read_names(
         return Err(at(*n)("a source has one (rust MODULE)".into()));
     }
     let module_path = match (items.rust.first(), items.rust_spans.first()) {
-        (Some((n, _, item)), Some(span)) => Some(read_item(text, span.clone(), item, rust_item_static, rust_item).map_err(at(*n))?),
+        (Some((n, ..)), Some(span)) => Some(read_item(text, span.clone(), rust_item_static, rust_item).map_err(at(*n))?),
         _ => None,
     };
-    for ((n, _, item), span) in items.crates.iter().zip(&items.crate_spans) {
+    for ((n, ..), span) in items.crates.iter().zip(&items.crate_spans) {
         let src = &text[span.clone()];
-        let c = lex(src).and_then(|t| crate::parse::reader::crate_item(&t, src)).or_else(|_| lex(item).and_then(|t| crate::parse::reader::crate_item(&t, item))).map_err(at(*n))?;
+        let one = || one_line(src);
+        let c = lex(src).and_then(|t| crate::parse::reader::crate_item(&t, src)).or_else(|_| lex(&one()).and_then(|t| crate::parse::reader::crate_item(&t, &one()))).map_err(at(*n))?;
         if items.crate_read.iter().any(|d| d.name == c.name) {
             return Err(at(*n)(format!("crate \"{}\" is written twice", c.name)));
         }
@@ -821,7 +882,7 @@ fn read_names(
             own.written.insert(e.name, p);
         }
     }
-    for ((n, _, item), (_, span)) in items.impls.iter().zip(&items.impl_spans) {
+    for ((n, _, item), span) in items.impls.iter().zip(&items.impl_spans) {
         let head_part = crate::types::traits::impl_head_part(item);
         let src = &text[span.clone()];
         let whole = lex(src).ok().filter(|_| !head_part.contains('"'));
@@ -834,7 +895,7 @@ fn read_names(
             Some((_, t)) => Sym::of(t),
             None => tr,
         };
-        let spaced = crate::types::traits::spaced(item);
+        let spaced = whole.as_deref().map_or_else(|| crate::types::traits::spaced(item), crate::types::traits::spaced_tokens);
         // Without a string, the parentheses of the tokens are those of the text.
         let texts = (whole.is_none() || spaced || item.contains('"')).then(|| crate::types::traits::inner_items(item, 1));
         let parts = whole.as_deref().map(|t| crate::types::traits::inner_tokens(t, 1)).filter(|p| texts.as_ref().is_none_or(|s| p.len() == s.len()));
@@ -860,7 +921,12 @@ fn read_names(
             if e.path.is_none() && crate::parse::lexer::is_operator_name(&e.name) {
                 return Err(at(*n)(symbol(&e.name)));
             }
-            let name = Sym::of_fmt(format_args!("({tr} {head}).{}", e.name));
+            let (t, h, m) = (tr.as_str(), head.as_str(), e.name.as_str());
+            let mut full = String::with_capacity(t.len() + h.len() + m.len() + 4);
+            for part in ["(", t, " ", h, ").", m] {
+                full.push_str(part);
+            }
+            let name = Sym::of(&full);
             declared.push(Full::new(module, name));
             if let Some(p) = e.path.take() {
                 own.written.insert(name, p);
@@ -870,8 +936,8 @@ fn read_names(
         let keep = parts.is_some();
         items.impl_read.push(whole.filter(|_| keep).map(|t| (t, read)));
     }
-    for ((n, _, item), span) in items.foreign.iter().zip(&items.foreign_spans) {
-        let f = read_item(text, span.clone(), item, foreign_item_static, foreign_item).map_err(at(*n))?;
+    for ((n, ..), span) in items.foreign.iter().zip(&items.foreign_spans) {
+        let f = read_item(text, span.clone(), foreign_item_static, foreign_item).map_err(at(*n))?;
         let unknown = || at(*n)(format!("{}: unknown carrier {}", f.name, f.carrier));
         let carrier = Carrier::named(&f.carrier).ok_or_else(unknown)?;
         let path = f.path.or_else(|| own.module.filter(|_| is_ident(&f.name)).map(|m| Sym::of_fmt(format_args!("{m}::{}", f.name))));
