@@ -194,7 +194,7 @@ pub struct ImplDef {
 struct Lazy {
     item: &'static str,
     toks: &'static [Token<'static>],
-    externs: &'static [crate::parse::reader::Extern],
+    externs: &'static [crate::parse::reader::ExternHead],
     picks: Vec<(usize, usize)>,
     head_text: Sym,
     own: Sym,
@@ -246,7 +246,7 @@ impl ImplDef {
         names.space = l.space.clone();
         crate::interp::vars::parsing(&mut names, || {
             let picks = l.picks.iter().zip(&self.tr.methods);
-            picks.enumerate().map(|(k, (&(j, e), b))| extern_method(|| text(j), parts[j], l.item, Some(&l.externs[e]), &b.sig, &self.head, &self.letters, &self.tr, l.head_text, &l.own, (self.seq, k))).collect()
+            picks.enumerate().map(|(k, (&(j, _), b))| extern_method(|| text(j), parts[j], l.item, &b.sig, &self.head, &self.letters, &self.tr, l.head_text, &l.own, (self.seq, k))).collect()
         })
     }
 
@@ -1411,7 +1411,7 @@ pub(crate) fn impl_item(item: &str, toks: Option<&[Token<'_>]>, defs: &crate::se
     }
     let seq = next_seq();
     let names: Vec<&str> = tr.methods.iter().map(|b| b.name.as_str()).collect();
-    let mut written: Vec<Option<(usize, std::borrow::Cow<[Token<'_>]>, Option<&crate::parse::reader::Extern>)>> = vec![None; tr.methods.len()];
+    let mut written: Vec<Option<(usize, std::borrow::Cow<[Token<'_>]>, Option<&crate::parse::reader::ExternHead>)>> = vec![None; tr.methods.len()];
     let texts = std::cell::OnceCell::new();
     let text = |j: usize| texts.get_or_init(|| inner_items(item, 1))[j];
     let parts = match installed {
@@ -1473,7 +1473,7 @@ pub(crate) fn impl_item(item: &str, toks: Option<&[Token<'_>]>, defs: &crate::se
     let mut methods = Vec::with_capacity(names.len());
     let mut out = Vec::new();
     for (k, (b, sub)) in tr.methods.iter().zip(written).enumerate() {
-        let Some((j, stoks, read)) = sub else {
+        let Some((j, stoks, _)) = sub else {
             let ps: Vec<&str> = b.sig.params.iter().chain(&b.sig.last).map(|p| p.name.as_str()).collect();
             let (name, attr) = match crate::parse::lexer::is_prefix(&b.name) {
                 true => (crate::parse::lexer::written_name(&b.name), "@prefix "),
@@ -1489,7 +1489,7 @@ pub(crate) fn impl_item(item: &str, toks: Option<&[Token<'_>]>, defs: &crate::se
                 std::borrow::Cow::Borrowed(_) => item,
                 std::borrow::Cow::Owned(_) => text(j),
             };
-            methods.push(extern_method(|| text(j), &stoks, src, read, &b.sig, &head, &letters, &tr, head_text, &own, (seq, k))?);
+            methods.push(extern_method(|| text(j), &stoks, src, &b.sig, &head, &letters, &tr, head_text, &own, (seq, k))?);
             continue;
         }
         let sig = instance(&b.sig, &head);
@@ -1516,10 +1516,10 @@ pub(crate) fn impl_item(item: &str, toks: Option<&[Token<'_>]>, defs: &crate::se
 /// The methods of an `impl` item of a registered source to be read when first asked for, where
 /// each is an `extern` that `install` read, its tokens and text the installed source's: for each
 /// method of the trait (`written`, all of them) the place of its part and of its `extern`.
-fn lazy_methods(installed: (&'static crate::host::registry::ImplRead, &'static str), written: &[Option<(usize, std::borrow::Cow<[Token<'_>]>, Option<&crate::parse::reader::Extern>)>], head_text: Sym, own: Sym) -> Option<Lazy> {
+fn lazy_methods(installed: (&'static crate::host::registry::ImplRead, &'static str), written: &[Option<(usize, std::borrow::Cow<[Token<'_>]>, Option<&crate::parse::reader::ExternHead>)>], head_text: Sym, own: Sym) -> Option<Lazy> {
     let (read, item) = installed;
     let (toks, externs) = (&read.toks[..], &read.externs[..]);
-    let at = |e: &crate::parse::reader::Extern| externs.iter().position(|x| std::ptr::eq(x, e));
+    let at = |e: &crate::parse::reader::ExternHead| externs.iter().position(|x| std::ptr::eq(x, e));
     let picks = written.iter().map(|w| w.as_ref().and_then(|(j, _, e)| Some((*j, at((*e)?)?)))).collect::<Option<Vec<_>>>()?;
     // Reading an `extern` method reads no implementation; without them the space shares none, so
     // the next `add_impl` copies none.
@@ -1538,20 +1538,12 @@ fn instance(s: &Sig, head: &Ty) -> Sig {
     Sig { name: s.name, module: s.module, params: s.params.iter().map(param).collect(), last: s.last.as_ref().map(param), result: on(&s.result), pure: s.pure, doc: s.doc.clone(), wheres: Vec::new(), settles: s.settles.clone() }
 }
 
-/// The `extern` method whose text `sub` gives, lexed `toks` from `src`, `read` where `install` read it, of
-/// the implementation of `tr` for `head_ty`, written `head`, whose signature is to be `trait_sig`
-/// for it, its letters `letters`.
+/// The `extern` method whose text `sub` gives, lexed `toks` from `src`, of the implementation of
+/// `tr` for `head_ty`, written `head`, whose signature is to be `trait_sig` for it, its letters
+/// `letters`.
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
-fn extern_method<'s>(sub: impl Fn() -> &'s str, toks: &[Token<'_>], src: &str, read: Option<&crate::parse::reader::Extern>, trait_sig: &Sig, head_ty: &Ty, letters: &[char], tr: &Trait, head: Sym, own: &str, at: (u64, usize)) -> Result<Method, String> {
-    let parsed;
-    let e = match read {
-        Some(e) => e,
-        None => {
-            parsed = crate::parse::reader::extern_item(toks, src)?;
-            &parsed
-        }
-    };
+fn extern_method<'s>(sub: impl Fn() -> &'s str, toks: &[Token<'_>], src: &str, trait_sig: &Sig, head_ty: &Ty, letters: &[char], tr: &Trait, head: Sym, own: &str, at: (u64, usize)) -> Result<Method, String> {
+    let e = &crate::parse::reader::extern_item(toks, src)?;
     if !e.tails.is_empty() {
         return Err(format!("{}: @tail: the parameters of a method take no attributes", e.name));
     }

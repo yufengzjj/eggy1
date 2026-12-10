@@ -299,6 +299,26 @@ pub(crate) fn extern_item_static(toks: &[Token<'static>], src: &'static str) -> 
     Reader::of_static(toks, src).extern_item()
 }
 
+/// What `install` reads of an `extern` method of an implementation in a registered source, its
+/// parameters and result read when the method is first asked for.
+pub(crate) struct ExternHead {
+    pub(crate) name: Sym,
+    /// The Rust path written after `@rust`.
+    pub(crate) path: Option<Sym>,
+    /// The constraints after `where`: each letter and the trait names it needs.
+    pub(crate) wheres: Vec<(Sym, Vec<Sym>)>,
+}
+
+/// The `extern` item `toks` hold, lexed from `src`, read as far as `ExternHead` needs.
+pub(crate) fn extern_head(toks: &[Token<'_>], src: &str) -> Result<ExternHead, String> {
+    Reader::new(toks, src).extern_head()
+}
+
+/// `extern_head` of a registered source's tokens.
+pub(crate) fn extern_head_static(toks: &[Token<'static>], src: &'static str) -> Result<ExternHead, String> {
+    Reader::of_static(toks, src).extern_head()
+}
+
 /// A `foreign` item as read: its attributes, the Rust path after `@rust`, the type's name, its
 /// parameters and its carrier.
 pub(crate) struct ForeignItem {
@@ -1349,6 +1369,66 @@ impl<'t> Reader<'t> {
             Some(Tok::Name(w)) if *w == "where" => None,
             _ => Some(self.type_sym_text()?),
         };
+        let wheres = self.wheres()?;
+        self.expect(Tok::Close, || format!(") after the declaration of {name}"))?;
+        self.end()?;
+        Ok(Extern { attrs, path, name, params, tails, literals, result, wheres })
+    }
+
+    /// `extern_item`'s name, Rust path and constraints, its parameters and result read past.
+    fn extern_head(&mut self) -> Result<ExternHead, String> {
+        let bad = |r: &Self| format!("expected (extern [@ATTR ...] (NAME PARAM:TYPE ... LAST:TYPE) RESULT), found {}", r.found());
+        if !matches!(self.next().as_deref(), Some(Tok::Open)) || !matches!(self.next().as_deref(), Some(Tok::Name(n)) if *n == "extern") {
+            self.at = self.at.saturating_sub(1);
+            return Err(bad(self));
+        }
+        // The attributes but `@rust` and `@prefix` are read with the method, not interned here.
+        let (mut path, mut prefix) = (None, false);
+        while matches!(self.peek(), Some(Tok::At)) {
+            self.bump();
+            match self.peek() {
+                Some(Tok::Name("rust")) if path.is_some() => return Err("@rust is written once".into()),
+                Some(Tok::Name("rust")) => {
+                    self.bump();
+                    path = Some(self.rust_path()?);
+                }
+                Some(Tok::Name(a)) => {
+                    prefix |= *a == "prefix";
+                    self.bump();
+                }
+                _ => {
+                    self.name_sym("an attribute after @")?;
+                }
+            }
+        }
+        if !matches!(self.peek(), Some(Tok::Open)) {
+            return Err(bad(self));
+        }
+        self.bump();
+        let mut name = self.defined_name_sym("a name after (extern (")?;
+        if prefix {
+            name = prefixed_sym(name, "extern")?;
+        }
+        let mut depth = 1;
+        loop {
+            match self.peek() {
+                None => return Err(bad(self)),
+                Some(Tok::Open | Tok::OpenList) => depth += 1,
+                Some(Tok::Close | Tok::CloseList) if depth == 0 => break,
+                Some(Tok::Close | Tok::CloseList) => depth -= 1,
+                Some(Tok::Name("where")) if depth == 0 => break,
+                _ => {}
+            }
+            self.bump();
+        }
+        let wheres = self.wheres()?;
+        self.expect(Tok::Close, || format!(") after the declaration of {name}"))?;
+        self.end()?;
+        Ok(ExternHead { name, path, wheres })
+    }
+
+    /// The constraints after `where`, where the reader is at one: each letter and its traits.
+    fn wheres(&mut self) -> Result<Vec<(Sym, Vec<Sym>)>, String> {
         let mut wheres: Vec<(Sym, Vec<Sym>)> = Vec::new();
         if matches!(self.peek(), Some(Tok::Name(w)) if *w == "where") {
             self.bump();
@@ -1367,9 +1447,7 @@ impl<'t> Reader<'t> {
                 }
             }
         }
-        self.expect(Tok::Close, || format!(") after the declaration of {name}"))?;
-        self.end()?;
-        Ok(Extern { attrs, path, name, params, tails, literals, result, wheres })
+        Ok(wheres)
     }
 
     /// The attributes `@ATTR ...` of an `extern`, `foreign` or `trait` item or a method, and the

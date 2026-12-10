@@ -240,8 +240,8 @@ pub(crate) struct ImplRead {
     pub(crate) head: Sym,
     /// The places in `toks` of its parts after the head (`traits::inner_tokens`).
     pub(crate) parts: Vec<std::ops::Range<usize>>,
-    /// Its `extern` methods, in order.
-    pub(crate) externs: Vec<crate::parse::reader::Extern>,
+    /// Its `extern` methods, in order, read as far as `install` needs them.
+    pub(crate) externs: Vec<crate::parse::reader::ExternHead>,
 }
 
 type Bucket = fn(&mut Items) -> &mut Vec<Item>;
@@ -860,7 +860,7 @@ fn read_names(
     paths: &mut Paths,
 ) -> Result<(), String> {
     use crate::parse::lexer::lex;
-    use crate::parse::reader::{extern_item, extern_item_static, foreign_item, foreign_item_static, impl_head, impl_head_static, rust_item, rust_item_static};
+    use crate::parse::reader::{foreign_item, foreign_item_static, impl_head, impl_head_static, rust_item, rust_item_static};
     let at = |n: usize| move |e: String| format!("line {n}: {e}");
     if let Some((n, ..)) = items.rust.get(1) {
         return Err(at(*n)("a source has one (rust MODULE)".into()));
@@ -922,10 +922,10 @@ fn read_names(
                 continue;
             }
             let mut e = match &parts {
-                Some(p) => extern_item_static(p[j], src),
+                Some(p) => crate::parse::reader::extern_head_static(p[j], src),
                 None => {
                     let sub = texts.as_ref().expect("the items as written")[j];
-                    extern_item(&lex(sub).map_err(at(*n))?, sub)
+                    crate::parse::reader::extern_head(&lex(sub).map_err(at(*n))?, sub)
                 }
             }
             .map_err(at(*n))?;
