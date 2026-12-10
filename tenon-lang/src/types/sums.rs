@@ -380,8 +380,7 @@ pub(crate) fn item(item: &str, toks: Option<&[crate::parse::lexer::Token<'_>]>, 
         let sig = Sig { name: tag, module: own, params: Vec::new(), last: carries.clone().map(|ty| Param { name: Sym::V, ty, rep: Rep::One, tail: false, literal: false }), result: ty.clone(), pure: true, doc: format!("The tag {t} of {written}.").into(), wheres: Vec::new(), settles: Default::default() };
         let id = tag;
         let some = carries.is_some();
-        let key = format!("tag {t} {sig:?}");
-        let ctor = crate::host::builtins::made(key, sig, || match some {
+        let ctor = crate::host::builtins::made(crate::host::builtins::Maker::Tag(tag), sig, || match some {
             true => Impl::native(move |_, x: Last| Ok(Value::Sum(id, Some(Rc::new(x.value().into()))))),
             false => Impl::native(move |_, _| Ok(Value::Sum(id, None))),
         }, true);
@@ -404,7 +403,7 @@ pub(crate) fn item(item: &str, toks: Option<&[crate::parse::lexer::Token<'_>]>, 
 
 /// What a branch of a `case` runs on: the value its tag carries, nothing, or the whole value
 /// (`_`).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Form {
     Carried,
     Bare,
@@ -691,10 +690,10 @@ impl<'a> crate::sema::elab::Elab<'a> {
             false => (Some(x), r),
         };
         let sig = Sig { name: Sym::CASE, module: Sym::EMPTY, params, last, result, pure: true, doc: crate::types::no_doc(), wheres: Vec::new(), settles: Default::default() };
-        let key = format!("case {sig:?} {shape:?} {idle}");
+        let maker = crate::host::builtins::Maker::Case(shape.clone(), idle);
         let branches = shape.into_iter().map(|(tag, form, pat, binds)| Branch { tag, form, pat, binds }).collect();
         let cases = Arc::new(Cases { branches, nothing, idle });
-        let b = crate::host::builtins::made(key, sig, move || Impl::Case(cases), false);
+        let b = crate::host::builtins::made(maker, sig, move || Impl::Case(cases), false);
         if let Some(v) = value {
             out.push(self.value_item(v, &alias.ty)?);
             return Ok(Pipe::App(Fun::Builtin(b), out.into()));

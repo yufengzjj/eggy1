@@ -1171,8 +1171,7 @@ fn made(name: Sym, module: Sym, letter: char, sigs: Vec<Sig>, item: &str, core: 
         .enumerate()
         .map(|(k, mut sig)| {
             sig.wheres = vec![(0, light.clone())];
-            let key = format!("method {} {seq} {k}", sig.name);
-            crate::host::builtins::made(key, sig, || Impl::Method(k), true)
+            crate::host::builtins::made(crate::host::builtins::Maker::Method(k, seq), sig, || Impl::Method(k), true)
         })
         .collect();
     Arc::new(Trait { methods, name, module, letter, item: light.item.clone(), seq, core, rust })

@@ -20,31 +20,65 @@ use std::sync::{Arc, LazyLock};
 pub fn parse(text: &'static str, module: &'static str) -> Result<Vec<Sig>, String> {
     let mut items = super::registry::Items::of(text)?;
     items.read_externs(text)?;
+    if let Some(((n, ..), e)) = items.externs.iter().zip(&items.read).enumerate().find(|(k, (_, e))| items.read[..*k].iter().any(|d| d.name == e.name)).map(|(_, x)| x) {
+        return Err(format!("line {n}: {} is declared twice", e.name));
+    }
     Ok(sigs_of(&items, Sym::of_static(module))?.into_iter().map(|(s, _)| s).collect())
 }
 
 /// The declarations of the `extern` items of `items`, read (`Items::read_externs`), of the module
-/// `module` (`parse`), each with its full name.
+/// `module` (`parse`), each with its full name; `install` checks that no name is declared twice.
 pub(crate) fn sigs_of(items: &super::registry::Items, module: Sym) -> Result<Vec<(Sig, Full)>, String> {
-    let mut out: Vec<(Sig, Full)> = Vec::new();
+    let mut out: Vec<(Sig, Full)> = Vec::with_capacity(items.read.len());
+    let mut types = FastMap::with_capacity_and_hasher(items.read.len(), Default::default());
     for ((n, doc, _), decl) in items.externs.iter().zip(&items.read) {
         let at = |e: String| format!("line {n}: {e}");
-        let mut sig = one(decl, module).map_err(at)?;
+        let mut sig = one(decl, module, &mut types).map_err(at)?;
         let write = "write one comment line right before it";
         let undescribed = || at(format!("{} has no description: {write}", sig.name));
         sig.doc = doc.as_deref().ok_or_else(undescribed)?.into();
-        if out.iter().any(|(_, f)| f.name == decl.name) {
-            return Err(at(format!("{} is declared twice", sig.name)));
-        }
         out.push((sig, Full::new(module, decl.name)));
     }
     Ok(out)
 }
 
+/// The types of the declarations of a source read so far, by their text: each with its
+/// variables numbered in the order its text first writes their letters, and those letters.
+type ReadTypes = FastMap<Sym, (Ty, Vec<char>)>;
+
+/// `Ty::parse_sym(t, Some(vars))`, a text read once per source (`types`).
+fn parse_type(t: Sym, vars: &mut Vec<char>, types: &mut ReadTypes) -> Result<Ty, String> {
+    let (ty, letters) = match types.get(&t) {
+        Some(r) => r,
+        None => {
+            let mut letters = Vec::new();
+            let Ok(ty) = Ty::parse_sym(t, Some(&mut letters)) else { return Ty::parse_sym(t, Some(vars)) };
+            types.entry(t).or_insert((ty, letters))
+        }
+    };
+    if letters.is_empty() {
+        return Ok(ty.clone());
+    }
+    let mut at = [0u32; 26];
+    for (i, c) in letters.iter().enumerate() {
+        at[i] = match vars.iter().position(|v| v == c) {
+            Some(k) => k as u32,
+            None => {
+                vars.push(*c);
+                vars.len() as u32 - 1
+            }
+        };
+    }
+    if at.iter().take(letters.len()).enumerate().all(|(i, k)| i as u32 == *k) {
+        return Ok(ty.clone());
+    }
+    Ok(ty.map_vars(&mut |k| Ty::Var(at[k as usize])))
+}
+
 /// The declaration `e` of the module `module`, as the language's reader read it, its types with
 /// the type variables of the declaration (`a`, `b`, ...), its constraints naming the traits the
 /// registered sources declare.
-fn one(e: &crate::parse::reader::Extern, module: Sym) -> Result<Sig, String> {
+fn one(e: &crate::parse::reader::Extern, module: Sym, types: &mut ReadTypes) -> Result<Sig, String> {
     let name = e.name;
     let mut pure = false;
     for a in &e.attrs {
@@ -60,11 +94,11 @@ fn one(e: &crate::parse::reader::Extern, module: Sym) -> Result<Sig, String> {
             params.push(Param { name: *n, ty: Ty::Nothing, rep: Rep::One, tail: false, literal: true });
             continue;
         }
-        let ty = Ty::parse_sym(*t, Some(&mut vars)).map_err(|e| format!("{name}: {e}, in {n}:{t}"))?;
+        let ty = parse_type(*t, &mut vars, types).map_err(|e| format!("{name}: {e}, in {n}:{t}"))?;
         params.push(Param { name: *n, ty, rep: if *many { Rep::Many } else { Rep::One }, tail: e.tails.contains(&i), literal: e.literals.contains(&i) });
     }
     let result = match &e.result {
-        Some(r) => Some(Ty::parse_sym(*r, Some(&mut vars)).map_err(|e| format!("{name}: {e}"))?),
+        Some(r) => Some(parse_type(*r, &mut vars, types).map_err(|e| format!("{name}: {e}"))?),
         None => None,
     };
     let mut wheres = Vec::new();
@@ -525,19 +559,50 @@ impl std::fmt::Debug for BuiltinRef {
     }
 }
 
+/// What tells apart the built-ins `made` makes besides their signatures.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) enum Maker {
+    /// The constructor of a tag.
+    Tag(Sym),
+    /// A `case` of the branches (tag, form, pattern, binds) and whether it is idle.
+    Case(Vec<(Option<Sym>, crate::types::sums::Form, String, bool)>, bool),
+    /// The method `k` of the trait of the number `seq` (`Trait::seq`), whatever its signature.
+    Method(usize, u64),
+}
+
 /// The built-in function of the signature `sig` that `imp` runs, made while a program is read
-/// (a tag's constructor, a `case`, a method of a trait); one made before for an equal signature
-/// and implementation `key` that is still held is given again.
-pub(crate) fn made(key: String, sig: Sig, imp: impl FnOnce() -> Impl, values: bool) -> BuiltinRef {
-    type Made_ = FastMap<String, std::sync::Weak<Made>>;
-    static MADE: std::sync::Mutex<Option<(Made_, usize)>> = std::sync::Mutex::new(None);
+/// (a tag's constructor, a `case`, a method of a trait); one made before by the same `maker` for
+/// a signature written the same (`Debug`, its types' hints too) that is still held is given again.
+pub(crate) fn made(maker: Maker, sig: Sig, imp: impl FnOnce() -> Impl, values: bool) -> BuiltinRef {
+    struct Entry {
+        made: std::sync::Weak<Made>,
+        /// Its signature written, once compared.
+        written: Option<String>,
+    }
+    type Table = FastMap<(Maker, u64), Vec<Entry>>;
+    static MADE: std::sync::Mutex<Option<(Table, usize)>> = std::sync::Mutex::new(None);
     let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
     let (made, sweep) = made.get_or_insert_with(|| (Default::default(), 64));
-    if let Some(m) = made.get(&key).and_then(std::sync::Weak::upgrade) {
-        return BuiltinRef(Held::Made(m));
+    let by_sig = !matches!(maker, Maker::Method(..));
+    let key = (maker, if by_sig { sig_hash(&sig) } else { 0 });
+    if let Some(entries) = made.get_mut(&key) {
+        let mut written = None;
+        for e in entries.iter_mut() {
+            let Some(m) = e.made.upgrade() else { continue };
+            if !by_sig {
+                return BuiltinRef(Held::Made(m));
+            }
+            let old = e.written.get_or_insert_with(|| format!("{:?}", m.0.sig));
+            if *old == *written.get_or_insert_with(|| format!("{sig:?}")) {
+                return BuiltinRef(Held::Made(m));
+            }
+        }
     }
     if made.len() >= *sweep {
-        made.retain(|_, m| m.strong_count() > 0);
+        made.retain(|_, es| {
+            es.retain(|e| e.made.strong_count() > 0);
+            !es.is_empty()
+        });
         *sweep = (made.len() * 2).max(64);
     }
     let value = |i: usize| values && sig.param(i).is_some_and(|p| !matches!(p.ty, Ty::Fn(..)));
@@ -553,8 +618,20 @@ pub(crate) fn made(key: String, sig: Sig, imp: impl FnOnce() -> Impl, values: bo
     };
     crate::interp::live::made(crate::interp::live::Kind::Builtin);
     let m = Arc::new(Made(b));
-    made.insert(key, Arc::downgrade(&m));
+    made.entry(key).or_default().push(Entry { made: Arc::downgrade(&m), written: None });
     BuiltinRef(Held::Made(m))
+}
+
+/// A hash of the signature `sig` that signatures written the same share.
+fn sig_hash(sig: &Sig) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = rustc_hash::FxHasher::default();
+    let param = |h: &mut rustc_hash::FxHasher, p: &Param| {
+        (p.name, p.ty.shape_hash(), p.rep == Rep::Many, p.tail, p.literal).hash(h);
+    };
+    (sig.name, sig.module, sig.params.len(), sig.result.shape_hash(), sig.pure, &*sig.doc, sig.wheres.len()).hash(&mut h);
+    sig.params.iter().chain(&sig.last).for_each(|p| param(&mut h, p));
+    h.finish()
 }
 
 /// The Rust code of the built-in function of full name `full`.
