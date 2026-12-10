@@ -320,7 +320,7 @@ pub(super) enum HostLast {
 /// The value parameter of the host function `name` made of the compiled value of type `t` the
 /// reference `r` reads: a tuple's positions each made one, without a block, since what a
 /// position borrows lives in temporaries of the call's statement.
-fn pass_expr(t: &Ty, r: &str, name: Full) -> String {
+pub(super) fn pass_expr(t: &Ty, r: &str, name: Full) -> String {
     if tenon_lang::rt::stack_low() {
         return tenon_lang::rt::on_new_stack(|| pass_expr(t, r, name));
     }

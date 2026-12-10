@@ -14,6 +14,7 @@ mod body;
 mod calls;
 mod closures;
 mod dicts;
+mod register;
 mod types;
 mod uses;
 
@@ -26,6 +27,8 @@ use dicts::Dm;
 use body::Fc;
 use calls::back_expr;
 use uses::{cycles, gives_new};
+
+pub use register::{Source, registration};
 
 type R<T> = Result<T, String>;
 

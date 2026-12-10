@@ -2613,6 +2613,23 @@ pub fn foreign_path(t: &Ty, args: &[String]) -> Option<String> {
     Some(out)
 }
 
+/// The `extern` items of the registered source of `module`, the methods of its implementations
+/// too, each with its full name and the Rust path it declares: what code registering the
+/// library in process is written for.
+pub fn module_externs(module: Sym) -> Vec<(Full, &'static crate::types::Sig, Option<Sym>)> {
+    let reg = crate::host::registry::installed();
+    let items = reg.builtins().iter().filter(|b| b.module == module).map(|b| &b.sig);
+    let methods = crate::types::traits::method_sigs_of(module);
+    items.chain(methods).map(|s| (s.full_name(), s, extern_path(s.full_name()))).collect()
+}
+
+/// The foreign types the registered source of `module` declares: each one's name, carrier,
+/// whether it is `@clone`, and the Rust path it declares.
+pub fn module_types(module: Sym) -> Vec<(Sym, crate::host::rep::Carrier, bool, Option<&'static str>)> {
+    let paths = crate::host::registry::installed().paths();
+    crate::types::foreign_types().iter().filter(|t| t.module == module).map(|t| (t.name, t.carrier, t.cloned, paths.foreign(t.name))).collect()
+}
+
 /// Whether compiled code holds the values of the foreign type `t` in an `Rc`: carried as `obj`
 /// and not declared `@clone`.
 pub fn in_rc(t: &Ty) -> bool {

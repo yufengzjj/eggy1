@@ -85,8 +85,8 @@
 # A def of the library's own beside its externs.
 (def (twice n) (add n n))
 
-# The point (x, y), by an associated function.
-(extern @rust plain_lib::Point::new (at_xy x:i64 y:i64) point)
+# The point (x, y), by an associated function; @pure, yet a run in process keeps no such value for a parameter taking it.
+(extern @rust plain_lib::Point::new @pure (at_xy x:i64 y:i64) point)
 # |x| + |y|, by a method on &self.
 (extern @rust plain_lib::Point::norm (norm p:point) i64)
 # p moved dx right, by a method taking self.

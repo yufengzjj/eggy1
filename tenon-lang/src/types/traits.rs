@@ -1500,6 +1500,12 @@ pub(crate) fn extern_methods_of(name: &str) -> Vec<&'static Sig> {
     SIGS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|k| k.name.starts_with(&head)).copied().collect()
 }
 
+/// The declarations of the methods `extern` of the implementations the source of `module` writes,
+/// in the order read.
+pub(crate) fn method_sigs_of(module: Sym) -> Vec<&'static Sig> {
+    SIGS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|k| k.module == module).copied().collect()
+}
+
 /// The declaration of the method `extern` of full name `full` a source read.
 pub(crate) fn method_sig(full: Full) -> Option<&'static Sig> {
     SIGS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|k| k.full_name() == full).copied()

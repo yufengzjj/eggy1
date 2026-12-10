@@ -11,7 +11,7 @@
 
 mod generate;
 
-pub use generate::generate;
+pub use generate::{Source, generate, registration};
 
 use tenon_lang::{Compiled, Error, Library, Program, Text};
 
@@ -67,12 +67,14 @@ pub fn declared(name: &'static str, sources: &[(&'static str, &str)], opens: &[&
 }
 
 /// The libraries of the sources of libraries the program in the file `path` imports
-/// (`tenon_lang::library_files`), each declared by its source alone, named by its module, in the
-/// order they are installed after std.
+/// (`tenon_lang::library_files`, not `path` itself), each declared by its source alone, named by
+/// its module, in the order they are installed after std.
 pub fn file_libraries(path: &std::path::Path) -> Result<Vec<Library>, Error> {
+    let root = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let files = tenon_lang::library_files(path)?;
     Ok(files
         .into_iter()
+        .filter(|f| f.path != root)
         .map(|f| {
             let module: &'static str = f.module.leak();
             let text = match f.text.contains('\r') {

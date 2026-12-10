@@ -71,6 +71,12 @@ impl Obj {
         found.unwrap_or_else(|| unreachable!("a value of type {}, which the check gives", T::NAME))
     }
 
+    /// Whether nothing else holds it.
+    #[inline]
+    pub(crate) fn only(&self) -> bool {
+        Rc::strong_count(&self.0) == 1
+    }
+
     /// The same object, or values of one type its `same` takes for equal.
     #[inline]
     pub fn same(&self, o: &Obj) -> bool {

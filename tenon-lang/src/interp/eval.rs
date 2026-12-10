@@ -902,10 +902,12 @@ pub(crate) fn compares_structurally(b: &Builtin, args: &Args) -> bool {
 
 /// The arguments, by bit, among the first `m` of a call of `b` with `args` that it evaluates,
 /// whose values it may keep (`ir::Stmt::keep`, `check::reusable`): none where no one that is
-/// not quick to evaluate may be kept.
+/// not quick to evaluate may be kept, nor one of a type held in an `Rc` (`ir::holds_rc`), which
+/// a function taking it gets only where nothing else holds it.
 pub(crate) fn kept_args(b: &Builtin, args: &Args, m: usize, defs: &[std::sync::Arc<crate::sema::defs::Def>], reuse: &mut crate::sema::check::Reuse) -> u32 {
     let quick = |a: &Pipe| matches!(a, Pipe::Lit(_) | Pipe::Var(_));
-    let values = || args.iter().take(m.min(32)).enumerate().filter(|(i, _)| b.is_value(*i));
+    let held = |i: usize| b.sig.param(i).is_some_and(|p| crate::ir::holds_rc(&p.ty));
+    let values = || args.iter().take(m.min(32)).enumerate().filter(|(i, _)| b.is_value(*i) && !held(*i));
     let slow = values().filter(|(_, a)| !quick(a) && reuse.reusable(a, defs)).fold(0, |k, (i, _)| k | 1 << i);
     match slow {
         0 => 0,

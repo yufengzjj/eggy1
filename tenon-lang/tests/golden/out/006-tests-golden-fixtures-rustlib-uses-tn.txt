@@ -4,4 +4,4 @@ tenon tests/golden/fixtures/rustlib/uses.tn
 1
 ==== stdout
 ==== stderr
-error: import "regexp.tn": it declares a Rust library ((crate ...) or (rust ...)); only a program compiled by tenonc build imports it
+error: import "regexp.tn": it declares a Rust library ((crate ...) or (rust ...)); only a program compiled by tenonc build, or run by the tenon tenonc tenon builds with it, imports it

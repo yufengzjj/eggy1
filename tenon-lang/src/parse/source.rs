@@ -484,7 +484,7 @@ impl Compiled {
                 None => {
                     let text = std::fs::read_to_string(&file).map_err(|e| format!("import \"{path}\": {e}"))?;
                     if library_source(&text) {
-                        return Err(format!("import \"{path}\": it declares a Rust library ((crate ...) or (rust ...)); only a program compiled by tenonc build imports it"));
+                        return Err(format!("import \"{path}\": it declares a Rust library ((crate ...) or (rust ...)); only a program compiled by tenonc build, or run by the tenon tenonc tenon builds with it, imports it"));
                     }
                     (key, Text::from(text), dir, module_of(&file)?, false)
                 }
@@ -918,10 +918,10 @@ pub struct LibraryFile {
     pub text: String,
 }
 
-/// The sources of libraries (files with a `(crate ...)` or `(rust ...)` item) the program in the
-/// file `path` imports, directly or through the files it imports, each once, a file after those
-/// it imports; files are found as `import` finds them, an import no file answers left to the
-/// registered sources.
+/// The sources of libraries (files with a `(crate ...)` or `(rust ...)` item) the file `path`
+/// imports, directly or through the files it imports, each once, a file after those it imports,
+/// and `path` itself last where it is one; files are found as `import` finds them, an import no
+/// file answers left to the registered sources.
 pub fn library_files(path: &std::path::Path) -> Result<Vec<LibraryFile>, Error> {
     fn walk(file: &std::path::Path, text: &str, seen: &mut Vec<std::path::PathBuf>, out: &mut Vec<LibraryFile>) -> Result<(), String> {
         let dir = file.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
@@ -956,6 +956,10 @@ pub fn library_files(path: &std::path::Path) -> Result<Vec<LibraryFile>, Error> 
     let text = std::fs::read_to_string(&file).map_err(|e| Error::new(format!("cannot read {}: {}", path.display(), e.kind())))?;
     let (mut seen, mut out) = (vec![file.clone()], Vec::new());
     walk(&file, &text, &mut seen, &mut out).map_err(Error::new)?;
+    if library_source(&text) {
+        let module = module_of(&file).map_err(Error::new)?.to_string();
+        out.push(LibraryFile { module, path: file, text });
+    }
     Ok(out)
 }
 

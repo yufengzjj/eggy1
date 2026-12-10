@@ -845,6 +845,44 @@ pub const fn global_value(i: usize, read: fn() -> crate::interp::eval::Value, bi
 pub trait Conv: Sized {
     fn value(&self) -> crate::interp::eval::Value;
     fn of(v: &crate::interp::eval::Value) -> Self;
+    /// `of` a value a call is given (`Taken`), `only` where nothing but the call holds what
+    /// holds it: a foreign value held in an `Rc` nothing else holds is moved out, so a host
+    /// function taking it gets the only `Rc`.
+    #[inline]
+    fn of_taken(v: &crate::interp::eval::Value, only: bool) -> Self {
+        let _ = only;
+        Self::of(v)
+    }
+}
+
+/// A value parameter of an `extern` item's host function given the argument's value as the call
+/// holds it, the parameter taken (ownership moves the argument's last use in), so
+/// `Conv::of_taken` may move out what nothing else holds: an argument before the last is in the
+/// call's own values, the last is the call's where given owned.
+pub struct Taken<'a>(&'a crate::interp::eval::Value, bool);
+
+impl crate::host::rep::Arg for Taken<'static> {
+    type Of<'a> = Taken<'a>;
+    fn arg(v: &crate::interp::eval::Value) -> Taken<'_> {
+        Taken(v, true)
+    }
+    fn last<'x, 's: 'x>(l: crate::interp::eval::Last<'s>, keep: &'x mut Option<crate::interp::eval::Value>) -> Taken<'x> {
+        match l {
+            crate::interp::eval::Last::Ref(v) => Taken(v, false),
+            crate::interp::eval::Last::Own(v) => Taken(keep.insert(v), true),
+        }
+    }
+    fn shape() -> crate::host::rep::Shape {
+        crate::host::rep::Shape::Any
+    }
+}
+
+impl Taken<'_> {
+    /// The compiled value of type `T` it holds.
+    #[inline]
+    pub fn of<T: Conv>(&self) -> T {
+        T::of_taken(self.0, self.1)
+    }
 }
 
 impl Conv for f64 {
@@ -912,6 +950,10 @@ impl<T: Conv> Conv for Vec<T> {
     fn of(v: &crate::interp::eval::Value) -> Vec<T> {
         v.elems().iter().map(T::of).collect()
     }
+    fn of_taken(v: &crate::interp::eval::Value, only: bool) -> Vec<T> {
+        let only = only && matches!(v, crate::interp::eval::Value::Seq(g) if Rc::strong_count(g) == 1);
+        v.elems().iter().map(|e| T::of_taken(e, only)).collect()
+    }
 }
 
 impl<T: Conv> Conv for Option<T> {
@@ -921,14 +963,44 @@ impl<T: Conv> Conv for Option<T> {
     fn of(v: &crate::interp::eval::Value) -> Option<T> {
         v.as_some().map(T::of)
     }
+    fn of_taken(v: &crate::interp::eval::Value, only: bool) -> Option<T> {
+        let only = only && matches!(v, crate::interp::eval::Value::Sum(_, Some(x)) if Rc::strong_count(x) == 1);
+        v.as_some().map(|x| T::of_taken(x, only))
+    }
 }
 
-impl<T: Conv> Conv for Rc<T> {
+/// A value of a library's foreign type that compiled code holds in an `Rc` (`ir::in_rc`), as a
+/// run in process holds it: the same `Rc` in an `Obj`, moved out by a call given the only `Obj`
+/// (`Conv::of_taken`), which leaves it empty. Registered by code `tenonc` writes for a library
+/// declared by its source alone.
+pub struct Held<T>(std::cell::RefCell<Option<Rc<T>>>);
+
+impl<T: 'static> crate::host::value::Foreign for Held<T> {
+    const NAME: &'static str = "a library's value";
+    fn same(&self, o: &Held<T>) -> bool {
+        matches!((&*self.0.borrow(), &*o.0.borrow()), (Some(a), Some(b)) if Rc::ptr_eq(a, b))
+    }
+    fn show(&self) -> String {
+        Self::NAME.into()
+    }
+}
+
+impl<T: 'static> Conv for Rc<T> {
     fn value(&self) -> crate::interp::eval::Value {
-        (**self).value()
+        crate::interp::eval::Value::Obj(crate::host::value::Obj::new(Held(std::cell::RefCell::new(Some(self.clone())))))
     }
     fn of(v: &crate::interp::eval::Value) -> Rc<T> {
-        Rc::new(T::of(v))
+        Self::of_taken(v, false)
+    }
+    fn of_taken(v: &crate::interp::eval::Value, only: bool) -> Rc<T> {
+        let held = <Held<T> as crate::host::rep::RepRef>::from_ref(v);
+        let only = only && matches!(v, crate::interp::eval::Value::Obj(o) if o.only());
+        let mut inner = held.0.borrow_mut();
+        let rc = match only {
+            true => inner.take(),
+            false => inner.clone(),
+        };
+        rc.expect("a value no call has moved out, which ownership gives")
     }
 }
 
@@ -956,6 +1028,15 @@ macro_rules! conv_tuples {
             fn of(v: &crate::interp::eval::Value) -> Self {
                 match v {
                     crate::interp::eval::Value::Tuple(vs) => ($($a::of(&vs[$k]),)*),
+                    _ => unreachable!("a tuple, which the check gives"),
+                }
+            }
+            fn of_taken(v: &crate::interp::eval::Value, only: bool) -> Self {
+                match v {
+                    crate::interp::eval::Value::Tuple(vs) => {
+                        let only = only && Rc::strong_count(vs) == 1;
+                        ($($a::of_taken(&vs[$k], only),)*)
+                    }
                     _ => unreachable!("a tuple, which the check gives"),
                 }
             }

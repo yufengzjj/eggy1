@@ -4,41 +4,68 @@
 //! `NAME` the program's module), built by `cargo build --release` (`--debug` without
 //! `--release`); the path of its executable to stdout. The program uses std and the sources of
 //! libraries it imports (files with `(crate ...)` or `(rust ...)`), each declared by its source.
+//! `tenonc tenon FILE.tn ... [--name NAME] [-o DIR] [--debug]`: the crate `NAME` (default
+//! `tenon`) in `DIR` (default `./NAME`), built the same way: `tenon` with std and the libraries
+//! the files are or import installed, their code registered by `tenon_rust::registration`.
 
 #![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: tenonc FILE.tn [-o OUT.rs] [--ir] [--main]\n       tenonc build FILE.tn [-o DIR] [--debug]";
+const USAGE: &str = "usage: tenonc FILE.tn [-o OUT.rs] [--ir] [--main]\n       tenonc build FILE.tn [-o DIR] [--debug]\n       tenonc tenon FILE.tn ... [--name NAME] [-o DIR] [--debug]";
+
+#[derive(PartialEq)]
+enum Command {
+    Module,
+    Build,
+    Tenon,
+}
 
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
-    let build = args.first().is_some_and(|a| a == "build");
-    if build {
+    let command = match args.first().map(String::as_str) {
+        Some("build") => Command::Build,
+        Some("tenon") => Command::Tenon,
+        _ => Command::Module,
+    };
+    if command != Command::Module {
         args.remove(0);
     }
-    let (mut file, mut out, mut ir, mut main, mut debug) = (None, None, false, false, false);
+    let (mut files, mut out, mut ir, mut main, mut debug) = (Vec::new(), None, false, false, false);
+    let mut name = String::from("tenon");
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "-o" => out = it.next().cloned(),
-            "--ir" if !build => ir = true,
-            "--main" if !build => main = true,
-            "--debug" if build => debug = true,
-            f if !f.starts_with('-') && file.is_none() => file = Some(f.to_string()),
+            "--name" if command == Command::Tenon => match it.next() {
+                Some(n) => name = n.clone(),
+                None => {
+                    eprintln!("{USAGE}");
+                    return ExitCode::from(2);
+                }
+            },
+            "--ir" if command == Command::Module => ir = true,
+            "--main" if command == Command::Module => main = true,
+            "--debug" if command != Command::Module => debug = true,
+            f if !f.starts_with('-') && (files.is_empty() || command == Command::Tenon) => files.push(f.to_string()),
             _ => {
                 eprintln!("{USAGE}");
                 return ExitCode::from(2);
             }
         }
     }
-    let Some(file) = file else {
+    let Some(file) = files.first().cloned() else {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
-    if build {
-        return match build_crate(Path::new(&file), out.as_deref(), !debug) {
+    let built = match command {
+        Command::Build => Some(build_crate(Path::new(&file), out.as_deref(), !debug)),
+        Command::Tenon => Some(tenon_crate(&files, &name, out.as_deref(), !debug)),
+        Command::Module => None,
+    };
+    if let Some(built) = built {
+        return match built {
             Ok(exe) => {
                 println!("{}", exe.display());
                 ExitCode::SUCCESS
@@ -110,11 +137,54 @@ fn run(file: &str, ir: bool, main: bool) -> Result<String, String> {
 fn build_crate(file: &Path, out: Option<&str>, release: bool) -> Result<PathBuf, String> {
     let (c, name) = read(&file.to_string_lossy())?;
     let module = tenon_rust::compile(&c).map_err(|e| e.to_string())?;
-    let dir = PathBuf::from(out.unwrap_or(&name));
+    cargo_build(&name, out, &tenon_rust::main_source(&module), release)
+}
+
+/// Writes the crate `name`, `tenon` with the libraries the files `files` are or import, to `out`
+/// (default `./NAME`) and builds it; gives the path of its executable.
+fn tenon_crate(files: &[String], name: &str, out: Option<&str>, release: bool) -> Result<PathBuf, String> {
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err(format!("--name {name}: a package's name is ASCII letters, digits, - and _"));
+    }
+    let mut found: Vec<tenon_lang::LibraryFile> = Vec::new();
+    for f in files {
+        for l in tenon_lang::library_files(Path::new(f)).map_err(|e| e.to_string())? {
+            if !found.iter().any(|x| x.path == l.path) {
+                found.push(l);
+            }
+        }
+    }
+    if found.is_empty() {
+        return Err(format!("{} declare and import no library source (a file with (crate ...) or (rust ...))", files.join(" ")));
+    }
+    let texts: Vec<String> = found.iter().map(|f| f.text.replace("\r\n", "\n")).collect();
+    let mut libs = vec![tenon_lang::std::library()];
+    for (f, text) in found.iter().zip(&texts) {
+        let module: &'static str = f.module.clone().leak();
+        let mut lib = tenon_lang::Library::declared(module);
+        lib.source_file(module, &f.path, text.clone().leak());
+        libs.push(lib);
+    }
+    tenon_lang::install(libs).map_err(|e| e.to_string())?;
+    let sources: Vec<tenon_rust::Source> = found.iter().zip(&texts).map(|(f, text)| tenon_rust::Source { module: &f.module, file: &f.path, text }).collect();
+    let items = tenon_rust::registration(&sources).map_err(|e| e.to_string())?;
+    let calls: Vec<String> = found.iter().map(|f| format!("library_{}()", f.module)).collect();
+    let main = format!(
+        "#![allow({})]\n\n{items}fn main() -> std::process::ExitCode {{\n    let args: Vec<String> = std::env::args().skip(1).collect();\n    tenon_lang::shell::main(vec![tenon_lang::std::library(), {}], &args)\n}}\n",
+        tenon_rust::ALLOW,
+        calls.join(", ")
+    );
+    cargo_build(name, out, &main, release)
+}
+
+/// Writes the crate `name` with `main` as its `src/main.rs` to `out` (default `./NAME`) and builds
+/// it; gives the path of its executable.
+fn cargo_build(name: &str, out: Option<&str>, main: &str, release: bool) -> Result<PathBuf, String> {
+    let dir = PathBuf::from(out.unwrap_or(name));
     std::fs::create_dir_all(dir.join("src")).map_err(|e| format!("cannot make {}: {}", dir.join("src").display(), e.kind()))?;
-    let manifest = manifest(&name, &tenon_lang::installed().crates())?;
+    let manifest = manifest(name, &tenon_lang::installed().crates())?;
     write(&dir.join("Cargo.toml"), &manifest)?;
-    write(&dir.join("src").join("main.rs"), &tenon_rust::main_source(&module))?;
+    write(&dir.join("src").join("main.rs"), main)?;
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let mut cmd = std::process::Command::new(&cargo);
     cmd.arg("build").current_dir(&dir).stdout(std::io::stderr());
