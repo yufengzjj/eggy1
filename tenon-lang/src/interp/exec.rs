@@ -2638,7 +2638,7 @@ impl MethodAt {
     fn of(d: Dict, m: usize) -> MethodAt {
         let (_, imp, subs) = d.parts();
         let Some(imp) = imp else { return MethodAt::Fixed(d) };
-        match &imp.methods[m] {
+        match &imp.methods()[m] {
             crate::types::traits::Method::Extern { sig, imp: Impl::Native(f) } => {
                 let ctx = imp.context();
                 let mine = sig.wheres.iter().map(|w| subs[ctx.iter().position(|c| c == w).expect("a constraint of the context")].clone()).collect();
@@ -3019,7 +3019,7 @@ impl BuiltinCode {
 /// The code of the method `m` of `imp`, where it is a typed host function on words given no
 /// dictionary.
 fn on_words(imp: &ImplDef, m: usize) -> Option<NativeFn> {
-    match &imp.methods[m] {
+    match &imp.methods()[m] {
         crate::types::traits::Method::Extern { sig, imp: Impl::Native(f) } if sig.wheres.is_empty() && f.words().is_some() => Some(f.clone()),
         _ => None,
     }

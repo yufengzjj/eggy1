@@ -773,8 +773,8 @@ impl<'c> Lowering<'c> {
         self.st.impl_defs.push(imp.clone());
         self.st.traits.entry(tr).or_insert_with(|| imp.tr.clone());
         self.st.impl_ids.insert(k, id);
-        let mut methods = Vec::with_capacity(imp.methods.len());
-        for m in &imp.methods {
+        let mut methods = Vec::with_capacity(imp.methods().len());
+        for m in imp.methods() {
             methods.push(match m {
                 Method::Def { def, call, .. } => {
                     let Pipe::App(_, args) = call else { unreachable!("a method's call") };

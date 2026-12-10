@@ -172,7 +172,9 @@ pub struct ImplDef {
     pub module: Sym,
     pub head: Ty,
     pub letters: Vec<char>,
-    pub(crate) methods: Vec<Method>,
+    /// Its methods, read where `lazy` waits until a run or a lowering first asks for one.
+    methods: OnceLock<Vec<Method>>,
+    lazy: Option<Box<Lazy>>,
     pub item: Written,
     pub seq: u64,
     /// The constraints on the letters the methods need, settled with the source it is in.
@@ -183,6 +185,35 @@ pub struct ImplDef {
     marked: bool,
     structural: OnceLock<bool>,
     _count: crate::interp::live::Counted,
+}
+
+/// The methods `extern` of an implementation in a registered source, kept to be read when one
+/// is first asked for: the item's tokens and text, the `extern` items `install` read of it, for
+/// each method of the trait the place of its part and of its `extern`, and the names seen where
+/// the item stands, which its types are read with.
+struct Lazy {
+    item: &'static str,
+    toks: &'static [Token<'static>],
+    externs: &'static [crate::parse::reader::Extern],
+    picks: Vec<(usize, usize)>,
+    head_text: Sym,
+    own: Sym,
+    space: crate::parse::names::Space,
+}
+
+/// The implementations whose methods are not read yet (`Lazy`).
+static LAZY: std::sync::Mutex<Vec<Arc<ImplDef>>> = std::sync::Mutex::new(Vec::new());
+
+/// Reads the methods of every implementation that waits; the first error of one.
+pub(crate) fn read_all() -> Result<(), String> {
+    let waiting = std::mem::take(&mut *LAZY.lock().unwrap_or_else(|e| e.into_inner()));
+    for i in waiting {
+        if let (None, Some(l)) = (i.methods.get(), &i.lazy) {
+            let read = i.read_lazy(l).map_err(|e| format!("{}: {e}", shown(l.item)))?;
+            let _ = i.methods.set(read);
+        }
+    }
+    Ok(())
 }
 
 /// How a method of an implementation runs.
@@ -199,6 +230,26 @@ pub(crate) enum Method {
 }
 
 impl ImplDef {
+    /// Its methods, in the order of its trait's.
+    pub(crate) fn methods(&self) -> &[Method] {
+        self.methods.get_or_init(|| {
+            let l = self.lazy.as_ref().expect("an implementation without its methods reads them later");
+            self.read_lazy(l).unwrap_or_else(|e| panic!("{}: {e}", shown(l.item)))
+        })
+    }
+
+    fn read_lazy(&self, l: &Lazy) -> Result<Vec<Method>, String> {
+        let parts = inner_tokens(l.toks, 1);
+        let texts = std::cell::OnceCell::new();
+        let text = |j: usize| texts.get_or_init(|| inner_items(l.item, 1))[j];
+        let mut names = crate::interp::vars::Parsed::default();
+        names.space = l.space.clone();
+        crate::interp::vars::parsing(&mut names, || {
+            let picks = l.picks.iter().zip(&self.tr.methods);
+            picks.enumerate().map(|(k, (&(j, e), b))| extern_method(|| text(j), parts[j], l.item, Some(&l.externs[e]), &b.sig, &self.head, &self.letters, &self.tr, l.head_text, &l.own, (self.seq, k))).collect()
+        })
+    }
+
     /// Its context: what the methods need of the types its letters stand for.
     pub fn context(&self) -> Wheres {
         self.context.get()
@@ -207,7 +258,18 @@ impl ImplDef {
     /// The context the methods need now, as far as their constraints are settled.
     fn needs(&self) -> Result<Wheres, String> {
         let mut out = Vec::new();
-        for m in &self.methods {
+        if let (None, Some(l)) = (self.methods.get(), &self.lazy) {
+            for &(_, e) in &l.picks {
+                for (v, ts) in &l.externs[e].wheres {
+                    let Some(k) = self.letters.iter().position(|c| v.len() == 1 && v.starts_with(*c)) else { return Err(format!("unknown type {v} in {}", shown(l.item))) };
+                    for t in ts {
+                        out.push((k as u32, lookup(*t)?.ok_or_else(|| format!("unknown trait {t}"))?));
+                    }
+                }
+            }
+            return Ok(sorted(out));
+        }
+        for m in self.methods() {
             match m {
                 Method::Def { def, vars, .. } => out.extend(def.wheres.get().into_iter().map(|(k, t)| (vars[k as usize], t))),
                 Method::Extern { sig, .. } => out.extend(sig.wheres.iter().cloned()),
@@ -242,7 +304,12 @@ impl ImplDef {
             return true;
         }
         seen.push(self.clone());
-        let b = match &self.methods[..] {
+        if self.methods.get().is_none() && self.lazy.is_some() {
+            let b = self.marked && self.tr.methods.len() == 1;
+            let _ = self.structural.set(b);
+            return b;
+        }
+        let b = match self.methods() {
             [Method::Extern { .. }] => self.marked,
             [Method::Derived { recipes, .. }] => recipes.get().is_some_and(|rs| rs.iter().flatten().all(|r| r.structural_with(seen))),
             _ => false,
@@ -309,7 +376,7 @@ impl Dict {
                 _ => Ok(Value::Str(Rc::new(self.tuple_show(env, last.get())?.into()))),
             };
         };
-        match &imp.methods[m] {
+        match &imp.methods()[m] {
             Method::Def { .. } => crate::interp::exec::run_method(env, self, m, vals, last.value()),
             Method::Extern { sig, imp: run } => {
                 let ctx = imp.context();
@@ -514,7 +581,7 @@ impl Dict {
     /// implementation (`Method::Def::vars`), `Nothing` where the implementation does not tell.
     pub(crate) fn method_types(&self, m: usize) -> Vec<Ty> {
         let Some(i) = self.0.imp.get() else { return Vec::new() };
-        let Method::Def { vars, .. } = &i.methods[m] else { return Vec::new() };
+        let Method::Def { vars, .. } = &i.methods()[m] else { return Vec::new() };
         let ls = i.letter_tys(&self.0.subs);
         vars.iter().map(|l| ls.get(*l as usize).cloned().unwrap_or(Ty::Nothing)).collect()
     }
@@ -665,8 +732,8 @@ pub(crate) fn solve(owners: &[Owner], impls: &[Arc<ImplDef>]) -> Result<(), Stri
             o.wheres.set(was);
         }
     }
-    for i in impls {
-        for m in &i.methods {
+    for i in impls.iter().filter(|i| i.lazy.is_none()) {
+        for m in i.methods() {
             match m {
                 Method::Def { def, vars, call: Pipe::App(_, args), .. } => {
                     let ctx = i.context();
@@ -1375,9 +1442,15 @@ pub(crate) fn impl_item(item: &str, toks: Option<&[Token<'_>]>, defs: &crate::se
         };
         written[k] = Some((j, stoks, e));
     }
+    if let Some(lazy) = lazy_methods(registered, toks, item, &written, head_text, own) {
+        let imp = Arc::new(ImplDef { tr, module: own, head, letters, methods: OnceLock::new(), lazy: Some(Box::new(lazy)), item: crate::parse::source::written(item), seq, context: WhereCell::default(), derived: false, marked, structural: OnceLock::new(), _count: crate::interp::live::Counted::new(crate::interp::live::Kind::ImplDef) });
+        LAZY.lock().unwrap_or_else(|e| e.into_inner()).push(imp.clone());
+        crate::parse::names::parsed_mut(|p| p.space.add_impl(imp.clone()));
+        return Ok(Read { imp, defs: Vec::new() });
+    }
     let mut methods = Vec::with_capacity(names.len());
     let mut out = Vec::new();
-    for (b, sub) in tr.methods.iter().zip(written) {
+    for (k, (b, sub)) in tr.methods.iter().zip(written).enumerate() {
         let Some((j, stoks, read)) = sub else {
             let ps: Vec<&str> = b.sig.params.iter().chain(&b.sig.last).map(|p| p.name.as_str()).collect();
             let (name, attr) = match crate::parse::lexer::is_prefix(&b.name) {
@@ -1394,7 +1467,7 @@ pub(crate) fn impl_item(item: &str, toks: Option<&[Token<'_>]>, defs: &crate::se
                 std::borrow::Cow::Borrowed(_) => item,
                 std::borrow::Cow::Owned(_) => text(j),
             };
-            methods.push(extern_method(|| text(j), &stoks, src, read, &b.sig, &head, &letters, &tr, head_text, &own)?);
+            methods.push(extern_method(|| text(j), &stoks, src, read, &b.sig, &head, &letters, &tr, head_text, &own, (seq, k))?);
             continue;
         }
         let sig = instance(&b.sig, &head);
@@ -1413,9 +1486,20 @@ pub(crate) fn impl_item(item: &str, toks: Option<&[Token<'_>]>, defs: &crate::se
         out.push((def.clone(), Owner { what, wheres: def.wheres.clone(), obs: d.obs, before: None }));
         methods.push(Method::Def { def, vars, call });
     }
-    let imp = Arc::new(ImplDef { tr, module: own, head, letters, methods, item: crate::parse::source::written(item), seq, context: WhereCell::default(), derived: false, marked, structural: OnceLock::new(), _count: crate::interp::live::Counted::new(crate::interp::live::Kind::ImplDef) });
+    let imp = Arc::new(ImplDef { tr, module: own, head, letters, methods: OnceLock::from(methods), lazy: None, item: crate::parse::source::written(item), seq, context: WhereCell::default(), derived: false, marked, structural: OnceLock::new(), _count: crate::interp::live::Counted::new(crate::interp::live::Kind::ImplDef) });
     crate::parse::names::parsed_mut(|p| p.space.add_impl(imp.clone()));
     Ok(Read { imp, defs: out })
+}
+
+/// The methods of an `impl` item of a registered source to be read when first asked for, where
+/// each is an `extern` that `install` read, its tokens and text the installed source's: for each
+/// method of the trait (`written`, all of them) the place of its part and of its `extern`.
+fn lazy_methods(registered: bool, toks: Option<&[Token<'_>]>, item: &str, written: &[Option<(usize, std::borrow::Cow<[Token<'_>]>, Option<&crate::parse::reader::Extern>)>], head_text: Sym, own: Sym) -> Option<Lazy> {
+    let (toks, item, externs) = crate::host::registry::impl_static(toks.filter(|_| registered)?, item)?;
+    let at = |e: &crate::parse::reader::Extern| externs.iter().position(|x| std::ptr::eq(x, e));
+    let picks = written.iter().map(|w| w.as_ref().and_then(|(j, _, e)| Some((*j, at((*e)?)?)))).collect::<Option<Vec<_>>>()?;
+    let space = crate::parse::names::with(Clone::clone);
+    Some(Lazy { item, toks, externs, picks, head_text, own, space })
 }
 
 /// The signature `s` of a method of a trait for the type `head`.
@@ -1429,7 +1513,8 @@ fn instance(s: &Sig, head: &Ty) -> Sig {
 /// the implementation of `tr` for `head_ty`, written `head`, whose signature is to be `trait_sig`
 /// for it, its letters `letters`.
 #[allow(clippy::too_many_arguments)]
-fn extern_method<'s>(sub: impl Fn() -> &'s str, toks: &[Token<'_>], src: &str, read: Option<&crate::parse::reader::Extern>, trait_sig: &Sig, head_ty: &Ty, letters: &[char], tr: &Trait, head: Sym, own: &str) -> Result<Method, String> {
+#[allow(clippy::too_many_arguments)]
+fn extern_method<'s>(sub: impl Fn() -> &'s str, toks: &[Token<'_>], src: &str, read: Option<&crate::parse::reader::Extern>, trait_sig: &Sig, head_ty: &Ty, letters: &[char], tr: &Trait, head: Sym, own: &str, at: (u64, usize)) -> Result<Method, String> {
     let parsed;
     let e = match read {
         Some(e) => e,
@@ -1468,20 +1553,22 @@ fn extern_method<'s>(sub: impl Fn() -> &'s str, toks: &[Token<'_>], src: &str, r
     if trait_sig.pure && !got.pure {
         return Err(format!("(impl ({} {head})): {} is @pure in {}, and its extern is not", tr.name, e.name, tr.name));
     }
-    let sig = registered_sig(got, name);
+    let sig = registered_sig(got, name, at);
     let imp = crate::host::builtins::implementation(full).ok_or_else(|| format!("{}: no implementation", sig.full()))?;
     crate::host::registry::check_rust(sig, full, &imp, crate::host::registry::installed().paths())?;
     Ok(Method::Extern { sig, imp })
 }
 
-static SIGS: std::sync::Mutex<Vec<&'static Sig>> = std::sync::Mutex::new(Vec::new());
+/// The declarations `registered_sig` keeps, by the place of their implementation (`ImplDef::seq`)
+/// and of their method, so that the order is the order read whenever a lazy one is read.
+static SIGS: std::sync::Mutex<Vec<((u64, usize), &'static Sig)>> = std::sync::Mutex::new(Vec::new());
 
 static SIGS_NAMED: std::sync::LazyLock<std::sync::Mutex<crate::hash::FastMap<Sym, Vec<&'static Sig>>>> = std::sync::LazyLock::new(Default::default);
 
 /// The declaration `s`, named `name`, of a method `extern` in a registered source, for the rest
 /// of the process: the code registered for it takes one so; the same source read again gives the
 /// same.
-fn registered_sig(s: Sig, name: Sym) -> &'static Sig {
+fn registered_sig(s: Sig, name: Sym, at: (u64, usize)) -> &'static Sig {
     let mut named = SIGS_NAMED.lock().unwrap_or_else(|e| e.into_inner());
     let same = named.entry(name).or_default();
     if let Some(&k) = same.iter().find(|k| k.module == s.module && **k == &s) {
@@ -1489,26 +1576,34 @@ fn registered_sig(s: Sig, name: Sym) -> &'static Sig {
     }
     let k = Box::leak(Box::new(s));
     same.push(k);
-    SIGS.lock().unwrap_or_else(|e| e.into_inner()).push(k);
+    let mut sigs = SIGS.lock().unwrap_or_else(|e| e.into_inner());
+    let i = sigs.partition_point(|(a, _)| *a < at);
+    sigs.insert(i, (at, k));
     k
+}
+
+/// The declarations `registered_sig` keeps, every implementation's methods read first.
+fn sigs() -> std::sync::MutexGuard<'static, Vec<((u64, usize), &'static Sig)>> {
+    read_all().unwrap_or_else(|e| panic!("{e}"));
+    SIGS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// The declarations of the `extern` methods of the trait named `name` the sources read, by
 /// their full names.
 pub(crate) fn extern_methods_of(name: &str) -> Vec<&'static Sig> {
     let head = format!("({name} ");
-    SIGS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|k| k.name.starts_with(&head)).copied().collect()
+    sigs().iter().map(|(_, k)| *k).filter(|k| k.name.starts_with(&head)).collect()
 }
 
 /// The declarations of the methods `extern` of the implementations the source of `module` writes,
 /// in the order read.
 pub(crate) fn method_sigs_of(module: Sym) -> Vec<&'static Sig> {
-    SIGS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|k| k.module == module).copied().collect()
+    sigs().iter().map(|(_, k)| *k).filter(|k| k.module == module).collect()
 }
 
 /// The declaration of the method `extern` of full name `full` a source read.
 pub(crate) fn method_sig(full: Full) -> Option<&'static Sig> {
-    SIGS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|k| k.full_name() == full).copied()
+    sigs().iter().map(|(_, k)| *k).find(|k| k.full_name() == full)
 }
 
 /// The implementation of the trait the alias item `alias` names `w` after `@derive`, for its
@@ -1545,7 +1640,8 @@ pub(crate) fn derive(w: Sym, alias: &str, head: &Ty, letters: &[char], tags: Vec
         module: crate::parse::names::own(),
         head: head.clone(),
         letters: letters.to_vec(),
-        methods: tr.methods.iter().map(|_| Method::Derived { tags: tags.clone(), recipes: OnceLock::new() }).collect(),
+        methods: OnceLock::from(tr.methods.iter().map(|_| Method::Derived { tags: tags.clone(), recipes: OnceLock::new() }).collect::<Vec<_>>()),
+        lazy: None,
         item: format!("(impl ({} {alias}))", tr.shown()).as_str().into(),
         seq: next_seq(),
         context: WhereCell::default(),

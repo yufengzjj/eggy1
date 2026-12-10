@@ -211,6 +211,7 @@ fn run_fast<S: Step<Vec<Sym>, Vec<Sym>>>(cx: &Cx, p: &S, g: Vec<Sym>) -> Result<
 - `installed()` 给出登记表 `Registry`；没装时 panic `no libraries are installed: call tenon_lang::install first`。
 - 源里的项读错（`extern` 的声明、`foreign` 项、`trait` 项……）或打开的模块的源检查出错，`install` 返回错误：`the source of sym: line 8: ...`。
 - 登记表在核对代码之前就设好了，核对失败时表留着，`install` 返回错误。
+- 登记的源里方法全是 `extern` 的 `impl`，`install` 读它的头、核对方法的名字和个数，方法本身（签名的类型、和 trait 的签名对不对得上、`@pure`、代码、Rust 路径）在第一次用到这个实现的某个方法时才读（运行、降成 IR），用读 `impl` 那一刻的名字读；实现的上下文直接由 `extern` 的 `where` 得出，不读方法。debug 构建在 `install` 末尾把它们全读一遍，错误是 `install` 的错误；release 构建的错误在第一次用到时 panic（写库的人的错，测试在 debug 里发现）。按名字或模块列出方法声明的（`ir::extern_methods`、`ir::module_externs`、`--show-builtins`）先全读，次序照 `impl` 读入的次序。
 
 `check(libs)` 做同样的检查但不安装：名字的检查，再用**已装的**库的类型和 trait 读 `libs` 的 `extern` 声明、核对代码；声明读错报 `the source of t1: line 2: ...`。单元测试 `tenon-lang/src/tests/builtins.rs` 的 `install_reports_*` 用它查每种报错（不是元素的外部类型 `tally` 的一条在 `tenon-lang/tests/host.rs`）。
 

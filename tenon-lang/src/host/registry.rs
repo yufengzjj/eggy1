@@ -459,6 +459,16 @@ pub(crate) fn impl_tokens(module: &str, line: usize, text: &str) -> Option<&'sta
     (line + text.bytes().filter(|&c| c == b'\n').count() == items.impl_spans[i].0).then_some(&toks[..])
 }
 
+/// The tokens `toks` and the text `item` as the installed sources hold them, for the rest of the
+/// process, with the `extern` methods `install` read of that `impl` item; where they are those.
+pub(crate) fn impl_static(toks: &[crate::parse::lexer::Token<'_>], item: &str) -> Option<(&'static [crate::parse::lexer::Token<'static>], &'static str, &'static [crate::parse::reader::Extern])> {
+    let r = INSTALLED.get()?;
+    let (t, e) = r.sources.iter().flat_map(|s| s.items.impl_read.iter().flatten()).find(|(t, _)| std::ptr::eq(&t[..], toks))?;
+    let s = r.sources.iter().find(|s| s.text.as_bytes().as_ptr_range().contains(&item.as_ptr()))?;
+    let at = item.as_ptr() as usize - s.text.as_ptr() as usize;
+    Some((&t[..], &s.text[at..at + item.len()], &e[..]))
+}
+
 /// The `extern` methods `install` read of the `impl` item it lexed as `toks`, in order.
 pub(crate) fn impl_externs(toks: &[crate::parse::lexer::Token<'_>]) -> Option<&'static [crate::parse::reader::Extern]> {
     let mut read = INSTALLED.get()?.sources.iter().flat_map(|s| s.items.impl_read.iter().flatten());
@@ -534,7 +544,13 @@ fn build() -> Result<(), String> {
     for (b, full) in super::builtins::BUILTINS.iter().zip(super::builtins::fulls()) {
         check_code(&b.sig, *full, &b.imp, &installed().paths)?;
     }
-    crate::parse::source::read_prelude()
+    crate::parse::source::read_prelude()?;
+    // A release build reads the methods of the implementations of registered sources when first
+    // asked for; a debug build reads them here, so a library's errors in them show at install.
+    if cfg!(debug_assertions) {
+        crate::types::traits::read_all()?;
+    }
+    Ok(())
 }
 
 /// Checks the libraries `libs` as `install` does without installing them, the declarations of
