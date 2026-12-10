@@ -133,6 +133,20 @@ trait 的方法是 `@pure` 的，实现的 `extern` 也要写 `@pure`。有了 `
 - 每个库函数在进程里由生成的包装函数调用：值换成编译后的类型，再照编译后的代码调用，所以结果、库的错误、第 4 节的"仍被持有"和编译后的一样（《[宿主怎样登记](host.md#tenonc-tenon)》 第 10.1 节）。进程里不支持的签名在构建时报 `... does not run in process`（第 7 节）。
 - 没有装库的 `tenon`、Python 的模块导入库的源时报 `import "regex.tn": it declares a Rust library ((crate ...) or (rust ...)); only a program compiled by tenonc build, or run by the tenon tenonc tenon builds with it, imports it`。
 
+<a id="tenonc-python"></a>
+### 6.3 `tenonc python`
+
+`tenonc python FILE.tn ... [--name NAME] [-o DIR] [--debug]` 构建一个装了 std 和这些库的 Python 模块，用法同模块 `tenon`（《[Python 绑定](python.md#api)》 第 2 节）：
+
+- 库、登记的代码、进程里的调用同 `tenonc tenon`（第 6.2 节）。
+- 模块和 crate 叫 `NAME`，省略时 `tenon`。`NAME` 只能有 ASCII 字母、数字、`_`，不以数字开头。同一个 virtualenv 里已经装了模块 `tenon` 时，要写 `--name`。
+- `DIR` 里写 `Cargo.toml`、`src/lib.rs`、`build.rs`、`pyproject.toml`：
+  - `Cargo.toml` 和 `tenonc build` 的一样，另外是 `cdylib`，并依赖 `tenon-py`（path 依赖，`default-features = false`，开 `extension-module`）和 `pyo3`（`abi3-py38`）。
+  - `src/lib.rs` 是登记的代码加上 `#[pymodule]`：`tenon_py::module(m, || vec![std::library(), library_M(), ...])`。
+  - `build.rs` 加上 macOS 链接扩展模块要的参数（`pyo3_build_config::add_extension_module_link_args`）。
+- 用 `cargo build --release` 构建（`--debug` 时不加 `--release`），不需要 maturin。构建好的库复制成 `DIR/NAME.pyd`（Windows）或 `DIR/NAME.abi3.so`，路径写到 stdout。把 `DIR` 放进 `sys.path` 就能 `import NAME`；要 wheel 时在 `DIR` 里跑 `maturin build --release`（`pyproject.toml` 已经写好）。
+- 测试：`tenon-lang/tenon-py/tests/test_tenonc.py`（`python -I scripts/py-tests.py --tenon`）。
+
 <a id="unsupported"></a>
 ## 7. 不支持的
 

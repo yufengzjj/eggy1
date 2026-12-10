@@ -40,6 +40,7 @@ pub fn module(m: &Bound<'_, PyModule>, libs: fn() -> Vec<Library>) -> PyResult<(
     Ok(())
 }
 
+#[cfg(feature = "module")]
 #[pymodule]
 #[pyo3(name = "tenon")]
 fn tenon_module(m: &Bound<'_, PyModule>) -> PyResult<()> {

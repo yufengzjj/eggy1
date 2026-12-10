@@ -71,7 +71,7 @@ crate `tenon-py`（目录 `tenon-lang/tenon-py/`，`tenon-lang` 的工作区成�
 <a id="host-module"></a>
 ## 5. 宿主的模块
 
-宿主编自己的扩展模块：一个 `crate-type = ["cdylib"]` 的 crate，依赖 `tenon-py`、`tenon-lang` 和宿主的库，`#[pymodule]` 里先调 `tenon_py::module(m, libs)`，再加宿主自己的函数；`libs` 给出要装的全部库，按次序（`install`，《[宿主怎样登记](host.md#install)》 第 5 节），程序用 std 时 `tenon_lang::std::library()` 放在第一个，模块 `tenon` 给的就是只有它的一个：
+宿主编自己的扩展模块：一个 `crate-type = ["cdylib"]` 的 crate，依赖 `tenon-py`（`default-features = false`）、`tenon-lang` 和宿主的库，`#[pymodule]` 里先调 `tenon_py::module(m, libs)`，再加宿主自己的函数；`libs` 给出要装的全部库，按次序（`install`，《[宿主怎样登记](host.md#install)》 第 5 节），程序用 std 时 `tenon_lang::std::library()` 放在第一个，模块 `tenon` 给的就是只有它的一个：
 
 ```rust
 #[pymodule]
@@ -85,4 +85,6 @@ fn eggy1_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
 
 - `module(m, libs)` 装上 `libs()` 给出的库（`tenon_lang::install`，失败时 `ImportError`），把第 2 节的名字加进 `m`；`Session()` 用 `libs()` 再给的库开始会话。类和 `Error` 的 `__module__` 都是 `tenon`。
 - 宿主自己的函数报错用 `tenon_py::Error::new_err(msg)`，Python 里是模块的 `Error`。
+- 宿主的 crate 依赖 `tenon-py` 时写 `default-features = false`：默认的 feature `module` 是模块 `tenon` 自己的 `#[pymodule]`，开着时它的 `PyInit_tenon` 也从宿主的扩展模块导出（Windows 的导出表里看得见），宿主的模块也叫 `tenon` 时两个符号冲突。
+- 只用 Rust 库、宿主不写 Rust 时，`tenonc python` 生成整个 crate（《[用 Rust 库：tenonc](tenonc.md#tenonc-python)》 第 6.3 节）。
 - 第一版不能用 Python 函数实现 `extern`。

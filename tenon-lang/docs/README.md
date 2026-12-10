@@ -130,5 +130,5 @@ Tenon 写的程序是一段源文本，从上到下执行一次。一步拿到�
 | 调用 Rust 库：库的源、例子 | [tenonc.md #sources](tenonc.md#sources) |
 | Tenon 类型接得上的 Rust 参数、结果 | [tenonc.md #types](tenonc.md#types) |
 | 库的类型、`Rc`、最后一次用到时取出 | [tenonc.md #library-types](tenonc.md#library-types) |
-| `tenonc build`、`tenonc tenon` | [tenonc.md #commands](tenonc.md#commands) |
+| `tenonc build`、`tenonc tenon`、`tenonc python` | [tenonc.md #commands](tenonc.md#commands) |
 | 不支持的 Rust 签名 | [tenonc.md #unsupported](tenonc.md#unsupported) |
