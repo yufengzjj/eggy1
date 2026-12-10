@@ -1,6 +1,6 @@
 //! The types of a pipeline while it is checked (`flow`): the variables of the inference and
 //! what they are bound to, the junctions where a value is fed to a function and the definitions
-//! chosen there (`docs/core-design.md` 16), the instantiation of a signature with type variables
+//! chosen there (`docs/archive/core-design.md` 16), the instantiation of a signature with type variables
 //! at each call, and the generalization of a `def`'s inferred types. Elaboration records the
 //! uses of a parameter whose position fixes a type (`ParamUse`), which the check starts from.
 
@@ -145,7 +145,7 @@ pub(crate) struct Own {
     pub(crate) result: Ty,
 }
 
-/// What a site is, which says how a value goes there (`docs/core-design.md` 16): a step that
+/// What a site is, which says how a value goes there (`docs/archive/core-design.md` 16): a step that
 /// lacks its last parameter or reads the value it is given (`Filled`, by a `@junction`), a last
 /// parameter written (`Written`), the last parameter of an `@inline` call, which its body put in
 /// place reads (`Inline`), a step that gives no value (`NoResult`, by a `@junction`, the value
@@ -426,7 +426,7 @@ pub(crate) struct Infer<'a> {
     /// What the next junction decided is (`site`).
     next: Option<Next<'a>>,
     /// The expressions under check, innermost last: the variable of the value each is given,
-    /// and the sites of the calls in it that read that value (`docs/core-design.md` 16-T).
+    /// and the sites of the calls in it that read that value (`docs/archive/core-design.md` 16-T).
     exprs: Vec<(u32, Vec<Junction<'a>>)>,
     /// The next step checked is a function written alone where a function is taken.
     bare: bool,
@@ -643,7 +643,7 @@ impl<'a> Infer<'a> {
     /// gives. Where that depends on a variable not bound yet it waits, unless `forced`: at the
     /// end of a check, where an unknown type of the value is taken as the one the step takes,
     /// and an unknown type the step takes that is not its function's own as the value's
-    /// (`docs/core-design.md` 16-J).
+    /// (`docs/archive/core-design.md` 16-J).
     fn decide(&mut self, s: &Site<'a>, forced: bool) -> Outcome {
         match s.kind {
             Kind::FnValue => match self.same_type(&s.g, &s.p) {
@@ -696,7 +696,7 @@ impl<'a> Infer<'a> {
     /// The `@junction` the value takes to the step (`select::junction`); none: the step is the
     /// function value of the call, which no value fills. A step taking a type no other use has
     /// given yet waits for one; at the end of a check the definitions decide it, or it is an
-    /// error (`docs/core-design.md` 16-J).
+    /// error (`docs/archive/core-design.md` 16-J).
     fn choose_junction(&mut self, s: &Site<'a>, forced: bool) -> Outcome {
         // An expression's parameter is the type the junction hands it.
         if s.kind != Kind::Expression && self.own_unknown(&s.p, &s.generic) {
