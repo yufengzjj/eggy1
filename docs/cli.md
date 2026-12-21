@@ -97,6 +97,8 @@ crate `eggy1-py`（目录 `py/`）编出 Python 模块 `eggy1`：Tenon 的 Pytho
 - 每次调用同命令行：没有 `program` 时跑编译好的程序，有时读、查、跑一个程序（库的源每个进程只读一次；第 5 节）。
 - 调用期间释放 GIL：几个 Python 线程可以同时化简，各在自己的线程上跑。
 - 编译、测试：`maturin develop --release -m py/Cargo.toml`；`python -I scripts/py-tests.py` 跑它的测试（《[Python 绑定](https://github.com/tenon-pl/tenon/blob/master/docs/python.md#build)》 第 1 节）。
+- 说明：`help(eggy1)`、`help(eggy1.simplify)` 等写出每个名字的说明，即 `py/src/lib.rs` 和 Tenon 的 `tenon-py` 的文档注释。
+- 类型存根 `py/eggy1.pyi` 由 maturin 和 `py.typed` 一起放进 wheel。它由 `tenon-py` 的 `stubs.py` 生成（《[Python 绑定](https://github.com/tenon-pl/tenon/blob/master/docs/python.md#stubs)》 第 6 节）：`python -I scripts/py-tests.py --stubs` 重写它；不带 `--stubs` 时先核对它和编出的模块相同，不同就失败。改了 `py/src/lib.rs` 或 Tenon 的 rev 后重写，再看 diff。
 
 <a id="compiled"></a>
 ## 5. 编译好的程序和闭包编译

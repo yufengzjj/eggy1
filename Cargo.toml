@@ -11,19 +11,19 @@ members = [".", "py"]
 lto = "thin"
 
 [dependencies]
-tenon-lang = { git = "https://github.com/tenon-pl/tenon.git", rev = "e3282e1ff34dc4d33f465c9bcd7666a43c2c50b8", default-features = false }
-tenon-std = { git = "https://github.com/tenon-pl/tenon.git", rev = "e3282e1ff34dc4d33f465c9bcd7666a43c2c50b8", default-features = false }
+tenon-lang = { git = "https://github.com/tenon-pl/tenon.git", rev = "95def1c0c2dab3828e0d4352048e70354e4acf26", default-features = false }
+tenon-std = { git = "https://github.com/tenon-pl/tenon.git", rev = "95def1c0c2dab3828e0d4352048e70354e4acf26", default-features = false }
 rustc-hash = "2.1.1"
 clap = { version = "4.5.57", features = ["derive"] }
 egglog = { git = "https://github.com/egraphs-good/egglog-experimental.git", rev = "617437d2204edbf7a53013ca78006f742d07aa0d", package = "egglog-experimental" }
 
 [build-dependencies]
-tenon-lang = { git = "https://github.com/tenon-pl/tenon.git", rev = "e3282e1ff34dc4d33f465c9bcd7666a43c2c50b8", default-features = false }
-tenon-rust = { git = "https://github.com/tenon-pl/tenon.git", rev = "e3282e1ff34dc4d33f465c9bcd7666a43c2c50b8" }
-tenon-std = { git = "https://github.com/tenon-pl/tenon.git", rev = "e3282e1ff34dc4d33f465c9bcd7666a43c2c50b8", default-features = false }
+tenon-lang = { git = "https://github.com/tenon-pl/tenon.git", rev = "95def1c0c2dab3828e0d4352048e70354e4acf26", default-features = false }
+tenon-rust = { git = "https://github.com/tenon-pl/tenon.git", rev = "95def1c0c2dab3828e0d4352048e70354e4acf26" }
+tenon-std = { git = "https://github.com/tenon-pl/tenon.git", rev = "95def1c0c2dab3828e0d4352048e70354e4acf26", default-features = false }
 
 [dev-dependencies]
-tenon-lang = { git = "https://github.com/tenon-pl/tenon.git", rev = "e3282e1ff34dc4d33f465c9bcd7666a43c2c50b8", default-features = false, features = ["testing"] }
+tenon-lang = { git = "https://github.com/tenon-pl/tenon.git", rev = "95def1c0c2dab3828e0d4352048e70354e4acf26", default-features = false, features = ["testing"] }
 
 [[test]]
 name = "lang_files"
