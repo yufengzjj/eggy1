@@ -1,5 +1,5 @@
 # The module mba, the library of the simplification (docs/mba/), which a program reads
-# with (import "mba"): the global variables and their default values, the pipelines the passes
+# with (import mba): the global variables and their default values, the pipelines the passes
 # are given, the function `simplify` and the declarations of the built-in functions the host
 # implements. It holds only definitions: forms `(def ...)`, which may span lines, `(foreign ...)`, `(extern
 # ...)`, `(rust ...)`, and lines `NAME = VALUE`, each defining a variable with the value it has from the
@@ -10,18 +10,25 @@
 # value of a foreign type `NAME_lims`, which the function of that name makes from the variables
 # below when it is called.
 
+(import std.opt)
+(import std.num)
+(import std.io)
+(import std.list)
+(import std.pipe)
+(import mba.term)
+
 # How a step takes the value the step before gives (docs/core-design.md 16): the value as it
 # is, each element of a list with the results kept, joined or with their nones dropped; and a
 # value made the some of it where a step takes X?, or the list of it alone where it takes [X].
-(def @junction (apply step x) (step x))
-(def @junction (map step l) (list.map step l))
-(def @junction (each step l) (list.flat_map step l))
-(def @junction (keep_some step l) (list.filter_map step l))
-(def @convert (some x) (opt.some x))
-(def @convert (one x) (list.one x))
+(def @export @junction (apply step x) (step x))
+(def @export @junction (map step l) (list.map step l))
+(def @export @junction (each step l) (list.flat_map step l))
+(def @export @junction (keep_some step l) (list.filter_map step l))
+(def @export @convert (some x) (opt.some x))
+(def @export @convert (one x) (list.one x))
 
 # The largest number: no limit, as a budget, a count or a time limit.
-(def @inline (unlimited) 0xffffffffffffffff)
+(def @inline (unlimited) 0x7fffffffffffffff)
 
 # Settings of the simplification.
 keep = 2
@@ -287,10 +294,10 @@ minimal_max_size_8bit = 5
 (def @inline (on_main d f g:[term]) g |> main |> (case some f none d))
 
 # Rebuilds of at most tiny_size nodes are not searched further.
-(def @inline (tiny t:term) (size t) <= tiny_size)
+(def (tiny t:term) (size t) <= tiny_size)
 
 # The first rebuilds `split_bits` runs on: at most split_size nodes.
-(def @inline (fits_split t:term) (size t) <= split_size)
+(def (fits_split t:term) (size t) <= split_size)
 
 # p, timed as n/run, taken only when it makes the first element smaller, then with origin n
 # and counted in n/won and n/gain.
@@ -452,14 +459,14 @@ minimal_max_size_8bit = 5
 # A rebuild of a term: the whole term replaced by a T-function lookup, or its
 # regions rewritten, clustered, related and its subterms replaced (`~(y - 1)` replaced
 # before the rebuild would become `-y`, a leaf the rebuild no longer relates to `y - 1`).
-(def @inline (rebuild_main)
-  (first (if use_tfunc_whole (tfunc_whole tfunc_lims) id all_of)
+(def (rebuild_main g:[term])
+  g |> (first (if use_tfunc_whole (tfunc_whole tfunc_lims) id all_of)
     ((rewrite_top rewrite)
      |> (if use_cluster_top (cluster_top wide_lims use_clustered rewrite) id all_of)
      |> (if use_relate (relate relate_lims memo_key rewrite) id all_of)
      |> (if use_tfunc (tfunc tfunc_lims) id all_of))))
-(def @inline (rebuild_plain)
-  (first (if use_tfunc_whole (tfunc_whole tfunc_lims) id all_of)
+(def (rebuild_plain g:[term])
+  g |> (first (if use_tfunc_whole (tfunc_whole tfunc_lims) id all_of)
     ((rewrite_top rewrite)
      |> (if use_cluster_top (cluster_top wide_lims use_clustered rewrite) id all_of)
      |> (if use_tfunc (tfunc tfunc_lims) id all_of))))
@@ -756,6 +763,9 @@ minimal_max_size_8bit = 5
 
 # x, counted as a step skipped past time_limit.
 (extern (skip x:a) a)
+
+# The time in ms since the process first read the clock.
+(extern (clock) num)
 
 # A counter, a budget of the passes, which new_counter and counter make and the passes given one take from.
 (foreign @clone @rust eggy1::counter::Counter counter obj)

@@ -39,7 +39,7 @@ def test_threads():
 
 def test_terms():
     s = eggy1.Session()
-    s.feed('(import "mba")')
+    s.feed('(import mba)')
     t = s.feed('(parse "u32" "x + 0")')
     assert isinstance(t, eggy1.Foreign) and t.type_name == "term"
     assert str(t) == "(x + 0)" and repr(t) == "<term (x + 0)>"
@@ -48,7 +48,7 @@ def test_terms():
 
 
 def test_program():
-    p = eggy1.Program('(import "mba")\n(parse "u32" "x*1") |> simplify |> main')
+    p = eggy1.Program('(import mba)\n(parse "u32" "x*1") |> simplify |> main')
     assert str(p.run()) == "x"
-    past = eggy1.Program('(import "mba")\nmba.time_limit = 0\n(parse "u32" "x*1") |> simplify |> main')
+    past = eggy1.Program('(import mba)\nmba.time_limit = 0\n(parse "u32" "x*1") |> simplify |> main')
     assert str(past.run()) == "(1 * x)"

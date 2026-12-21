@@ -1,5 +1,5 @@
 # The smallest element seen, kept in a list variable after each step (as mba.tn's pipeline does), and smallest_first.
-(import "mba")
+(import mba)
 mba.num_type = "u32"
 sub = (parse num_type "(x | y) - (x & y)")
 xor = (parse num_type "x ^ y")

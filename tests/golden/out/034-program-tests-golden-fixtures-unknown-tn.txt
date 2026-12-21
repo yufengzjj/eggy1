@@ -4,4 +4,4 @@ eggy1 --program tests/golden/fixtures/unknown.tn x
 1
 ==== stdout
 ==== stderr
-error: unknown name nosuch
+error: <source>:1:29: unknown name nosuch

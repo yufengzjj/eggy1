@@ -1,50 +1,40 @@
 program poly
-impl i0 (num.ord num) in num: num.(ord num).<, num.(ord num).<=
-impl i1 (num.arith num) in num: num.(arith num).+, num.(arith num).-, num.(arith num).*, num.(arith num)./, num.(arith num).-'
-impl i2 (io.show term) in term: term.(show term).show
-impl i3 (io.show [a]) in io: io.(show [a]).show
+impl i0 (std.num.ord num) in std.num: std.num.(ord num).<, std.num.(ord num).<=
+impl i1 (std.num.arith num) in std.num: std.num.(arith num).-, std.num.(arith num).*, std.num.(arith num)./, std.num.(arith num).%, @prefix std.num.(arith num).-
+impl i2 (std.io.show term) in mba.term: mba.term.(show term).show
+impl i3 (std.io.show [a]) in std.io: std.io.(show [a]).show
 
 fn f0 program.laps(n%0: num, p%1: fn([term]) -> [term] fn) on g%2: [term] -> [term] [scope; loops]
-  let %22: [term] = scope
-    let %3: [term] = g%2
-    let %4: [term] = apply p%1() on %3
-    let %12: fn([term]) -> num = closure by_ref id none(x%5) "(n > 1)"
-      let %6: num = n%0
-      let x%7: num = %6  # x = x
-      let y%8: num = 1  # y = y
-      let %9: num = y%8
-      let %10: num = x%7
-      let %11: num = method num.ord.<#0[num] by i0(%9) on %10  # y < x
-      ret %11
-    end  # (n > 1)
-    let %17: fn([term]) -> [term] = closure by_ref id none(x%13) "(laps (n - 1) p)"
-      let %14: num = n%0
-      let %15: num = method num.arith.-#1[num] by i1(%14) on 1  # (n - 1)
-      let %16: [term] = call f0 program.laps(%15, p%1) on x%13 depth 0 loop through  # (laps (n - 1) p)
-      ret %16
-    end  # (laps (n - 1) p)
-    let %20: fn([term]) -> [term] = closure by_ref id #3(x%18) "id"
-      let %19: [term] = builtin pipe.id <id(any) -> any>[[term]]() on x%18  # id
-      ret %19
-    end  # id
-    let %21: [term] = builtin pipe.if @tail <if_then(cx; &any->bool, &@tail any, &@tail any, any) -> tail any>[[term], [term]](%12, %17, %20) on %4 tail  # (if (n > 1) (laps (n - 1) p) id all_of)
-    ret %21
-  end
-  ret %22
+  let %3: [term] = apply p%1(g%2)  # p
+  let %6: fn([term]) -> num = closure by_ref id none(x%4) "(n > 1)"
+    let %5: num = method std.num.ord.<#0[num] by i0(1) on n%0  # y < x
+    ret %5
+  end  # (n > 1)
+  let %10: fn([term]) -> [term] = closure by_ref branch id none(x%7) "(laps (n - 1) p)"
+    let %8: num = method std.num.arith.-#0[num] by i1(n%0) on 1  # (n - 1)
+    let %9: [term] = call f0 program.laps(%8, p%1) on x%7 depth 0 loop through  # (laps (n - 1) p)
+    ret %9
+  end  # (laps (n - 1) p)
+  let %13: fn([term]) -> [term] = closure by_ref branch id #3(x%11) "id"
+    let %12: [term] = builtin std.pipe.id <id(any) -> any>[[term]]() on x%11  # id
+    ret %12
+  end  # id
+  let %14: [term] = builtin std.num.if @tail <if_then(cx; &any->bool, &@tail any, &@tail any, any) -> tail any>[[term], [term]](%6, %10, %13) on %3 tail  # (if (n > 1) (laps (n - 1) p) id all_of)
+  ret %14
 
 fn main main() -> [term] [scope]
-  let %4: term = builtin term.parse declared <parse_text>(lit43) on lit44  # (parse "u8" "x + 0")
-  let %5: [term] = convert builtin list.one <one(any) -> [any]>[term] %4  # @convert mba.one
-  let %14: fn([term]) -> [term] = closure by_ref id #0(x%6) "(union id id)"
-    let %9: fn([term]) -> [term] = closure by_ref id #1(x%7) "id"
-      let %8: [term] = builtin pipe.id <id(any) -> any>[[term]]() on x%7  # id
+  let %4: term = builtin mba.term.parse declared <parse_text>(lit43) on lit44  # (parse "u8" "x + 0")
+  let %5: [term] = convert builtin std.list.one <one(any) -> (array any)>[term] %4  # @convert mba.one
+  let %14: fn([term]) -> [term] = closure by_ref id #2(x%6) "(union id id)"
+    let %9: fn([term]) -> [term] = closure by_ref id #0(x%7) "id"
+      let %8: [term] = builtin std.pipe.id <id(any) -> any>[[term]]() on x%7  # id
       ret %8
     end  # id
-    let %12: fn([term]) -> [term] = closure by_ref id #2(x%10) "id"
-      let %11: [term] = builtin pipe.id <id(any) -> any>[[term]]() on x%10  # id
+    let %12: fn([term]) -> [term] = closure by_ref id #1(x%10) "id"
+      let %11: [term] = builtin std.pipe.id <id(any) -> any>[[term]]() on x%10  # id
       ret %11
     end  # id
-    let %13: [term] = builtin pipe.union <union(cx; &[any]->[any]..., [any]) -> [any]>[term, term](%9, %12) on x%6  # (union id id)
+    let %13: [term] = builtin std.pipe.union <union(cx; &(array any)->(array any)..., (array any)) -> (array any)>[term, term](%9, %12) on x%6  # (union id id)
     ret %13
   end  # (union id id)
   let %15: [term] = call f0 program.laps(2, %14) on %5 depth 1  # (laps 2 (union id id))
@@ -52,54 +42,44 @@ fn main main() -> [term] [scope]
 value shown by i3(i2)
 
 program owned
-impl i0 (num.ord num) in num: num.(ord num).<, num.(ord num).<=
-impl i1 (num.arith num) in num: num.(arith num).+, num.(arith num).-, num.(arith num).*, num.(arith num)./, num.(arith num).-'
-impl i2 (io.show term) in term: term.(show term).show
-impl i3 (io.show [a]) in io: io.(show [a]).show
+impl i0 (std.num.ord num) in std.num: std.num.(ord num).<, std.num.(ord num).<=
+impl i1 (std.num.arith num) in std.num: std.num.(arith num).-, std.num.(arith num).*, std.num.(arith num)./, std.num.(arith num).%, @prefix std.num.(arith num).-
+impl i2 (std.io.show term) in mba.term: mba.term.(show term).show
+impl i3 (std.io.show [a]) in std.io: std.io.(show [a]).show
 
-fn f0 program.laps(n%0: num borrow, p%1: fn([term]) -> [term] fn borrow) on g%2: [term] -> [term] [scope; loops]
-  let %22: [term] = scope
-    let %3: [term] = g%2  ; moves g%2
-    let %4: [term] = apply p%1() on %3  ; moves %3
-    let %12: fn([term]) -> num = closure by_ref id none(x%5) "(n > 1)"
-      let %6: num = n%0
-      let x%7: num = %6  # x = x
-      let y%8: num = 1  # y = y
-      let %9: num = y%8
-      let %10: num = x%7
-      let %11: num = method num.ord.<#0[num] by i0(%9) on %10  # y < x
-      ret %11
-    end  # (n > 1)
-    let %17: fn([term]) -> [term] = closure by_ref id none(x%13) "(laps (n - 1) p)"
-      let %14: num = n%0
-      let %15: num = method num.arith.-#1[num] by i1(%14) on 1  # (n - 1)
-      let %16: [term] = call f0 program.laps(%15, p%1) on x%13 depth 0 loop through  ; moves x%13  # (laps (n - 1) p)
-      ret %16
-    end  # (laps (n - 1) p)
-    let %20: fn([term]) -> [term] = closure by_ref id #3(x%18) "id"
-      let %19: [term] = builtin pipe.id <id(any) -> any>[[term]]() on x%18  ; moves x%18  # id
-      ret %19
-    end  # id
-    let %21: [term] = builtin pipe.if @tail <if_then(cx; &any->bool, &@tail any, &@tail any, any) -> tail any>[[term], [term]](%12, %17, %20) on %4 tail  ; moves %4  # (if (n > 1) (laps (n - 1) p) id all_of)
-    ret %21
-  end
-  ret %22
+fn f0 program.laps(n%0: num take, p%1: fn([term]) -> [term] fn borrow) on g%2: [term] take -> [term] [loops]
+  let %3: [term] = apply p%1(g%2)  ; moves g%2  # p
+  let %6: fn([term]) -> num = closure by_ref id none(x%4 borrow) "(n > 1)"
+    let %5: num = method std.num.ord.<#0[num] by i0(1) on n%0  # y < x
+    ret %5
+  end  # (n > 1)
+  let %10: fn([term]) -> [term] = closure by_ref branch id none(x%7) "(laps (n - 1) p)"
+    let %8: num = method std.num.arith.-#0[num] by i1(n%0) on 1  # (n - 1)
+    let %9: [term] = call f0 program.laps(%8, p%1) on x%7 depth 0 loop through  ; moves x%7  # (laps (n - 1) p)
+    ret %9  ; moves it
+  end  # (laps (n - 1) p)
+  let %13: fn([term]) -> [term] = closure by_ref branch id #3(x%11) "id"
+    let %12: [term] = builtin std.pipe.id <id(any) -> any>[[term]]() on x%11  ; moves x%11  # id
+    ret %12  ; moves it
+  end  # id
+  let %14: [term] = builtin std.num.if @tail <if_then(cx; &any->bool, &@tail any, &@tail any, any) -> tail any>[[term], [term]](%6, %10, %13) on %3 tail  ; moves %3  # (if (n > 1) (laps (n - 1) p) id all_of)
+  ret %14  ; moves it
 
 fn main main() -> [term] [scope]
-  let %4: term = builtin term.parse declared <parse_text>(lit43) on lit44  # (parse "u8" "x + 0")
-  let %5: [term] = convert builtin list.one <one(any) -> [any]>[term] %4  ; moves %4  # @convert mba.one
-  let %14: fn([term]) -> [term] = closure by_ref id #0(x%6) "(union id id)"
-    let %9: fn([term]) -> [term] = closure by_ref id #1(x%7) "id"
-      let %8: [term] = builtin pipe.id <id(any) -> any>[[term]]() on x%7  ; moves x%7  # id
-      ret %8
+  let %4: term = builtin mba.term.parse declared <parse_text>(lit43) on lit44  # (parse "u8" "x + 0")
+  let %5: [term] = convert builtin std.list.one <one(any) -> (array any)>[term] %4  ; moves %4  # @convert mba.one
+  let %14: fn([term]) -> [term] = closure by_ref id #2(x%6) "(union id id)"
+    let %9: fn([term]) -> [term] = closure by_ref id #0(x%7) "id"
+      let %8: [term] = builtin std.pipe.id <id(any) -> any>[[term]]() on x%7  ; moves x%7  # id
+      ret %8  ; moves it
     end  # id
-    let %12: fn([term]) -> [term] = closure by_ref id #2(x%10) "id"
-      let %11: [term] = builtin pipe.id <id(any) -> any>[[term]]() on x%10  ; moves x%10  # id
-      ret %11
+    let %12: fn([term]) -> [term] = closure by_ref id #1(x%10) "id"
+      let %11: [term] = builtin std.pipe.id <id(any) -> any>[[term]]() on x%10  ; moves x%10  # id
+      ret %11  ; moves it
     end  # id
-    let %13: [term] = builtin pipe.union <union(cx; &[any]->[any]..., [any]) -> [any]>[term, term](%9, %12) on x%6  ; moves x%6  # (union id id)
-    ret %13
+    let %13: [term] = builtin std.pipe.union <union(cx; &(array any)->(array any)..., (array any)) -> (array any)>[term, term](%9, %12) on x%6  ; moves x%6  # (union id id)
+    ret %13  ; moves it
   end  # (union id id)
   let %15: [term] = call f0 program.laps(2, %14) on %5 depth 1  ; moves %5  # (laps 2 (union id id))
-  ret %15
+  ret %15  ; moves it
 value shown by i3(i2)

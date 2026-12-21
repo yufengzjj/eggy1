@@ -18,6 +18,27 @@ pub(crate) trait Field: Copy {
     fn show(&self) -> String;
 }
 
+/// A number field: the number `n` of a program as one, `unlimited` its largest value and below 0
+/// its 0.
+pub(crate) trait Num {
+    fn of(n: i64) -> Self;
+}
+
+macro_rules! num {
+    ($($t:ty),*) => {$(
+        impl Num for $t {
+            fn of(n: i64) -> $t {
+                match n {
+                    crate::UNLIMITED => <$t>::MAX,
+                    _ => <$t>::try_from(n.max(0)).unwrap_or(<$t>::MAX),
+                }
+            }
+        }
+    )*};
+}
+
+num!(usize, u32, u64);
+
 fn shown(n: u64, max: u64) -> String {
     if n == max { "unlimited".into() } else { n.to_string() }
 }
@@ -76,10 +97,11 @@ macro_rules! lims {
             /// The limits of these fields; a call with the fields of the thread's last call gives
             /// back its value.
             #[allow(clippy::too_many_arguments)]
-            pub(crate) fn $new($($field: $ft,)* $($nested: &$nt),*) -> $ty {
+            pub(crate) fn $new($($field: i64,)* $($nested: &$nt),*) -> $ty {
                 thread_local! {
                     static LAST: Cell<Option<$ty>> = const { Cell::new(None) };
                 }
+                $(let $field = <$ft as Num>::of($field);)*
                 $(let $nested = *$nested;)*
                 LAST.with(|l| match l.get() {
                     Some(o) if true $(&& Field::same(&o.$field, &$field))* $(&& Field::same(&o.$nested, &$nested))* => o,

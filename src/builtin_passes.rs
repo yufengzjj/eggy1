@@ -14,20 +14,20 @@ use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 use std::sync::LazyLock;
 use tenon_lang::{Cond, Cx, Error, Foreign, Global, Library, RunCond, RunStep, Start, Step, Value, typed};
+use tenon_std::List;
 #[cfg(test)]
 use tenon_lang::{Data, Fun};
-use tenon_lang::std::time::clock_ns;
 
 /// A function on lists of terms a built-in is given in a run in process.
-type Terms = RunStep<Vec<Cand>, Vec<Cand>>;
+type Terms = RunStep<List<Cand>, List<Cand>>;
 /// The memo key `mba.memo_key`.
-type MemoKey = (u64, u64, u64, u64, u64);
+type MemoKey = (i64, i64, i64, i64, i64);
 /// The switches of `semi_linear`, `mba.semi_switches`.
-type SemiSwitches = (u64, u64, u64, u64, u64, u64, u64, u64, u64);
+type SemiSwitches = (i64, i64, i64, i64, i64, i64, i64, i64, i64);
 
 /// The sources `term.tn` and `mba.tn`, the Rust code of their built-in functions, the Rust
 /// types of their foreign types and what a program start means to them. Every program opens
-/// `term`; `(import "mba")` reads `mba`. The functions generic in Rust are registered here at
+/// `term`; `(import mba)` reads `mba`. The functions generic in Rust are registered here at
 /// their types, the others by the code `build.rs` generates from the sources (`register`).
 pub fn library() -> Library {
     let mut l = Library::new("mba");
@@ -37,7 +37,7 @@ pub fn library() -> Library {
     register_passes(&mut l);
     l.typed("mba.scope", typed!(scope::<Terms>));
     l.typed("mba.best", typed!(best::<Terms>));
-    l.typed("mba.retry", typed!(retry::<RunCond<Vec<Cand>>, Terms, Terms>));
+    l.typed("mba.retry", typed!(retry::<RunCond<List<Cand>>, Terms, Terms>));
     l.typed("mba.used", typed!(used::<Terms>));
     l.typed("mba.regions", typed!(regions::<Terms, Terms>));
     l.typed("mba.again", typed!(again::<Terms, Terms>));
@@ -53,73 +53,89 @@ pub fn library() -> Library {
 
 include!(concat!(env!("OUT_DIR"), "/registered.rs"));
 
+/// The time in ms since the process first read the clock.
+pub fn clock() -> i64 {
+    (clock_ns() / 1_000_000) as i64
+}
+
+/// Nanoseconds since the process first read the clock.
+pub(crate) fn clock_ns() -> u64 {
+    static EPOCH: LazyLock<std::time::Instant> = LazyLock::new(std::time::Instant::now);
+    EPOCH.elapsed().as_nanos() as u64
+}
+
+/// The node count.
+pub fn term_size(t: &Cand) -> i64 {
+    t.size() as i64
+}
+
 /// A foreign value as its type writes it.
 pub fn show<T: Foreign>(x: &T) -> String {
     x.show()
 }
 
-pub fn eq(x: &Cand, y: &Cand) -> bool {
-    x.same(y)
+pub fn eq(x: &Cand, y: &Cand) -> i64 {
+    (x.same(y)) as i64
 }
 
-pub(crate) fn vars(t: &Cand) -> usize {
-    stats::shape(t.tree()).vars
+pub(crate) fn vars(t: &Cand) -> i64 {
+    (stats::shape(t.tree()).vars) as i64
 }
 
-pub(crate) fn depth(t: &Cand) -> usize {
-    stats::shape(t.tree()).depth
+pub(crate) fn depth(t: &Cand) -> i64 {
+    (stats::shape(t.tree()).depth) as i64
 }
 
-pub(crate) fn mul(t: &Cand) -> usize {
-    stats::shape(t.tree()).mul
+pub(crate) fn mul(t: &Cand) -> i64 {
+    (stats::shape(t.tree()).mul) as i64
 }
 
-pub(crate) fn bitconst(t: &Cand) -> usize {
-    stats::shape(t.tree()).bitconst
+pub(crate) fn bitconst(t: &Cand) -> i64 {
+    (stats::shape(t.tree()).bitconst) as i64
 }
 
-pub(crate) fn arith_in_bit(t: &Cand) -> usize {
-    stats::shape(t.tree()).arith_in_bit
+pub(crate) fn arith_in_bit(t: &Cand) -> i64 {
+    (stats::shape(t.tree()).arith_in_bit) as i64
 }
 
-pub(crate) fn shift(t: &Cand) -> usize {
-    stats::shape(t.tree()).shift
+pub(crate) fn shift(t: &Cand) -> i64 {
+    (stats::shape(t.tree()).shift) as i64
 }
 
-pub(crate) fn div(t: &Cand) -> usize {
-    stats::shape(t.tree()).div
+pub(crate) fn div(t: &Cand) -> i64 {
+    (stats::shape(t.tree()).div) as i64
 }
 
-pub(crate) fn opaque_term(t: &Cand) -> bool {
-    opaque(t.tree())
+pub(crate) fn opaque_term(t: &Cand) -> i64 {
+    (opaque(t.tree())) as i64
 }
 
-pub(crate) fn minimal(lim: &MinimalLims, set: Vec<Cand>) -> bool {
-    proved_minimal(&set, lim).is_some()
+pub(crate) fn minimal(lim: &MinimalLims, set: List<Cand>) -> i64 {
+    (proved_minimal(&set, lim).is_some()) as i64
 }
 
-pub(crate) fn mixed(t: &Cand) -> bool {
-    crate::mixed(t.tree())
+pub(crate) fn mixed(t: &Cand) -> i64 {
+    (crate::mixed(t.tree())) as i64
 }
 
-pub(crate) fn selects(cx: &Cx, lim: &LowbitsLims, t: &Cand) -> bool {
-    with_ctx(cx, t, |w| linear_mba::selects(t.tree(), w, lim))
+pub(crate) fn selects(cx: &Cx, lim: &LowbitsLims, t: &Cand) -> i64 {
+    (with_ctx(cx, t, |w| linear_mba::selects(t.tree(), w, lim))) as i64
 }
 
-pub(crate) fn replaceable(cx: &Cx, lim: &TfuncLims, t: &Cand) -> bool {
-    with_ctx(cx, t, |c| crate::tfunc::replacement(t.tree(), c, lim).is_some())
+pub(crate) fn replaceable(cx: &Cx, lim: &TfuncLims, t: &Cand) -> i64 {
+    (with_ctx(cx, t, |c| crate::tfunc::replacement(t.tree(), c, lim).is_some())) as i64
 }
 
-pub(crate) fn no_leaves(cx: &Cx, t: &Cand) -> bool {
-    with_ctx(cx, t, |w| linear_mba::leaf_count(t.tree(), w) == 0)
+pub(crate) fn no_leaves(cx: &Cx, t: &Cand) -> i64 {
+    (with_ctx(cx, t, |w| linear_mba::leaf_count(t.tree(), w) == 0)) as i64
 }
 
-pub(crate) fn wide(cx: &Cx, lim: &RegionLims, t: &Cand) -> bool {
-    with_ctx(cx, t, |w| linear_mba::leaf_count(t.tree(), w) > lim.max_leaves)
+pub(crate) fn wide(cx: &Cx, lim: &RegionLims, t: &Cand) -> i64 {
+    (with_ctx(cx, t, |w| linear_mba::leaf_count(t.tree(), w) > lim.max_leaves)) as i64
 }
 
-pub(crate) fn const_bitwise(cx: &Cx, t: &Cand) -> bool {
-    with_ctx(cx, t, |w| linear_mba::const_bitwise(t.tree(), w))
+pub(crate) fn const_bitwise(cx: &Cx, t: &Cand) -> i64 {
+    (with_ctx(cx, t, |w| linear_mba::const_bitwise(t.tree(), w))) as i64
 }
 
 /// The input features of `stats::shape` that conditions compare (`mul >= 4`).
@@ -191,8 +207,8 @@ pub(crate) fn begin(time_limit: Option<Global>) {
 /// Whether work taking `secs` more would end past the `time_limit` in force.
 fn past(secs: f64) -> bool {
     let Some(g) = TIME_LIMIT_AT.with(|t| t.get()) else { return false };
-    let Some(at) = g.word().filter(|at| *at != crate::UNLIMITED) else { return false };
-    clock_ns().saturating_add((secs * 1e9) as u64) >= at.saturating_mul(1_000_000)
+    let Some(at) = g.word().map(|at| at as i64).filter(|at| *at != crate::UNLIMITED) else { return false };
+    clock_ns().saturating_add((secs * 1e9) as u64) >= (at.max(0) as u64).saturating_mul(1_000_000)
 }
 
 /// `past`, the step then skipped (`skipped`): a function that builds or chooses terms gives its
@@ -217,7 +233,7 @@ pub fn skips() -> u64 {
 }
 
 /// `p` on a context of the type of the first element; on an empty list, `p` alone.
-pub(crate) fn scope<P: Step<Vec<Cand>, Vec<Cand>>>(cx: &Cx, p: &P, set: Vec<Cand>) -> Result<Vec<Cand>, Error> {
+pub(crate) fn scope<P: Step<List<Cand>, List<Cand>>>(cx: &Cx, p: &P, set: List<Cand>) -> Result<List<Cand>, Error> {
     if past_deadline(0.0) {
         return Ok(set);
     }
@@ -242,15 +258,15 @@ fn put_used(cx: &Cx, bits: u8) {
 }
 
 /// `(p's list, the bits of clustered (1) and wide_blocks (2) whose forms a pass kept while p ran)`.
-pub(crate) fn used<P: Step<Vec<Cand>, Vec<Cand>>>(cx: &Cx, p: &P, set: Vec<Cand>) -> Result<(Vec<Cand>, u64), Error> {
+pub(crate) fn used<P: Step<List<Cand>, List<Cand>>>(cx: &Cx, p: &P, set: List<Cand>) -> Result<(List<Cand>, i64), Error> {
     let outer = take_used(cx);
     let out = p.call(cx, set);
     let bits = take_used(cx);
     put_used(cx, outer | bits);
-    Ok((out?, u64::from(bits & !GIVEN)))
+    Ok((out?, i64::from(bits & !GIVEN)))
 }
 
-pub(crate) fn tag<P: Step<Vec<Cand>, Vec<Cand>>>(cx: &Cx, name: &str, trace: bool, p: &P, set: Vec<Cand>) -> Result<Vec<Cand>, Error> {
+pub(crate) fn tag<P: Step<List<Cand>, List<Cand>>>(cx: &Cx, name: &str, trace: i64, p: &P, set: List<Cand>) -> Result<List<Cand>, Error> {
     if past_deadline(0.0) {
         return Ok(set);
     }
@@ -262,7 +278,7 @@ pub(crate) fn tag<P: Step<Vec<Cand>, Vec<Cand>>>(cx: &Cx, name: &str, trace: boo
         stats::add(&format!("{name}/won"), 0.0);
         stats::add(&format!("{name}/won/{}", m.origin), 0.0);
         if let Some(b) = before.as_ref().filter(|b| m.size() < b.size()) {
-            if trace {
+            if trace != 0 {
                 eprintln!("{name}: {} -> {}", b.size(), m.size());
             }
             stats::produced(name, m.tree(), b.size() - m.size(), m.ty.mask());
@@ -272,7 +288,7 @@ pub(crate) fn tag<P: Step<Vec<Cand>, Vec<Cand>>>(cx: &Cx, name: &str, trace: boo
     Ok(out)
 }
 
-pub(crate) fn origin<P: Step<Vec<Cand>, Vec<Cand>>>(cx: &Cx, name: &str, p: &P, set: Vec<Cand>) -> Result<Vec<Cand>, Error> {
+pub(crate) fn origin<P: Step<List<Cand>, List<Cand>>>(cx: &Cx, name: &str, p: &P, set: List<Cand>) -> Result<List<Cand>, Error> {
     if past_deadline(0.0) {
         return Ok(set);
     }
@@ -283,7 +299,7 @@ pub(crate) fn origin<P: Step<Vec<Cand>, Vec<Cand>>>(cx: &Cx, name: &str, p: &P, 
     Ok(out.iter().map(|c| c.with_origin(name)).collect())
 }
 
-pub(crate) fn regions<S: Step<Vec<Cand>, Vec<Cand>>, P: Step<Vec<Cand>, Vec<Cand>>>(cx: &Cx, sub: &S, p: &P, set: Vec<Cand>) -> Result<Vec<Cand>, Error> {
+pub(crate) fn regions<S: Step<List<Cand>, List<Cand>>, P: Step<List<Cand>, List<Cand>>>(cx: &Cx, sub: &S, p: &P, set: List<Cand>) -> Result<List<Cand>, Error> {
     if past_deadline(0.0) {
         return Ok(set);
     }
@@ -296,7 +312,7 @@ pub(crate) fn regions<S: Step<Vec<Cand>, Vec<Cand>>, P: Step<Vec<Cand>, Vec<Cand
         let r = linear_mba::on_region(c.tree(), &w, &sub, || {
             DEFERRED.with(|d| d.borrow_mut().push(None));
             let waits = WAITING.replace(true);
-            let rebuilt = p.call(cx, vec![c.clone()]);
+            let rebuilt = p.call(cx, vec![c.clone()].into());
             WAITING.set(waits);
             won = DEFERRED.with(|d| d.borrow_mut().pop()).flatten();
             match rebuilt {
@@ -310,15 +326,16 @@ pub(crate) fn regions<S: Step<Vec<Cand>, Vec<Cand>>, P: Step<Vec<Cand>, Vec<Cand
         if let Some(e) = err {
             return Err(e);
         }
+        sub.result()?;
         if let Some((name, sizes, input)) = won {
             stats::won_among(name, &sizes, input, &r, w.mask);
         }
         out.push(Cand::of(r, &c));
     }
-    Ok(out)
+    Ok(out.into())
 }
 
-pub(crate) fn again<S: Step<Vec<Cand>, Vec<Cand>>, P: Step<Vec<Cand>, Vec<Cand>>>(cx: &Cx, sub: &S, p: &P, set: Vec<Cand>) -> Result<Vec<Cand>, Error> {
+pub(crate) fn again<S: Step<List<Cand>, List<Cand>>, P: Step<List<Cand>, List<Cand>>>(cx: &Cx, sub: &S, p: &P, set: List<Cand>) -> Result<List<Cand>, Error> {
     if past_deadline(0.0) {
         return Ok(set);
     }
@@ -326,6 +343,7 @@ pub(crate) fn again<S: Step<Vec<Cand>, Vec<Cand>>, P: Step<Vec<Cand>, Vec<Cand>>
     let mut out = p.call(cx, set.clone())?;
     if let (Some(m), Some(t)) = (out.first_mut(), set.first()) {
         let r = with_ctx(cx, t, |w| linear_mba::again(t.tree(), m.tree(), w, &sub));
+        sub.result()?;
         if let Some(r) = r {
             *m = Cand::of(r, m);
         }
@@ -372,7 +390,7 @@ thread_local! {
     static WAITING: Cell<bool> = const { Cell::new(false) };
 }
 
-pub(crate) fn best<P: Step<Vec<Cand>, Vec<Cand>>>(cx: &Cx, k: usize, ps: &[P], set: Vec<Cand>) -> Result<Vec<Cand>, Error> {
+pub(crate) fn best<P: Step<List<Cand>, List<Cand>>>(cx: &Cx, k: i64, ps: &[P], set: List<Cand>) -> Result<List<Cand>, Error> {
     if past_deadline(0.0) {
         return Ok(set);
     }
@@ -388,11 +406,11 @@ pub(crate) fn best<P: Step<Vec<Cand>, Vec<Cand>>>(cx: &Cx, k: usize, ps: &[P], s
     }
     let mut out = cand::distinct(out);
     out.sort_by_cached_key(Cand::size);
-    out.truncate(k.max(1));
-    Ok(out)
+    out.truncate(k.max(1) as usize);
+    Ok(out.into())
 }
 
-pub(crate) fn retry<C: Cond<Vec<Cand>>, P: Step<Vec<Cand>, Vec<Cand>>, Q: Step<Vec<Cand>, Vec<Cand>>>(cx: &Cx, c: &C, a: &P, b: &Q, set: Vec<Cand>) -> Result<Vec<Cand>, Error> {
+pub(crate) fn retry<C: Cond<List<Cand>>, P: Step<List<Cand>, List<Cand>>, Q: Step<List<Cand>, List<Cand>>>(cx: &Cx, c: &C, a: &P, b: &Q, set: List<Cand>) -> Result<List<Cand>, Error> {
     if past_deadline(0.0) {
         return Ok(set);
     }
@@ -410,27 +428,30 @@ pub(crate) fn retry<C: Cond<Vec<Cand>>, P: Step<Vec<Cand>, Vec<Cand>>, Q: Step<V
 
 /// A function of the language that a pass runs on parts of its term: the argument of a
 /// parameter such as `sub` in `(relate lim k sub:[term]->[term] t:term) term`.
+/// The first error of a run of it is kept, and it runs no more after; the host function that
+/// made it gives the error (`result`).
 pub(crate) struct Sub<'f, 'a> {
     via: Via<'f, 'a>,
     id: OnceCell<Option<u64>>,
+    error: Cell<Option<Error>>,
 }
 
 /// What a `Sub` runs: a function argument of a typed host function, which runs in the run of
 /// `cx`, or, in tests, a function of a program, which runs as a run of its own.
 enum Via<'f, 'a> {
-    Step(&'f Cx<'a>, &'f dyn Step<Vec<Cand>, Vec<Cand>>),
+    Step(&'f Cx<'a>, &'f dyn Step<List<Cand>, List<Cand>>),
     #[cfg(test)]
     Fun(&'f Fun<'a>),
 }
 
 impl<'f, 'a> Sub<'f, 'a> {
-    pub(crate) fn new<S: Step<Vec<Cand>, Vec<Cand>>>(cx: &'f Cx<'a>, step: &'f S) -> Sub<'f, 'a> {
-        Sub { id: OnceCell::new(), via: Via::Step(cx, step) }
+    pub(crate) fn new<S: Step<List<Cand>, List<Cand>>>(cx: &'f Cx<'a>, step: &'f S) -> Sub<'f, 'a> {
+        Sub { id: OnceCell::new(), via: Via::Step(cx, step), error: Cell::new(None) }
     }
 
     #[cfg(test)]
     pub(crate) fn of_fun(fun: &'f Fun<'a>) -> Sub<'f, 'a> {
-        Sub { id: OnceCell::new(), via: Via::Fun(fun) }
+        Sub { id: OnceCell::new(), via: Via::Fun(fun), error: Cell::new(None) }
     }
 
     /// Tells functions apart in memo keys (`Fun::id`).
@@ -443,30 +464,37 @@ impl<'f, 'a> Sub<'f, 'a> {
         })
     }
 
-    /// Whether a nested run of the run under way recorded an error it could not return.
+    /// Whether a run of it failed.
     pub(crate) fn failed(&self) -> bool {
-        match self.via {
-            Via::Step(cx, _) => cx.failed().is_some(),
-            #[cfg(test)]
-            Via::Fun(f) => f.failed().is_some(),
-        }
+        let e = self.error.take();
+        let failed = e.is_some();
+        self.error.set(e);
+        failed
+    }
+
+    /// The error of the first run of it that failed.
+    pub(crate) fn result(&self) -> Result<(), Error> {
+        self.error.take().map_or(Ok(()), Err)
     }
 
     /// Its main result on the term `t` of the run `w`, run on a context narrowed to `w`'s width.
     fn on<'t>(&self, t: In<'t>, w: &Ctx) -> Got<'t> {
+        if self.failed() {
+            return Got::Same(t);
+        }
         let input = Cand::named(t.into_term(), "input", w.ty());
         let out = match self.via {
             Via::Step(cx, s) => {
-                let run = || cx.scoped(|| s.call(cx, vec![input.clone()]));
+                let run = || cx.scoped(|| s.call(cx, vec![input.clone()].into()));
                 match cx.state::<Ctx>().is_some_and(|c| c.same_run(w)) {
                     true => run(),
                     false => cx.with_state(Rc::new(w.narrow(w.w)), run),
                 }
             }
             #[cfg(test)]
-            Via::Fun(f) => f.call_with(vec![input.clone()].make(), Rc::new(w.narrow(w.w))).map(Data::read),
+            Via::Fun(f) => f.call_with(List::from(vec![input.clone()]).make(), Rc::new(w.narrow(w.w))).map(Data::read),
         };
-        let first = out.inspect_err(Error::fail).ok().and_then(|o: Vec<Cand>| o.into_iter().next());
+        let first = out.map_err(|e| self.error.set(Some(e))).ok().and_then(|o: List<Cand>| o.into_iter().next());
         match first {
             Some(r) if !r.shares(&input) => Got::New(r.into_tree()),
             r => {
@@ -555,25 +583,25 @@ pub(crate) fn with_fns_in<R>(p: &tenon_lang::Compiled, names: [&str; 2], f: impl
 
 /// The polish `p` on each element, an element given back as the one of `set` it equals
 /// (`kept`).
-pub(crate) fn polish<P: Step<Vec<Cand>, Vec<Cand>>>(cx: &Cx, p: &P, set: Vec<Cand>) -> Result<Vec<Cand>, Error> {
+pub(crate) fn polish<P: Step<List<Cand>, List<Cand>>>(cx: &Cx, p: &P, set: List<Cand>) -> Result<List<Cand>, Error> {
     if past_deadline(0.0) || set.is_empty() {
         return Ok(set);
     }
-    let out = set.iter().map(|c| polish_one(cx, p, c).unwrap_or_else(|| c.clone())).collect();
+    let out = set.iter().map(|c| Ok(polish_one(cx, p, c)?.unwrap_or_else(|| c.clone()))).collect::<Result<_, Error>>()?;
     Ok(cand::kept(out, &set))
 }
 
 /// The polish `p` on `c` alone, as a scope of its own, when it makes it smaller.
-fn polish_one<P: Step<Vec<Cand>, Vec<Cand>>>(cx: &Cx, p: &P, c: &Cand) -> Option<Cand> {
-    let out = cx.scoped(|| p.call(cx, vec![c.clone()]));
-    out.inspect_err(Error::fail).ok()?.into_iter().next().filter(|r| r.size() < c.size())
+fn polish_one<P: Step<List<Cand>, List<Cand>>>(cx: &Cx, p: &P, c: &Cand) -> Result<Option<Cand>, Error> {
+    let out = cx.scoped(|| p.call(cx, vec![c.clone()].into()))?;
+    Ok(out.into_iter().next().filter(|r| r.size() < c.size()))
 }
 
 fn pre(e: &str) -> String {
     format!("pre/{}", stats::source_of(e).unwrap_or_else(|| "unlabeled".into()))
 }
 
-pub(crate) fn label(trace: bool, r: Vec<Cand>, set: Vec<Cand>) -> Vec<Cand> {
+pub(crate) fn label(trace: i64, r: List<Cand>, set: List<Cand>) -> List<Cand> {
     if set.is_empty() {
         return set;
     }
@@ -585,18 +613,18 @@ pub(crate) fn label(trace: bool, r: Vec<Cand>, set: Vec<Cand>) -> Vec<Cand> {
         }
         stats::label(&crate::eval::show(c.tree()), c.origin);
     }
-    if trace {
+    if trace != 0 {
         let all: Vec<String> = set.iter().map(|c| format!("{} {}", c.origin, c.size())).collect();
         eprintln!("prepass: candidates: {}", all.join(", "));
     }
     set
 }
 
-pub(crate) fn pre_done(trace: bool, input: Vec<Cand>, set: Vec<Cand>) -> Vec<Cand> {
+pub(crate) fn pre_done(trace: i64, input: List<Cand>, set: List<Cand>) -> List<Cand> {
     if set.is_empty() {
-        return Vec::new();
+        return List::default();
     }
-    if trace {
+    if trace != 0 {
         let kept: Vec<String> = set.iter().map(|c| format!("{} {}", c.origin, c.size())).collect();
         let input = input.first().map_or(0, Cand::size);
         eprintln!("prepass: input {input} chosen {}", kept.join(", then "));
@@ -612,21 +640,19 @@ pub(crate) fn pre_done(trace: bool, input: Vec<Cand>, set: Vec<Cand>) -> Vec<Can
 
 /// The pre-pass `p` on the term `main`, as a scope of its own: its main rebuild and the others
 /// to union with it; `main` itself when it gives none.
-pub(crate) fn prepass<P: Step<Vec<Cand>, Vec<Cand>>>(cx: &Cx, p: &P, main: &Cand) -> Vec<Cand> {
+pub(crate) fn prepass<P: Step<List<Cand>, List<Cand>>>(cx: &Cx, p: &P, main: &Cand) -> Result<List<Cand>, Error> {
     if past_deadline(0.0) {
-        return vec![main.clone()];
+        return Ok(vec![main.clone()].into());
     }
     let ty = main.ty;
-    let out = cx.scoped(|| p.call(cx, vec![Cand::new(main.term(), "input", ty)]));
-    let out = out.and_then(|out| cx.failed().map_or(Ok(out), Err));
-    let out = out.inspect_err(Error::fail).unwrap_or_default();
+    let out = cx.scoped(|| p.call(cx, vec![Cand::new(main.term(), "input", ty)].into()))?;
     let mut out = out.iter().map(|c| c.term().to_string());
     let alt = out.next().unwrap_or_else(|| main.term().to_string());
     let all = std::iter::once(alt).chain(out).map(|e| Cand::new(&e, intern(&pre(&e)), ty)).collect();
-    cand::kept(all, std::slice::from_ref(main))
+    Ok(cand::kept(all, std::slice::from_ref(main)))
 }
 
-pub(crate) fn take_minimal(lim: &MinimalLims, set: Vec<Cand>) -> Vec<Cand> {
+pub(crate) fn take_minimal(lim: &MinimalLims, set: List<Cand>) -> List<Cand> {
     if past_deadline(0.0) || set.is_empty() {
         return set;
     }
@@ -635,20 +661,20 @@ pub(crate) fn take_minimal(lim: &MinimalLims, set: Vec<Cand>) -> Vec<Cand> {
             stats::add("round/minimal", 0.0);
             vec![c.clone()]
         }
-        None => set.clone(),
+        None => set.to_vec(),
     };
     cand::kept(out, &set)
 }
 
-pub(crate) fn reprint(m: &Cand) -> Vec<Cand> {
+pub(crate) fn reprint(m: &Cand) -> List<Cand> {
     if past_deadline(0.0) {
-        return vec![m.clone()];
+        return vec![m.clone()].into();
     }
     let out = crate::egglog_to_infix(m.term(), &|n| m.ty.norm(n));
     cand::kept(vec![Cand::new(&crate::infix_to_egglog(&out, true), m.origin, m.ty)], std::slice::from_ref(m))
 }
 
-pub(crate) fn settle(set: Vec<Cand>) -> Vec<Cand> {
+pub(crate) fn settle(set: List<Cand>) -> List<Cand> {
     if let Some(r) = set.first() {
         stats::add(&format!("final/{}", r.origin), 0.0);
         stats::settle(r.tree(), r.ty.mask());
@@ -683,7 +709,7 @@ pub(crate) fn parse_text(ty: &str, s: &str) -> Result<Cand, Error> {
     Ok(Cand::new(&egg, "input", ty))
 }
 
-pub(crate) fn egglog(label: &str, iter_limit: u64, match_limit: u64, ban_length: u64, trace: bool, set: Vec<Cand>) -> Result<Vec<Cand>, Error> {
+pub(crate) fn egglog(label: &str, iter_limit: i64, match_limit: i64, ban_length: i64, trace: i64, set: List<Cand>) -> Result<List<Cand>, Error> {
     if past_deadline(0.0) {
         return Ok(set);
     }
@@ -707,7 +733,7 @@ pub(crate) fn egglog(label: &str, iter_limit: u64, match_limit: u64, ban_length:
     let e = crate::egglog_round(&crate::egg_program(ty), &roots, &crate::schedule::command(iter_limit, match_limit, ban_length)).map_err(|e| Error::new(e.to_string()))?;
     LAST_ROUND.with(|r| r.set(clock.elapsed().as_secs_f64()));
     stats::add(&name, stats::since(clock));
-    if trace {
+    if trace != 0 {
         eprintln!("{name}: root {} extracted {}", main.size(), size_of(&e));
     }
     let origin = match stats::source_of(&e) {
@@ -734,11 +760,11 @@ fn term_pass(name: &str, f: impl Fn(&Term, &Ctx) -> Option<Term>, alt: Option<u8
 }
 
 fn key(k: MemoKey) -> Key {
-    [k.0, k.1, k.2, k.3, k.4]
+    [k.0 as u64, k.1 as u64, k.2 as u64, k.3 as u64, k.4 as u64]
 }
 
 fn switches(s: SemiSwitches) -> [u64; 9] {
-    [s.0, s.1, s.2, s.3, s.4, s.5, s.6, s.7, s.8]
+    [s.0, s.1, s.2, s.3, s.4, s.5, s.6, s.7, s.8].map(|n| n as u64)
 }
 
 /// The passes over one term, each a typed host function on a term of the type of its name
@@ -753,34 +779,40 @@ macro_rules! passes {
         polish { $($p:ident ($($pv:ident: $pt:ty),*) ($($ps:ident: $psty:ident),*) |$pt_:ident, $pw:ident| $pbody:expr;)* }
     ) => {
         $(
-            pub(crate) fn $e<$($esty: Step<Vec<Cand>, Vec<Cand>>),*>(cx: &Cx, $($ev: $et,)* $($es: &$esty,)* c: &Cand) -> Cand {
+            pub(crate) fn $e<$($esty: Step<List<Cand>, List<Cand>>),*>(cx: &Cx, $($ev: $et,)* $($es: &$esty,)* c: &Cand) -> Result<Cand, Error> {
                 if past_deadline(0.0) {
-                    return c.clone();
+                    return Ok(c.clone());
                 }
                 $(let $es = &Sub::new(cx, $es);)*
                 let name = passes!(@label $e $($label)?);
-                with_ctx(cx, c, |w| term_pass(name, |$t, $w| $body, None, c, w)).unwrap_or_else(|| c.clone())
+                let out = with_ctx(cx, c, |w| term_pass(name, |$t, $w| $body, None, c, w)).unwrap_or_else(|| c.clone());
+                $($es.result()?;)*
+                Ok(out)
             }
         )*
         $(
-            pub(crate) fn $a<$($asty: Step<Vec<Cand>, Vec<Cand>>),*>(cx: &Cx, $($av: $at,)* $($as_: &$asty,)* c: &Cand) -> Option<Cand> {
+            pub(crate) fn $a<$($asty: Step<List<Cand>, List<Cand>>),*>(cx: &Cx, $($av: $at,)* $($as_: &$asty,)* c: &Cand) -> Result<Option<Cand>, Error> {
                 if past_deadline(0.0) {
-                    return Some(c.clone());
+                    return Ok(Some(c.clone()));
                 }
-                $(if linear_mba::switch($bit, $gate) == 0 {
-                    return None;
+                $(if linear_mba::switch($bit, $gate as u64) == 0 {
+                    return Ok(None);
                 })?
                 $(let $as_ = &Sub::new(cx, $as_);)*
-                with_ctx(cx, c, |w| term_pass(stringify!($a), |$at_, $aw| $abody, Some($bit), c, w))
+                let out = with_ctx(cx, c, |w| term_pass(stringify!($a), |$at_, $aw| $abody, Some($bit), c, w));
+                $($as_.result()?;)*
+                Ok(out)
             }
         )*
         $(
-            pub(crate) fn $p<$($psty: Step<Vec<Cand>, Vec<Cand>>),*>(cx: &Cx, $($pv: $pt,)* $($ps: &$psty,)* c: &Cand) -> Cand {
+            pub(crate) fn $p<$($psty: Step<List<Cand>, List<Cand>>),*>(cx: &Cx, $($pv: $pt,)* $($ps: &$psty,)* c: &Cand) -> Result<Cand, Error> {
                 if past_deadline(0.0) {
-                    return c.clone();
+                    return Ok(c.clone());
                 }
                 $(let $ps = &Sub::new(cx, $ps);)*
-                with_ctx(cx, c, |w| term_pass(stringify!($p), |$pt_, $pw| $pbody, None, c, w)).unwrap_or_else(|| c.clone())
+                let out = with_ctx(cx, c, |w| term_pass(stringify!($p), |$pt_, $pw| $pbody, None, c, w)).unwrap_or_else(|| c.clone());
+                $($ps.result()?;)*
+                Ok(out)
             }
         )*
 
@@ -806,8 +838,8 @@ passes! {
         tfunc_whole (lim: &TfuncLims) () |t, w| crate::tfunc::replacement(t, w, lim);
         memo as n (n: &str, k: MemoKey, budget: &Counter, lim: &RegionLims) (p: P) |t, w| linear_mba::memo(t, w, n, &key(k), budget, lim, p);
         rewrite_top () (p: P) |t, w| Some(p.term(t, w));
-        cluster_regions (lim: &WideLims, on: u64) (sub: S) |t, w| Some(linear_mba::cluster_regions(t, w, false, sub, on, lim));
-        cluster_top (lim: &WideLims, on: u64) (sub: S) |t, w| Some(linear_mba::cluster_regions(t, w, false, sub, on, lim));
+        cluster_regions (lim: &WideLims, on: i64) (sub: S) |t, w| Some(linear_mba::cluster_regions(t, w, false, sub, on as u64, lim));
+        cluster_top (lim: &WideLims, on: i64) (sub: S) |t, w| Some(linear_mba::cluster_regions(t, w, false, sub, on as u64, lim));
         relate (lim: &RelateLims, k: MemoKey) (sub: S) |t, w| Some(linear_mba::relate(t, w, lim, sub, &key(k)));
         tfunc (lim: &TfuncLims) () |t, w| Some(crate::tfunc::simplify(t, w, lim));
         unify_operands (lim: &RelateLims) () |t, w| Some(linear_mba::unify_operands(t, w, lim));
@@ -825,13 +857,13 @@ passes! {
     alternatives {
         simba [0] () (p: P) |t, w| p.alt(t, w);
         small_blocks [0] (lim: &BlockLims) () |t, w| linear_mba::small_blocks(t, w, lim);
-        wide_blocks [WIDE, on] (lim: &BlockLims, on: u64) () |t, w| linear_mba::wide_blocks(t, w, lim);
-        poly_mba [0] (lim: &PolyLims, k: MemoKey, masked: u64) (sub: S, sub_region: R) |t, w| crate::poly_mba::simplify_poly(t, w, lim, sub, sub_region, &key(k), masked != 0);
+        wide_blocks [WIDE, on] (lim: &BlockLims, on: i64) () |t, w| linear_mba::wide_blocks(t, w, lim);
+        poly_mba [0] (lim: &PolyLims, k: MemoKey, masked: i64) (sub: S, sub_region: R) |t, w| crate::poly_mba::simplify_poly(t, w, lim, sub, sub_region, &key(k), masked != 0);
         drop_unused [0] (lim: &RegionLims) (sub: S) |t, w| linear_mba::drop_unused_pass(t, w, lim, sub);
-        clustered [CLUSTERED, on] (lim: &WideLims, on: u64) (sub: S) |t, w| linear_mba::clustered(t, w, lim, sub, on);
+        clustered [CLUSTERED, on] (lim: &WideLims, on: i64) (sub: S) |t, w| linear_mba::clustered(t, w, lim, sub, on as u64);
         peel [0] (lim: &WideLims) (sub_region: R) |t, w| linear_mba::peel(t, w, lim, sub_region);
         peel_clustered [0] (lim: &WideLims) (sub_region: R) |t, w| linear_mba::peel(t, w, lim, sub_region);
-        semi_linear [0] (lim: &SemiLims, on: SemiSwitches, max_leaves: u64, budget: &Counter) (sub: S) |t, w| linear_mba::semi_linear_pass(t, w, lim, sub, &switches(on), max_leaves, budget);
+        semi_linear [0] (lim: &SemiLims, on: SemiSwitches, max_leaves: i64, budget: &Counter) (sub: S) |t, w| linear_mba::semi_linear_pass(t, w, lim, sub, &switches(on), crate::lims::Num::of(max_leaves), budget);
         rebuild_values [0] (lim: &LinearLims) () |t, w| linear_mba::rebuild_values_pass(t, w, lim);
         common_multiple [0] (lim: &LinearLims) () |t, w| linear_mba::common_multiple_pass(t, w, lim);
         related_leaves [0] (lim: &LinearLims) () |t, w| linear_mba::related_leaves_pass(t, w, lim);

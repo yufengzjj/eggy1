@@ -2,7 +2,7 @@
 
 use pyo3::prelude::*;
 
-fn cli(num_type: &str, iter_limit: usize, restarts: usize, time_limit: Option<u64>, program: Option<String>) -> eggy1::Cli {
+fn cli(num_type: &str, iter_limit: usize, restarts: usize, time_limit: Option<i64>, program: Option<String>) -> eggy1::Cli {
     eggy1::Cli { num_type: num_type.into(), iter_limit, max_restarts: restarts, time_limit, program, ..eggy1::Cli::default() }
 }
 
@@ -16,7 +16,7 @@ fn simplify_cut(
     num_type: &str,
     iter_limit: usize,
     restarts: usize,
-    time_limit: Option<u64>,
+    time_limit: Option<i64>,
     program: Option<String>,
 ) -> PyResult<(String, bool)> {
     let cli = cli(num_type, iter_limit, restarts, time_limit, program);
@@ -32,7 +32,7 @@ fn simplify(
     num_type: &str,
     iter_limit: usize,
     restarts: usize,
-    time_limit: Option<u64>,
+    time_limit: Option<i64>,
     program: Option<String>,
 ) -> PyResult<String> {
     simplify_cut(py, expr, num_type, iter_limit, restarts, time_limit, program).map(|(t, _)| t)
@@ -41,7 +41,7 @@ fn simplify(
 #[pymodule]
 #[pyo3(name = "eggy1")]
 fn eggy1_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    tenon_py::module(m, || vec![tenon_lang::std::library(), eggy1::builtin_passes::library()])?;
+    tenon_py::module(m, || vec![tenon_std::library(), eggy1::builtin_passes::library()])?;
     m.add_function(wrap_pyfunction!(simplify, m)?)?;
     m.add_function(wrap_pyfunction!(simplify_cut, m)?)?;
     Ok(())

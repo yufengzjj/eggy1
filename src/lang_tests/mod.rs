@@ -8,15 +8,15 @@ mod passes;
 
 use crate::passes::read;
 
-/// The value of the program `source` after `(import "mba")`, as its `show` writes it.
+/// The value of the program `source` after `(import mba)`, as its `show` writes it.
 fn value(source: &str) -> Result<Option<String>, String> {
     crate::install();
     let ran = tenon_lang::execute(&read(source)?, &tenon_lang::Options::default());
     ran.map(|r| r.written).map_err(|e| e.to_string())
 }
 
-/// The elements of the list the program `source` gives after `(import "mba")`.
+/// The elements of the list the program `source` gives after `(import mba)`.
 fn elems(source: &str) -> Vec<tenon_lang::Value> {
     let ran = tenon_lang::execute(&read(source).unwrap(), &tenon_lang::Options::default()).unwrap_or_else(|e| panic!("{source}: {e}"));
-    ran.value.expect("a value").into_elems()
+    tenon_std::List::of_value(&ran.value.expect("a value")).expect("a list").to_vec()
 }

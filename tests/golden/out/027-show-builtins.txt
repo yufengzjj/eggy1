@@ -5,14 +5,19 @@ eggy1 --show-builtins
 ==== stdout
 # The foreign types and built-in functions by module, in each in the order of its source, the functions written with their full names.
 
-# --- module opt (the language, which every program opens)
-(type @postfix @default else (opt a) <none | some: a>)
+# --- module std.opt (the language, which every program opens)
+# What f gives on the value of x; none where x is none.
+(extern @pure (opt.then f:a->b? x:a?) b?)
+# 1 when x has a value.
+(extern @pure (opt.is_some x:a?) num)
+(type @written "_?" @rust Option @default else (opt a) <none | some: a>)
 # defined by def:
-@inline (opt.else d x)
+@inline (opt.else d:a x:a?) a
 
-# --- module list (the language, which every program opens)
+# --- module std.list (the language, which every program opens)
 # Lists of values of a, the first first, repeats kept; [a] is written for (array a) and printed so.
-(foreign @brackets (array a) seq)
+(foreign @written "[_]" (array a) obj)
+(literal "[_]" list.empty list.push)
 # The elements c holds for, each taken alone.
 (extern @pure (list.filter c:a->num l:[a]) [a])
 # 1 when c holds for some element alone.
@@ -21,7 +26,9 @@ eggy1 --show-builtins
 (extern @pure (list.all c:a->num l:[a]) num)
 # The empty list, a value.
 (extern @pure (list.empty) [a])
-# The element at position i, from 0; none past the last.
+# The number of elements of l.
+(extern @pure (list.length l:[a]) num)
+# The element at position i, from 0; none past the last or where i is negative.
 (extern @pure (list.index i:num l:[a]) a?)
 # The list without repeats, the first of each kept.
 (extern @pure (list.distinct l:[a]) [a] where a: eq)
@@ -35,21 +42,63 @@ eggy1 --show-builtins
 (extern @pure (list.one x:a) [a])
 # The elements of x, then those of y.
 (extern @pure (list.concat x:[a] y:[a]) [a])
+# The elements of l, then x.
+(extern @pure (list.push x:a l:[a]) [a])
+# f on what it gave so far and each element in order, init where it has given nothing.
+(extern @pure (list.fold f:(a, b)->a init:a l:[b]) a)
+# The elements of l, the last first.
+(extern @pure (list.reverse l:[a]) [a])
+# The first n elements of l, all where it has fewer; none for a negative n.
+(extern @pure (list.take n:num l:[a]) [a])
+# The elements of l after the first n, none where it has fewer; all for a negative n.
+(extern @pure (list.drop n:num l:[a]) [a])
+# The elements from position from up to position to, that one left out; a negative one counts from the end.
+(extern @pure (list.slice from:num to:num l:[a]) [a])
+# The pairs of each element's position, from 0, and the element.
+(extern @pure (list.enumerate l:[a]) [(num, a)])
+# The numbers from from up to to, that one left out; the empty list where to is not after from.
+(extern @pure (list.range from:num to:num) [num])
+# The pairs of the elements of x and y at the same position, as many as the shorter has.
+(extern @pure (list.zip x:[a] y:[b]) [(a, b)])
+# The first element c holds for, each taken alone; none where it holds for none.
+(extern @pure (list.find c:a->num l:[a]) a?)
+# The last element; none for the empty list.
+(extern @pure (list.last l:[a]) a?)
+# 1 when some element of l equals x.
+(extern @pure (list.contains x:a l:[a]) num where a: eq)
+# 1 when the first elements of l are those of part, equal in order; 1 for an empty part.
+(extern @pure (list.starts_with part:[a] l:[a]) num where a: eq)
+# 1 when the last elements of l are those of part, equal in order; 1 for an empty part.
+(extern @pure (list.ends_with part:[a] l:[a]) num where a: eq)
+# The number of elements c holds for, each taken alone.
+(extern @pure (list.count c:a->num l:[a]) num)
+# The elements added in order to the zero of a: zero + x + y + ...
+(extern @pure (list.sum l:[a]) a where a: plus + zero)
+# The first of the elements that no other comes before; none for the empty list.
+(extern @pure (list.min l:[a]) a? where a: ord)
+# The first of the elements that comes before no other; none for the empty list.
+(extern @pure (list.max l:[a]) a? where a: ord)
+# The elements by <, stably; those not <= themselves (NaN) last, in their order.
+(extern @pure (list.sort l:[a]) [a] where a: ord)
+# The elements by < of the key that key gives for each, stably, keys not <= themselves (NaN) last; key is called once for each, in order.
+(extern @pure (list.sort_by key:a->b l:[a]) [a] where b: ord)
+# Each key that key gives, by <, with its elements in order; keys neither before the other are one, and each key not <= itself (NaN) is a group of its own, last.
+(extern @pure (list.group_by key:a->b l:[a]) [(b, [a])] where b: ord)
+(impl (plus [a]) (extern @pure (+ x:[a] y:[a]) [a]))
+(impl (zero [a]) (extern @pure (zero) [a]))
 
-# --- module pipe (the language, which every program opens)
+# --- module std.pipe (the language, which every program opens)
 # The value unchanged.
 (extern @pure (pipe.id x:a) a)
 # Every pipeline on l, their lists joined in order.
 (extern @pure (pipe.union p:[a]->[b]... l:[a]) [b])
 # The first result that is not empty and differs from l, else l.
 (extern (pipe.first p:[a]->[a]... l:[a]) [a] where a: eq)
-# p where c holds for x, else q.
-(extern (pipe.if c:a->num @tail p:a->b @tail q:a->b x:a) b)
 # 1 when r and x are values that are equal, as in (same (index 0 r) (index 0)); else 0.
 (extern @pure (pipe.same r:a? x:a?) num where a: eq)
 
-# --- module num (the language, which every program opens)
-# Integers from 0 to 2^64 - 1.
+# --- module std.num (the language, which every program opens)
+# Integers from -2^63 to 2^63 - 1, two's complement.
 (foreign num word)
 # IEEE 754 doubles.
 (foreign f64 float)
@@ -59,14 +108,14 @@ eggy1 --show-builtins
 (foreign u16 word)
 # Integers from 0 to 2^32 - 1.
 (foreign u32 word)
+# Integers from 0 to 2^64 - 1.
+(foreign u64 word)
 # Integers from -2^7 to 2^7 - 1, two's complement.
 (foreign i8 word)
 # Integers from -2^15 to 2^15 - 1, two's complement.
 (foreign i16 word)
 # Integers from -2^31 to 2^31 - 1, two's complement.
 (foreign i32 word)
-# Integers from -2^63 to 2^63 - 1, two's complement.
-(foreign i64 word)
 # IEEE 754 singles.
 (foreign f32 float)
 (literal integer num)
@@ -74,32 +123,32 @@ eggy1 --show-builtins
 (literal integer u8 num.u8_literal)
 (literal integer u16 num.u16_literal)
 (literal integer u32 num.u32_literal)
+(literal integer u64 num.u64_literal)
 (literal integer i8 num.i8_literal)
 (literal integer i16 num.i16_literal)
 (literal integer i32 num.i32_literal)
-(literal integer i64 num.i64_literal)
 (literal float f32 num.f32_literal)
 (infix left 1 ||)
 (infix left 2 &&)
 (prefix 3 !)
 (infix none 4 == != < <= > >=)
-(infix left 5 + -)
-(infix left 6 * /)
-(prefix 7 -)
-# The u8 of a literal's digits; an error from 2^8 on.
+(infix left 5 + - | ^)
+(infix left 6 * / % & << >>)
+(prefix 7 - ~)
+# The u8 of a literal's digits; an error where it has none.
 (extern @pure (num.u8_literal @literal digits) u8)
-# The u16 of a literal's digits; an error from 2^16 on.
+# The u16 of a literal's digits; an error where it has none.
 (extern @pure (num.u16_literal @literal digits) u16)
-# The u32 of a literal's digits; an error from 2^32 on.
+# The u32 of a literal's digits; an error where it has none.
 (extern @pure (num.u32_literal @literal digits) u32)
-# The i8 of a literal's digits; an error from 2^8 on.
+# The u64 of a literal's digits; an error where it has none.
+(extern @pure (num.u64_literal @literal digits) u64)
+# The i8 of a literal's digits; an error where it has none.
 (extern @pure (num.i8_literal @literal digits) i8)
-# The i16 of a literal's digits; an error from 2^16 on.
+# The i16 of a literal's digits; an error where it has none.
 (extern @pure (num.i16_literal @literal digits) i16)
-# The i32 of a literal's digits; an error from 2^32 on.
+# The i32 of a literal's digits; an error where it has none.
 (extern @pure (num.i32_literal @literal digits) i32)
-# The i64 of a literal's digits; an error from 2^64 on.
-(extern @pure (num.i64_literal @literal digits) i64)
 # The f32 nearest to a literal's digits; an error past the largest finite f32.
 (extern @pure (num.f32_literal @literal digits) f32)
 # +infinity, greater than every other f64; -inf is -infinity.
@@ -108,7 +157,15 @@ eggy1 --show-builtins
 (extern @pure (num.nan) f64)
 # 1 when a is 0.
 (extern @prefix @pure (num.! a:num) num)
-# float, the nearest one. The functions named by the other number types convert the same way.
+# p where c holds for x, else q.
+(extern (num.if c:a->num @tail p:a->b @tail q:a->b x:a) b)
+# y where it comes before x, else x.
+(extern @pure (num.min x:a y:a) a where a: ord)
+# y where x comes before it, else x.
+(extern @pure (num.max x:a y:a) a where a: ord)
+# a / b, none where b is 0.
+(extern @pure (num.div a:num b:num) num?)
+# The number x as a num.
 (extern @pure (num.num x:a) num where a: number)
 # The number x as a u8.
 (extern @pure (num.u8 x:a) u8 where a: number)
@@ -116,33 +173,36 @@ eggy1 --show-builtins
 (extern @pure (num.u16 x:a) u16 where a: number)
 # The number x as a u32.
 (extern @pure (num.u32 x:a) u32 where a: number)
+# The number x as a u64.
+(extern @pure (num.u64 x:a) u64 where a: number)
 # The number x as an i8.
 (extern @pure (num.i8 x:a) i8 where a: number)
 # The number x as an i16.
 (extern @pure (num.i16 x:a) i16 where a: number)
 # The number x as an i32.
 (extern @pure (num.i32 x:a) i32 where a: number)
-# The number x as an i64.
-(extern @pure (num.i64 x:a) i64 where a: number)
 # The number x as an f64.
 (extern @pure (num.f64 x:a) f64 where a: number)
 # The number x as an f32.
 (extern @pure (num.f32 x:a) f32 where a: number)
 (trait @equality (eq a) @pure (== x:a y:a) num)
 (trait @order (ord a) @pure (< x:a y:a) num @pure (<= x:a y:a) num)
-(trait (arith a) @pure (+ x:a y:a) a @pure (- x:a y:a) a @pure (* x:a y:a) a @pure (/ x:a y:a) a @prefix @pure (- x:a) a)
+(trait (plus a) @pure (+ x:a y:a) a)
+(trait (arith a) @pure (- x:a y:a) a @pure (* x:a y:a) a @pure (/ x:a y:a) a @pure (% x:a y:a) a @prefix @pure (- x:a) a)
+(trait (bitwise a) @pure (& x:a y:a) a @pure (| x:a y:a) a @pure (^ x:a y:a) a @pure (<< x:a n:a) a @pure (>> x:a n:a) a @prefix @pure (~ x:a) a)
+(trait (zero a) @pure (zero) a)
+(trait (power a) @pure (abs x:a) a @pure (pow x:a n:a) a)
 (trait (number a) @pure (bits x:a) num @pure (float_value x:a) f64 @pure (kind x:a) num)
 (impl @structural (eq num) (extern @pure (== x:num y:num) num))
 (impl @structural (eq f64) (extern @pure (== x:f64 y:f64) num))
 (impl @structural (eq u8) (extern @pure (== x:u8 y:u8) num))
 (impl @structural (eq u16) (extern @pure (== x:u16 y:u16) num))
 (impl @structural (eq u32) (extern @pure (== x:u32 y:u32) num))
+(impl @structural (eq u64) (extern @pure (== x:u64 y:u64) num))
 (impl @structural (eq i8) (extern @pure (== x:i8 y:i8) num))
 (impl @structural (eq i16) (extern @pure (== x:i16 y:i16) num))
 (impl @structural (eq i32) (extern @pure (== x:i32 y:i32) num))
-(impl @structural (eq i64) (extern @pure (== x:i64 y:i64) num))
 (impl @structural (eq f32) (extern @pure (== x:f32 y:f32) num))
-(impl @structural (eq text) (extern @pure (== x:text y:text) num))
 (impl @structural (eq [a]) (extern @pure (== x:[a] y:[a]) num where a: eq))
 (impl @structural (eq a?) (extern @pure (== x:a? y:a?) num where a: eq))
 (impl (ord num)
@@ -160,6 +220,9 @@ eggy1 --show-builtins
 (impl (ord u32)
   (extern @pure (< x:u32 y:u32) num)
   (extern @pure (<= x:u32 y:u32) num))
+(impl (ord u64)
+  (extern @pure (< x:u64 y:u64) num)
+  (extern @pure (<= x:u64 y:u64) num))
 (impl (ord i8)
   (extern @pure (< x:i8 y:i8) num)
   (extern @pure (<= x:i8 y:i8) num))
@@ -169,75 +232,175 @@ eggy1 --show-builtins
 (impl (ord i32)
   (extern @pure (< x:i32 y:i32) num)
   (extern @pure (<= x:i32 y:i32) num))
-(impl (ord i64)
-  (extern @pure (< x:i64 y:i64) num)
-  (extern @pure (<= x:i64 y:i64) num))
 (impl (ord f32)
   (extern @pure (< x:f32 y:f32) num)
   (extern @pure (<= x:f32 y:f32) num))
-(impl (ord text)
-  (extern @pure (< x:text y:text) num)
-  (extern @pure (<= x:text y:text) num))
+(impl (plus num) (extern @pure (+ x:num y:num) num))
 (impl (arith num)
-  (extern @pure (+ x:num y:num) num)
   (extern @pure (- x:num y:num) num)
   (extern @pure (* x:num y:num) num)
-  (extern @pure (/ x:num y:num) num)
-  (extern @prefix @pure (- x:num) num))
+  (extern @pure (/ x:num @nonzero divisor:num) num)
+  (extern @pure (% x:num @nonzero divisor:num) num)
+  (extern @prefix @pure (- @signed x:num) num))
+(impl (plus f64) (extern @pure (+ x:f64 y:f64) f64))
 (impl (arith f64)
-  (extern @pure (+ x:f64 y:f64) f64)
   (extern @pure (- x:f64 y:f64) f64)
   (extern @pure (* x:f64 y:f64) f64)
   (extern @pure (/ x:f64 y:f64) f64)
+  (extern @pure (% x:f64 y:f64) f64)
   (extern @prefix @pure (- x:f64) f64))
+(impl (plus u8) (extern @pure (+ x:u8 y:u8) u8))
 (impl (arith u8)
-  (extern @pure (+ x:u8 y:u8) u8)
   (extern @pure (- x:u8 y:u8) u8)
   (extern @pure (* x:u8 y:u8) u8)
-  (extern @pure (/ x:u8 y:u8) u8)
+  (extern @pure (/ x:u8 @nonzero divisor:u8) u8)
+  (extern @pure (% x:u8 @nonzero divisor:u8) u8)
   (extern @prefix @pure (- x:u8) u8))
+(impl (plus u16) (extern @pure (+ x:u16 y:u16) u16))
 (impl (arith u16)
-  (extern @pure (+ x:u16 y:u16) u16)
   (extern @pure (- x:u16 y:u16) u16)
   (extern @pure (* x:u16 y:u16) u16)
-  (extern @pure (/ x:u16 y:u16) u16)
+  (extern @pure (/ x:u16 @nonzero divisor:u16) u16)
+  (extern @pure (% x:u16 @nonzero divisor:u16) u16)
   (extern @prefix @pure (- x:u16) u16))
+(impl (plus u32) (extern @pure (+ x:u32 y:u32) u32))
 (impl (arith u32)
-  (extern @pure (+ x:u32 y:u32) u32)
   (extern @pure (- x:u32 y:u32) u32)
   (extern @pure (* x:u32 y:u32) u32)
-  (extern @pure (/ x:u32 y:u32) u32)
+  (extern @pure (/ x:u32 @nonzero divisor:u32) u32)
+  (extern @pure (% x:u32 @nonzero divisor:u32) u32)
   (extern @prefix @pure (- x:u32) u32))
+(impl (plus u64) (extern @pure (+ x:u64 y:u64) u64))
+(impl (arith u64)
+  (extern @pure (- x:u64 y:u64) u64)
+  (extern @pure (* x:u64 y:u64) u64)
+  (extern @pure (/ x:u64 @nonzero divisor:u64) u64)
+  (extern @pure (% x:u64 @nonzero divisor:u64) u64)
+  (extern @prefix @pure (- x:u64) u64))
+(impl (plus i8) (extern @pure (+ x:i8 y:i8) i8))
 (impl (arith i8)
-  (extern @pure (+ x:i8 y:i8) i8)
   (extern @pure (- x:i8 y:i8) i8)
   (extern @pure (* x:i8 y:i8) i8)
-  (extern @pure (/ x:i8 y:i8) i8)
-  (extern @prefix @pure (- x:i8) i8))
+  (extern @pure (/ x:i8 @nonzero divisor:i8) i8)
+  (extern @pure (% x:i8 @nonzero divisor:i8) i8)
+  (extern @prefix @pure (- @signed x:i8) i8))
+(impl (plus i16) (extern @pure (+ x:i16 y:i16) i16))
 (impl (arith i16)
-  (extern @pure (+ x:i16 y:i16) i16)
   (extern @pure (- x:i16 y:i16) i16)
   (extern @pure (* x:i16 y:i16) i16)
-  (extern @pure (/ x:i16 y:i16) i16)
-  (extern @prefix @pure (- x:i16) i16))
+  (extern @pure (/ x:i16 @nonzero divisor:i16) i16)
+  (extern @pure (% x:i16 @nonzero divisor:i16) i16)
+  (extern @prefix @pure (- @signed x:i16) i16))
+(impl (plus i32) (extern @pure (+ x:i32 y:i32) i32))
 (impl (arith i32)
-  (extern @pure (+ x:i32 y:i32) i32)
   (extern @pure (- x:i32 y:i32) i32)
   (extern @pure (* x:i32 y:i32) i32)
-  (extern @pure (/ x:i32 y:i32) i32)
-  (extern @prefix @pure (- x:i32) i32))
-(impl (arith i64)
-  (extern @pure (+ x:i64 y:i64) i64)
-  (extern @pure (- x:i64 y:i64) i64)
-  (extern @pure (* x:i64 y:i64) i64)
-  (extern @pure (/ x:i64 y:i64) i64)
-  (extern @prefix @pure (- x:i64) i64))
+  (extern @pure (/ x:i32 @nonzero divisor:i32) i32)
+  (extern @pure (% x:i32 @nonzero divisor:i32) i32)
+  (extern @prefix @pure (- @signed x:i32) i32))
+(impl (plus f32) (extern @pure (+ x:f32 y:f32) f32))
 (impl (arith f32)
-  (extern @pure (+ x:f32 y:f32) f32)
   (extern @pure (- x:f32 y:f32) f32)
   (extern @pure (* x:f32 y:f32) f32)
   (extern @pure (/ x:f32 y:f32) f32)
+  (extern @pure (% x:f32 y:f32) f32)
   (extern @prefix @pure (- x:f32) f32))
+(impl (bitwise num)
+  (extern @pure (& x:num y:num) num)
+  (extern @pure (| x:num y:num) num)
+  (extern @pure (^ x:num y:num) num)
+  (extern @pure (<< x:num n:num) num)
+  (extern @pure (>> x:num n:num) num)
+  (extern @prefix @pure (~ x:num) num))
+(impl (bitwise u8)
+  (extern @pure (& x:u8 y:u8) u8)
+  (extern @pure (| x:u8 y:u8) u8)
+  (extern @pure (^ x:u8 y:u8) u8)
+  (extern @pure (<< x:u8 n:u8) u8)
+  (extern @pure (>> x:u8 n:u8) u8)
+  (extern @prefix @pure (~ x:u8) u8))
+(impl (bitwise u16)
+  (extern @pure (& x:u16 y:u16) u16)
+  (extern @pure (| x:u16 y:u16) u16)
+  (extern @pure (^ x:u16 y:u16) u16)
+  (extern @pure (<< x:u16 n:u16) u16)
+  (extern @pure (>> x:u16 n:u16) u16)
+  (extern @prefix @pure (~ x:u16) u16))
+(impl (bitwise u32)
+  (extern @pure (& x:u32 y:u32) u32)
+  (extern @pure (| x:u32 y:u32) u32)
+  (extern @pure (^ x:u32 y:u32) u32)
+  (extern @pure (<< x:u32 n:u32) u32)
+  (extern @pure (>> x:u32 n:u32) u32)
+  (extern @prefix @pure (~ x:u32) u32))
+(impl (bitwise u64)
+  (extern @pure (& x:u64 y:u64) u64)
+  (extern @pure (| x:u64 y:u64) u64)
+  (extern @pure (^ x:u64 y:u64) u64)
+  (extern @pure (<< x:u64 n:u64) u64)
+  (extern @pure (>> x:u64 n:u64) u64)
+  (extern @prefix @pure (~ x:u64) u64))
+(impl (bitwise i8)
+  (extern @pure (& x:i8 y:i8) i8)
+  (extern @pure (| x:i8 y:i8) i8)
+  (extern @pure (^ x:i8 y:i8) i8)
+  (extern @pure (<< x:i8 n:i8) i8)
+  (extern @pure (>> x:i8 n:i8) i8)
+  (extern @prefix @pure (~ x:i8) i8))
+(impl (bitwise i16)
+  (extern @pure (& x:i16 y:i16) i16)
+  (extern @pure (| x:i16 y:i16) i16)
+  (extern @pure (^ x:i16 y:i16) i16)
+  (extern @pure (<< x:i16 n:i16) i16)
+  (extern @pure (>> x:i16 n:i16) i16)
+  (extern @prefix @pure (~ x:i16) i16))
+(impl (bitwise i32)
+  (extern @pure (& x:i32 y:i32) i32)
+  (extern @pure (| x:i32 y:i32) i32)
+  (extern @pure (^ x:i32 y:i32) i32)
+  (extern @pure (<< x:i32 n:i32) i32)
+  (extern @pure (>> x:i32 n:i32) i32)
+  (extern @prefix @pure (~ x:i32) i32))
+(impl (zero num) (extern @pure (zero) num))
+(impl (zero f64) (extern @pure (zero) f64))
+(impl (zero u8) (extern @pure (zero) u8))
+(impl (zero u16) (extern @pure (zero) u16))
+(impl (zero u32) (extern @pure (zero) u32))
+(impl (zero u64) (extern @pure (zero) u64))
+(impl (zero i8) (extern @pure (zero) i8))
+(impl (zero i16) (extern @pure (zero) i16))
+(impl (zero i32) (extern @pure (zero) i32))
+(impl (zero f32) (extern @pure (zero) f32))
+(impl (power num)
+  (extern @pure (abs x:num) num)
+  (extern @pure (pow x:num n:num) num))
+(impl (power f64)
+  (extern @pure (abs x:f64) f64)
+  (extern @pure (pow x:f64 n:f64) f64))
+(impl (power u8)
+  (extern @pure (abs x:u8) u8)
+  (extern @pure (pow x:u8 n:u8) u8))
+(impl (power u16)
+  (extern @pure (abs x:u16) u16)
+  (extern @pure (pow x:u16 n:u16) u16))
+(impl (power u32)
+  (extern @pure (abs x:u32) u32)
+  (extern @pure (pow x:u32 n:u32) u32))
+(impl (power u64)
+  (extern @pure (abs x:u64) u64)
+  (extern @pure (pow x:u64 n:u64) u64))
+(impl (power i8)
+  (extern @pure (abs x:i8) i8)
+  (extern @pure (pow x:i8 n:i8) i8))
+(impl (power i16)
+  (extern @pure (abs x:i16) i16)
+  (extern @pure (pow x:i16 n:i16) i16))
+(impl (power i32)
+  (extern @pure (abs x:i32) i32)
+  (extern @pure (pow x:i32 n:i32) i32))
+(impl (power f32)
+  (extern @pure (abs x:f32) f32)
+  (extern @pure (pow x:f32 n:f32) f32))
 (impl (number num)
   (extern @pure (bits x:num) num)
   (extern @pure (float_value x:num) f64)
@@ -254,6 +417,10 @@ eggy1 --show-builtins
   (extern @pure (bits x:u32) num)
   (extern @pure (float_value x:u32) f64)
   (extern @pure (kind x:u32) num))
+(impl (number u64)
+  (extern @pure (bits x:u64) num)
+  (extern @pure (float_value x:u64) f64)
+  (extern @pure (kind x:u64) num))
 (impl (number i8)
   (extern @pure (bits x:i8) num)
   (extern @pure (float_value x:i8) f64)
@@ -266,10 +433,6 @@ eggy1 --show-builtins
   (extern @pure (bits x:i32) num)
   (extern @pure (float_value x:i32) f64)
   (extern @pure (kind x:i32) num))
-(impl (number i64)
-  (extern @pure (bits x:i64) num)
-  (extern @pure (float_value x:i64) f64)
-  (extern @pure (kind x:i64) num))
 (impl (number f64)
   (extern @pure (bits x:f64) num)
   (extern @pure (float_value x:f64) f64)
@@ -280,13 +443,13 @@ eggy1 --show-builtins
   (extern @pure (kind x:f32) num))
 # a rule: a tuple has eq and ord where the type of each position has them, compared position by position, ordered by the first position that differs
 # defined by def:
-@inline (num.!= x y)
-@inline (num.&& a b)
-@inline (num.|| a b)
-@inline (num.> x y)
-@inline (num.>= x y)
+@inline (num.!= x:a y:a) num where a: eq
+@inline (num.&& a:num b:num->num) num
+@inline (num.|| a:num b:num->num) num
+@inline (num.> x:a y:a) num where a: ord
+@inline (num.>= x:a y:a) num where a: ord
 
-# --- module io (the language, which every program opens)
+# --- module std.io (the language, which every program opens)
 # Texts.
 (foreign text str)
 (literal string text io.of_literal)
@@ -294,29 +457,38 @@ eggy1 --show-builtins
 (extern @pure (io.of_literal @literal s) text)
 # The values x written to stderr, each by its show, separated by spaces.
 (extern (io.print x:a...) where a: show)
-# Nothing when c is not 0; else the run ends with the error msg.
-(extern (io.assert c:num msg:text))
+# Nothing when c is not 0; else the run ends with the error msg, at the call (@at).
+(extern @at (io.assert c:num msg:text))
 (trait @display (show a) @pure (show x:a) text)
 (impl @structural (show num) (extern @pure (show x:num) text))
 (impl (show f64) (extern @pure (show x:f64) text))
 (impl (show u8) (extern @pure (show x:u8) text))
 (impl (show u16) (extern @pure (show x:u16) text))
 (impl (show u32) (extern @pure (show x:u32) text))
+(impl (show u64) (extern @pure (show x:u64) text))
 (impl (show i8) (extern @pure (show x:i8) text))
 (impl (show i16) (extern @pure (show x:i16) text))
 (impl (show i32) (extern @pure (show x:i32) text))
-(impl (show i64) (extern @pure (show x:i64) text))
 (impl (show f32) (extern @pure (show x:f32) text))
+(impl @structural (eq text) (extern @pure (== x:text y:text) num))
+(impl (plus text) (extern @pure (+ x:text y:text) text))
+(impl (ord text)
+  (extern @pure (< x:text y:text) num)
+  (extern @pure (<= x:text y:text) num))
+(impl (zero text) (extern @pure (zero) text))
 (impl @structural (show text) (extern @pure (show x:text) text))
 (impl (show [a]) (extern @pure (show x:[a]) text where a: show))
 (impl (show a?) (extern @pure (show x:a?) text where a: show))
 # a rule: a tuple has show where the type of each position has it, written (a, b, ...)
 
-# --- module time (the language, which every program opens)
-# The time in ms since the process started.
-(extern (time.clock) num)
+# --- module std.result (the language, which every program opens)
+# The value of ok; for err the run ends with what show writes of it.
+(extern (result.must r:(result a b)) a where b: show)
+# Nothing for ok; for err the run ends as must ends it.
+(extern (result.check r:(result a b)) where b: show)
+(type @rust Result (result a e) <ok: a | err: e>)
 
-# --- module term (the host's element type, which every program opens)
+# --- module mba.term (the host's element type, which every program opens)
 # A term: an expression in the numeric type it is read in.
 (foreign term obj)
 # The node count; (size (main r)) of the first element of the list variable r.
@@ -340,13 +512,79 @@ eggy1 --show-builtins
 (impl @structural (eq term) (extern @pure (== x:term y:term) num))
 (impl @structural (show term) (extern @pure (show t:term) text))
 
-# --- module f64 (the language, which (import "f64") reads)
+# --- module std.f64 (the language, which (import "std.f64") reads)
 # The nearest integral f64, halves away from 0; infinities and NaN as they are.
 (extern @pure (f64.round x:f64) f64)
 # The largest integral f64 not past x; infinities and NaN as they are.
 (extern @pure (f64.floor x:f64) f64)
 # The least integral f64 not below x; infinities and NaN as they are.
 (extern @pure (f64.ceil x:f64) f64)
+# The square root of x, as IEEE 754 rounds it; NaN below -0.0.
+(extern @pure (f64.sqrt x:f64) f64)
+# e to the power x.
+(extern @pure (f64.exp x:f64) f64)
+# The natural logarithm of x: -inf for 0.0, NaN below it.
+(extern @pure (f64.ln x:f64) f64)
+
+# --- module std.text (the language, which (import "std.text") reads)
+# The number of characters of s.
+(extern @pure (text.length s:text) num)
+# The parts of s between the places where sep stands; the characters of s where sep is "".
+(extern @pure (text.split sep:text s:text) [text])
+# The texts of l in order, sep between each two.
+(extern @pure (text.join sep:text l:[text]) text)
+# The position where part first stands in s; none where it does not.
+(extern @pure (text.find part:text s:text) num?)
+# position counts from the end (-1 is the last character), and there are none past either end.
+(extern @pure (text.slice from:num to:num s:text) text)
+# The characters of s, the last first.
+(extern @pure (text.reverse s:text) text)
+# The first n characters of s, all where it has fewer; none for a negative n.
+(extern @pure (text.take n:num s:text) text)
+# The characters of s after the first n, none where it has fewer; all for a negative n.
+(extern @pure (text.drop n:num s:text) text)
+# s with each letter upper case, as Unicode maps it; one may become several ("ß" is "SS").
+(extern @pure (text.upper s:text) text)
+# s with each letter lower case, as Unicode maps it.
+(extern @pure (text.lower s:text) text)
+# s without the white space (Unicode's) at its start and its end.
+(extern @pure (text.trim s:text) text)
+# 1 when s starts with part.
+(extern @pure (text.starts_with part:text s:text) num)
+# 1 when s ends with part.
+(extern @pure (text.ends_with part:text s:text) num)
+# 1 when part stands somewhere in s.
+(extern @pure (text.contains part:text s:text) num)
+# s with to where from stands, from the start, not overlapping; "" stands before each character and at the end.
+(extern @pure (text.replace from:text to:text s:text) text)
+# The parts of s between line ends, a return before one left out; none after the last line end.
+(extern @pure (text.lines s:text) [text])
+# s n times one after another; "" for n below 1.
+(extern @pure (text.repeat n:num s:text) text)
+# The num s writes in decimal, a + or - before it or not; none for any other text or a number past num's.
+(extern @pure (text.parse s:text) num?)
+# The f64 nearest to the decimal number s writes, or its inf, infinity or nan in any case; none for any other text.
+(extern @pure (text.parse_f64 s:text) f64?)
+
+# --- module std.dict (the language, which (import "std.dict") reads)
+# Maps from keys of k to values of v, each key once, in ascending key order; written {a: 1, b: 2}.
+(foreign (dict k v) obj)
+# The map of the pairs of key and value of l; of equal keys the first with the value of the last.
+(extern @pure (dict.of l:[(a, b)]) (dict a b) where a: ord)
+# The value of key in d; none where d does not have it.
+(extern @pure (dict.get key:a d:(dict a b)) b? where a: ord)
+# d with value for key, in place of the value it has, whose key stays; a key not <= itself is added each time.
+(extern @pure (dict.put key:a value:b d:(dict a b)) (dict a b) where a: ord)
+# d without key and its value; d where it does not have it.
+(extern @pure (dict.remove key:a d:(dict a b)) (dict a b) where a: ord)
+# The number of entries of d.
+(extern @pure (dict.length d:(dict a b)) num)
+# The pairs of key and value of d in ascending key order, keys not <= themselves last, in the order they were added.
+(extern @pure (dict.entries d:(dict a b)) [(a, b)])
+# The keys of d in the order of entries.
+(extern @pure (dict.keys d:(dict a b)) [a])
+# The values of d in the order of entries.
+(extern @pure (dict.values d:(dict a b)) [b])
 
 # --- module mba (the library of the simplification, which (import "mba") reads)
 # A counter, a budget of the passes, which new_counter and counter make and the passes given one take from.
@@ -411,6 +649,8 @@ eggy1 --show-builtins
 (extern (mba.settle g:[term]) [term])
 # x, counted as a step skipped past time_limit.
 (extern (mba.skip x:a) a)
+# The time in ms since the process first read the clock.
+(extern (mba.clock) num)
 # A counter of n, a budget: what the passes given it may take.
 (extern (mba.new_counter n:num) counter)
 # A counter of at most what from has left; one taken from it is also taken from from.
@@ -565,43 +805,43 @@ eggy1 --show-builtins
 (impl @structural (show polish_lims) (extern @pure (show l:polish_lims) text))
 (impl @structural (show minimal_lims) (extern @pure (show l:minimal_lims) text))
 # defined by def:
-@junction (mba.apply step:a->b x:a) b
-@junction (mba.map step:a->b l:[a]) [b]
-@junction (mba.each step:a->[b] l:[a]) [b]
-@junction (mba.keep_some step:a->b? l:[a]) [b]
-@convert (mba.some x:a) a?
-@convert (mba.one x:a) [a]
-@inline (mba.unlimited)
+@export @junction (mba.apply step:a->b x:a) b
+@export @junction (mba.map step:a->b l:[a]) [b]
+@export @junction (mba.each step:a->[b] l:[a]) [b]
+@export @junction (mba.keep_some step:a->b? l:[a]) [b]
+@export @convert (mba.some x:a) a?
+@export @convert (mba.one x:a) [a]
+@inline (mba.unlimited) num
 @inline (mba.check_limits)
-@inline (mba.proof_lims)
-@inline (mba.tfunc_lims)
-@inline (mba.lowbits_lims)
-@inline (mba.split_lims)
-@inline (mba.dec_lims)
-@inline (mba.region_lims)
-@inline (mba.linear_lims)
-@inline (mba.semi_lims)
-@inline (mba.block_lims)
-@inline (mba.wide_lims)
-@inline (mba.poly_lims)
-@inline (mba.relate_lims)
-@inline (mba.polish_lims)
-@inline (mba.minimal_lims)
-@inline (mba.main l)
-@inline (mba.all_of g:[term])
-@inline (mba.on_main d f g:[term])
-@inline (mba.tiny t:term)
-@inline (mba.fits_split t:term)
+@inline (mba.proof_lims) proof_lims
+@inline (mba.tfunc_lims) tfunc_lims
+@inline (mba.lowbits_lims) lowbits_lims
+@inline (mba.split_lims) split_lims
+@inline (mba.dec_lims) dec_lims
+@inline (mba.region_lims) region_lims
+@inline (mba.linear_lims) linear_lims
+@inline (mba.semi_lims) semi_lims
+@inline (mba.block_lims) block_lims
+@inline (mba.wide_lims) wide_lims
+@inline (mba.poly_lims) poly_lims
+@inline (mba.relate_lims) relate_lims
+@inline (mba.polish_lims) polish_lims
+@inline (mba.minimal_lims) minimal_lims
+@inline (mba.main l:[a]) a?
+@inline (mba.all_of g:[term]) [term]
+@inline (mba.on_main d:a f:term->a g:[term]) a
+(mba.tiny t:term) num
+(mba.fits_split t:term) num
 (mba.smaller n:text p:[term]->[term] g:[term]) [term]
 (mba.repeat_smaller n:num p:[term]->[term] g:[term]) [term]
 (mba.repeat_then n:num p:[term]->[term] rest:[term]->[term] g:[term]) [term]
 (mba.repeat n:num p:[term]->[term] g:[term]) [term]
-@inline (mba.less_one n:num)
+@inline (mba.less_one n:num) num
 (mba.clustered_bit u:num) num
 (mba.wide_bit u:num) num
 (mba.past) num
-@inline (mba.timed p)
-@inline (mba.cand enabled:num n p:[term]->[term])
+@inline (mba.timed p:[term]->[term] g:[term]) [term]
+@inline (mba.cand enabled:num n:text p:[term]->[term] g:[term]) [term]
 (mba.within g:[term]) [term]
 (mba.later rebuilt:[term]->[term] seen:[term]->[term] g:[term]) [term]
 (mba.first_round rebuilt:[term]->[term] seen:[term]->[term] g:[term]) [term]
@@ -609,17 +849,17 @@ eggy1 --show-builtins
 (mba.rounds rebuilt:[term]->[term] g:[term]) [term]
 (mba.pipeline g:[term]) [term]
 (mba.simplify g:[term]) [term]
-@inline (mba.memo_key)
+@inline (mba.memo_key) (num, num, num, num, num)
 (mba.semi_switches) (num, num, num, num, num, num, num, num, num)
-@inline (mba.rebuild_main)
-@inline (mba.rebuild_plain)
+(mba.rebuild_main g:[term]) [term]
+(mba.rebuild_plain g:[term]) [term]
 (mba.rebuild sub:[term]->[term] t:term) [term]
 (mba.finish sub:[term]->[term] t:term) term
-@inline (mba.gates g:[term])
+@inline (mba.gates g:[term]) [term]
 (mba.prepass_steps g:[term]) [term]
 (mba.polish_steps g:[term]) [term]
 (mba.rewrite g:[term]) [term]
-@inline (mba.region_steps wide_term:[term]->[term] g:[term])
+@inline (mba.region_steps wide_term:[term]->[term] g:[term]) [term]
 (mba.simba_steps g:[term]) [term]
 (mba.cofactor_steps g:[term]) [term]
 ==== stderr

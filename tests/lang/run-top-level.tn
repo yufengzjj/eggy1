@@ -1,18 +1,18 @@
 # mba's parse and printing of terms in the numeric type num_type names, and a simplification.
-(import "mba")
+(import mba)
 (parse num_type "x + 0xff") |> main |> show
 
 # expect value: (x + 0xff)
 
 # ---
-(import "mba")
+(import mba)
 mba.num_type = "i8"
 (parse num_type "x + 0xff") |> main |> show
 
 # expect value: (x - 1)
 
 # ---
-(import "mba")
+(import mba)
 mba.num_type = "u8"
 t = (parse num_type "(Add (Var \"x\") (Num -1))")
 (show (main t))
@@ -20,7 +20,7 @@ t = (parse num_type "(Add (Var \"x\") (Num -1))")
 # expect value: (x + 0xff)
 
 # ---
-(import "mba")
+(import mba)
 mba.num_type = "u32"
 (parse num_type "(x & y) + (x | y)")
 simplify

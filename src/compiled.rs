@@ -1,4 +1,4 @@
-//! The program the command line runs, compiled to Rust by `build.rs` (`src/command.tn`, the
+//! The program the command line runs, compiled to Rust by `build.rs` (`src/cli/command.tn`, the
 //! module `command`), and how a command line runs it: its numbers and texts as `Settings` in
 //! place of the right sides of the variables' definitions, as the program `cli::parse` writes
 //! for it does. A command line with `--program`, and `EGGY_CLOSURE=1`, runs the closure
@@ -19,10 +19,10 @@ pub fn settings(cli: &Cli, expr: &str) -> Option<Settings> {
     let mut s = Settings::default();
     let given = s.set_str("program.expression", &expr.replace(['\n', '\r'], " "))
         && s.set_str("mba.num_type", &cli.num_type)
-        && s.set_word("mba.restarts", cli.max_restarts as u64)
-        && s.set_word("mba.iter_limit", cli.iter_limit as u64)
-        && (!cli.trace || s.set_word("mba.trace", 1))
-        && cli.time_limit.is_none_or(|ms| s.set_word(TIME_LIMIT, tenon_lang::std::time::clock().saturating_add(ms)));
+        && s.set_word("mba.restarts", cli.max_restarts as i64)
+        && s.set_word("mba.iter_limit", cli.iter_limit as i64)
+        && (!cli.trace || s.set_word("mba.trace", 1i64))
+        && cli.time_limit.is_none_or(|ms| s.set_word(TIME_LIMIT, crate::builtin_passes::clock().saturating_add(ms)));
     given.then_some(s)
 }
 
@@ -33,6 +33,6 @@ pub fn run(settings: &Settings) -> Result<(String, bool), String> {
     match tenon_lang::rt::run(&tenon_lang::Options::default(), |cx| command::run_with(cx, settings)) {
         Ok(Some(t)) => Ok((t, skips() > 0)),
         Ok(None) => Err("the program gave no text".into()),
-        Err(e) => Err(e.to_string()),
+        Err(e) => Err(e.report()),
     }
 }

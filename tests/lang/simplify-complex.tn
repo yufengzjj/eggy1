@@ -1,5 +1,5 @@
 # Complex to sub.
-(import "mba")
+(import mba)
 (def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i8" 10 "x + (~y + 1)"))
 (print (simplified "i8" 10 "(x ^ y) - 2*(~x & y)"))
@@ -15,7 +15,7 @@
 
 # ---
 # Complex to add.
-(import "mba")
+(import mba)
 (def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i8" 10 "x - (~y + 1)"))
 (print (simplified "i8" 10 "(x ^ y) + 2*(x & y)"))
@@ -37,7 +37,7 @@
 
 # ---
 # Complex off by one.
-(import "mba")
+(import mba)
 (def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i8" 10 "2*(x | y) + (x ^ ~y)"))
 (print (simplified "i8" 10 "(x | ~y) + y"))
@@ -53,7 +53,7 @@
 
 # ---
 # Complex decrement.
-(import "mba")
+(import mba)
 (def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i8" 10 "(-x - 1) - (-2 * x)"))
 (print (simplified "i8" 10 "2*x + ~x"))
@@ -65,7 +65,7 @@
 
 # ---
 # Complex to and.
-(import "mba")
+(import mba)
 (def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i8" 10 "(~x | y) - ~x"))
 (print (simplified "i8" 10 "(x + y) - (x | y)"))
@@ -91,7 +91,7 @@
 
 # ---
 # Complex to andnot.
-(import "mba")
+(import mba)
 (def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i8" 10 "(x | y) - y"))
 (print (simplified "i8" 10 "x - (x & y)"))
@@ -109,7 +109,7 @@
 
 # ---
 # Complex to or.
-(import "mba")
+(import mba)
 (def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i8" 10 "(x + y) - (x & y)"))
 (print (simplified "i8" 10 "(x - y) - (x & -y)"))
@@ -151,7 +151,7 @@
 
 # ---
 # Complex to or not.
-(import "mba")
+(import mba)
 (def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i8" 10 "~x ^ (x & y)"))
 (print (simplified "i8" 10 "(x - y) + (~x | y)"))
@@ -163,7 +163,7 @@
 
 # ---
 # Complex to xor.
-(import "mba")
+(import mba)
 (def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i8" 10 "~x ^ ~y"))
 (print (simplified "i8" 10 "(x | y) - (x & y)"))
@@ -199,7 +199,7 @@
 
 # ---
 # Complex to xor variants.
-(import "mba")
+(import mba)
 (def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i8" 20 "(x & ~y) - (x & y)"))
 (print (simplified "i8" 10 "x - 2*(x & y)"))
@@ -219,7 +219,7 @@
 
 # ---
 # Complex to not.
-(import "mba")
+(import mba)
 (def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i8" 10 "-x - 1"))
 (print (simplified "i8" 10 "~(x | y) | ~y"))
@@ -239,7 +239,7 @@
 
 # ---
 # Complex to nand nor xnor.
-(import "mba")
+(import mba)
 (def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i8" 10 "(x ^ y) | ~(x | y)"))
 (print (simplified "i8" 10 "~x | ~y"))
@@ -269,7 +269,7 @@
 
 # ---
 # Complex to neg.
-(import "mba")
+(import mba)
 (def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i8" 10 "(x ^ y) - 2*(x | y)"))
 (print (simplified "i8" 10 "(-2 * (x | y)) + (x ^ y)"))
@@ -287,7 +287,7 @@
 
 # ---
 # Complex to x.
-(import "mba")
+(import mba)
 (def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i8" 10 "(x & y) + (x & ~y)"))
 (print (simplified "i8" 10 "(x & y) ^ (x & ~y)"))
@@ -301,7 +301,7 @@
 
 # ---
 # Complex multiply.
-(import "mba")
+(import mba)
 (def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i8" 10 "(x | y)*(x & y) + (x & ~y)*(y & ~x)"))
 (print (simplified "i8" 10 "(x | y)*(x & y) + ~(x | ~y)*(x & ~y)"))
@@ -311,7 +311,7 @@
 
 # ---
 # Complex distributivity.
-(import "mba")
+(import mba)
 (def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i8" 10 "(x & z) | (y & z)"))
 (print (simplified "i8" 10 "(x & z) ^ (y & z)"))
@@ -323,7 +323,7 @@
 
 # ---
 # Complex three variable or.
-(import "mba")
+(import mba)
 (def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i8" 10 "(~x | (~y & z)) + (x + (y & z)) - z"))
 (print (simplified "i8" 10 "((((~y & z) & x) + -1) + -(~y & z))"))
@@ -333,7 +333,7 @@
 
 # ---
 # Complex full adder.
-(import "mba")
+(import mba)
 (def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i8" 10 "(x^y^z) + 2*((x&y)|(x&z)|(y&z))"))
 (print (simplified "i8" 10 "(x^y^z) + 2*((x&y)|((x^y)&z))"))
@@ -343,7 +343,7 @@
 
 # ---
 # Complex annihilation.
-(import "mba")
+(import mba)
 (def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i8" 10 "(a - 1) & (-a)"))
 (print (simplified "i8" 10 "(a - 1) | (-a)"))
@@ -355,7 +355,7 @@
 
 # ---
 # Complex shift distribution.
-(import "mba")
+(import mba)
 (def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i8" 10 "(x >> z) & (y >> z)"))
 (print (simplified "i8" 10 "(x >> 3) ^ (y >> 3)"))
@@ -371,7 +371,7 @@
 
 # ---
 # Complex constant masks.
-(import "mba")
+(import mba)
 (def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i8" 10 "a & 0xff"))
 (print (simplified "i8" 10 "a ^ 0xff"))
@@ -387,7 +387,7 @@
 
 # ---
 # Constant-gated identities (sign-bit / disjoint / Mersenne mask).
-(import "mba")
+(import mba)
 (def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i8" 10 "(x & 0xf0) + (x & 0x0f)"))
 (print (simplified "i8" 10 "(x & 0xf0) | (x & 0x0f)"))
@@ -407,7 +407,7 @@
 
 # ---
 # Complex demorgan add to zero.
-(import "mba")
+(import mba)
 (def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i8" 10 "(~x - y) ^ ~(x + y)"))
 (print (simplified "i8" 10 "(~x + y) ^ ~(x - y)"))
@@ -419,7 +419,7 @@
 
 # ---
 # Complex masked merge.
-(import "mba")
+(import mba)
 (def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i8" 15 "((x ^ 0x12) & 1) | ((x ^ 8) & 0xfe)"))
 (print (simplified "i8" 15 "((x ^ 8) | (1 & x))"))
@@ -429,7 +429,7 @@
 
 # ---
 # Complex misc.
-(import "mba")
+(import mba)
 (def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i8" 10 "(x - 7) + 11*(x - 8)"))
 (print (simplified "i8" 10 "2*x - (x & ~y)"))

@@ -7,7 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 struct Node {
-    left: Cell<u64>,
+    left: Cell<i64>,
     from: Option<Rc<Node>>,
 }
 
@@ -18,22 +18,22 @@ pub struct Counter(Rc<Node>);
 
 impl Counter {
     /// A counter of `n`; taking from an `UNLIMITED` one leaves one less.
-    pub fn new(n: u64) -> Counter {
+    pub fn new(n: i64) -> Counter {
         Counter(Rc::new(Node { left: Cell::new(n), from: None }))
     }
 
     /// A counter of at most what `from` has left.
-    pub fn within(n: u64, from: &Counter) -> Counter {
+    pub fn within(n: i64, from: &Counter) -> Counter {
         Counter(Rc::new(Node { left: Cell::new(n.min(from.left())), from: Some(from.0.clone()) }))
     }
 
-    pub fn left(&self) -> u64 {
+    pub fn left(&self) -> i64 {
         self.0.left.get()
     }
 
     /// Takes one, here and from the counters it was made from; false when none is left.
     pub fn take(&self) -> bool {
-        if self.0.left.get() == 0 {
+        if self.0.left.get() <= 0 {
             return false;
         }
         let mut at = Some(&self.0);
@@ -65,7 +65,7 @@ impl Foreign for Counter {
     }
 }
 
-type Taken = Vec<(Rc<Node>, u64)>;
+type Taken = Vec<(Rc<Node>, i64)>;
 
 thread_local! {
     /// The counters taken from inside each `undone` under way, and what they had left before.

@@ -487,10 +487,10 @@ fn bool_expr_matches_table() {
 fn prepass_u8(egg: &str) -> String {
     crate::install();
     let egg = tenon_lang::quoted(egg);
-    let head = "(import \"mba\")\nmba.num_type = \"u8\"\n";
+    let head = "(import mba)\nmba.num_type = \"u8\"\n";
     let code = format!("{head}(parse num_type {egg}) |> (prepass prepass_steps)");
     match tenon_lang::run(code.clone(), &tenon_lang::Options::default()).map(|o| o.value) {
-        Ok(Some(tenon_lang::Value::Seq(g))) => crate::cand::Cand::from_ref(&g[0]).term().to_string(),
+        Ok(Some(v)) if tenon_std::List::of_value(&v).is_some() => crate::cand::Cand::from_ref(&tenon_std::List::of_value(&v).unwrap()[0]).term().to_string(),
         r => panic!("{code}: {}", r.err().map(|e| e.to_string()).unwrap_or_default()),
     }
 }

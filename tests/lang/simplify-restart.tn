@@ -1,7 +1,7 @@
 # Each round reseeds a fresh e-graph with the previous extraction, so at iter_limit 2 the
 # restarts reach what one round does not (secret.club 2022/08/08 eqsat-oracle-synthesis), and the
 # result is a fixpoint: one more round on it extracts it again.
-(import "mba")
+(import mba)
 mba.iter_limit = 2
 mba.restarts = 2
 r = ((parse num_type "~(((x + y) + (~(((x + y) + x) + y))) + (-z))") |> simplify |> main |> show)

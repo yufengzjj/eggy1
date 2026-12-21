@@ -307,8 +307,8 @@ fn run_child(args: &Args, case: &Case) -> Outcome {
 }
 
 /// The time limit of a case: `--time-limit` of `--timeout` in ms, none when it is 0.
-fn time_limit_ms(args: &Args) -> Option<u64> {
-    (args.time_limit > 0.0).then_some((args.time_limit * args.timeout * 1000.0) as u64)
+fn time_limit_ms(args: &Args) -> Option<i64> {
+    (args.time_limit > 0.0).then_some((args.time_limit * args.timeout * 1000.0) as i64)
 }
 
 /// The text of the file of `--program`.

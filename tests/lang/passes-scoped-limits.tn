@@ -1,5 +1,5 @@
 # Limits assigned inside a scope end with their sequence, and memos and caches keep scopes apart.
-(import "mba")
+(import mba)
 mba.num_type = "u8"
 t = (parse num_type "((x * (x * x)) + x) & 1")
 r1 = (t |> (scope (lowbits lowbits_lims)))
@@ -17,7 +17,7 @@ r4 = (t |> (scope ((lowbits_max_try = 1 |> (lowbits lowbits_lims)) |> (lowbits l
 # expect stderr: [0]
 
 # ---
-(import "mba")
+(import mba)
 mba.num_type = "u8"
 t = (parse num_type "(x + y) * (x + y) - (x * x + 2 * (x * y))")
 r1 = (t |> (scope (best 1 id (poly_mba poly_lims memo_key use_poly_masked rewrite simba_steps))))
@@ -35,7 +35,7 @@ r4 = (t |> (scope ((poly_max_monos = 0 |> (best 1 id (poly_mba poly_lims memo_ke
 # expect stderr: the memo keeps the scopes apart: [(y * y)]
 
 # ---
-(import "mba")
+(import mba)
 t = (parse num_type "x & -(x & -(x & y))")
 r1 = (t |> (scope (tfunc tfunc_lims)))
 (print r1)
@@ -53,7 +53,7 @@ r4 = (t |> (scope ((tfunc_max_size = 2 |> (tfunc tfunc_lims)) |> (tfunc tfunc_li
 
 # ---
 # A memoized rewrite is reused only where the parts of the memo key it read are the same.
-(import "mba")
+(import mba)
 (def (mba.prepass_steps g) g |> (scope (semi_leaves = 0 |> a = rewrite |> semi_leaves = 6 |> b = rewrite |> (print a b) |> b)))
 (parse num_type "(x & 0xf0) + (x & 0xf)") |> prepass_steps |> main |> show
 

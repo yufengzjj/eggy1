@@ -1,4 +1,4 @@
-# A program file is the module its file name names.
-(import "mba")
+# The program being run is module program, whatever its file is named.
+(import mba)
 (def (f g) g |> (print "f runs") |> id)
-(parse "i64" "x") |> modname.f |> (index 0) |> show
+(parse "i64" "x") |> program.f |> (index 0) |> show

@@ -1,5 +1,5 @@
 # Magic division signed.
-(import "mba")
+(import mba)
 (def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "i32" 12 "mulhi(0x55555556, n) + ((n >> 31) & 1)"))
 (print (simplified "i32" 12 "(mulhi(0x66666667, n) >> 1) + ((n >> 31) & 1)"))
@@ -27,7 +27,7 @@
 
 # ---
 # Magic division unsigned.
-(import "mba")
+(import mba)
 (def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "u32" 12 "mulhi(0xAAAAAAAB, n) >> 1"))
 (print (simplified "u32" 12 "(((n - mulhi(0x24924925, n)) >> 1) + mulhi(0x24924925, n)) >> 2"))
@@ -43,7 +43,7 @@
 
 # ---
 # Shifts in multiply form.
-(import "mba")
+(import mba)
 (def (simplified ty n e) mba.num_type = ty |> mba.iter_limit = n |> mba.restarts = 2 |> (parse num_type e) |> simplify |> main |> show)
 (print (simplified "u64" 12 "(x >> 1) * 2"))
 (print (simplified "i8" 12 "(x >> 3) * 8"))

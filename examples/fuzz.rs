@@ -942,14 +942,15 @@ fn run_one() {
     }
 }
 
-/// The egglog terms of the list the program `code` gives after `(import "mba")` and
+/// The egglog terms of the list the program `code` gives after `(import mba)` and
 /// `num_type = ty`.
 fn run_default(ty: &str, code: &str) -> Vec<String> {
-    match tenon_lang::run(format!("(import \"mba\")
+    match tenon_lang::run(format!("(import mba)
 mba.num_type = \"{ty}\"
 {code}"), &tenon_lang::Options::default()) {
-        Ok(tenon_lang::Outcome { value: Some(tenon_lang::Value::Seq(g)), .. }) => {
+        Ok(tenon_lang::Outcome { value: Some(v), .. }) if tenon_std::List::of_value(&v).is_some() => {
             use tenon_lang::RepRef;
+            let g = tenon_std::List::of_value(&v).unwrap();
             g.iter().map(|c| eggy1::cand::Cand::from_ref(c).term().to_string()).collect()
         }
         Ok(_) => panic!("{code} gives no list"),

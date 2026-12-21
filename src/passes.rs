@@ -1,22 +1,22 @@
-//! Helpers of the tests: the program `(import "mba")`, the default passes, read once, other
+//! Helpers of the tests: the program `(import mba)`, the default passes, read once, other
 //! programs after it, and code run after them.
 
 use tenon_lang::{Compiled, Program};
 
-/// The program `(import "mba")`, the default passes, read and checked.
+/// The program `(import mba)`, the default passes, read and checked.
 pub(crate) static DEFAULT: std::sync::LazyLock<Compiled> = std::sync::LazyLock::new(|| {
     crate::install();
     let mut prog = Program::new();
-    prog.read("(import \"mba\")").unwrap_or_else(|e| panic!("src/{e}"));
+    prog.read("(import mba)").unwrap_or_else(|e| panic!("src/{e}"));
     prog.finish().unwrap_or_else(|e| panic!("src/mba.tn: {e}")).0
 });
 
-/// The program `source` after `(import "mba")`, read and checked.
+/// The program `source` after `(import mba)`, read and checked.
 pub(crate) fn read(source: &str) -> Result<Compiled, String> {
     crate::install();
     let mut prog = Program::new();
-    prog.read(format!("(import \"mba\")\n{source}")).map_err(|e| e.to_string())?;
-    prog.finish().map(|(c, _)| c).map_err(|e| e.to_string())
+    prog.read(format!("(import mba)\n{source}")).map_err(|e| e.report())?;
+    prog.finish().map(|(c, _)| c).map_err(|e| e.report())
 }
 
 /// `f` after the program `p`, in its outermost scope.
@@ -25,7 +25,7 @@ pub(crate) fn after<R>(p: &Compiled, f: impl FnOnce() -> R) -> R {
     ran.unwrap_or_else(|e| panic!("{e}")).1
 }
 
-/// `f` after the program `(import "mba")`, for code called outside any pipeline.
+/// `f` after the program `(import mba)`, for code called outside any pipeline.
 pub(crate) fn in_default_run<R>(f: impl FnOnce() -> R) -> R {
     after(&DEFAULT, f)
 }
@@ -36,8 +36,8 @@ fn mba_global(name: &str) -> tenon_lang::Global {
 }
 
 /// The number the variable `mba.NAME` holds on this thread, `None` outside a run.
-pub(crate) fn mba_var(name: &str) -> Option<u64> {
-    mba_global(name).word()
+pub(crate) fn mba_var(name: &str) -> Option<i64> {
+    mba_global(name).word().map(|w| w as i64)
 }
 
 /// `f` with the variable `mba.NAME` holding `v`, as `(NAME = V |> f)` would run it.
@@ -101,7 +101,7 @@ mod tests {
     fn default_pipe_assigns_every_variable() {
         let unset = |p: &Compiled| {
             let all: Vec<&str> = DEFAULT.variables("mba");
-            let unlimited = |n: &&str| matches!(mba_global(n).value(), Value::Word(UNLIMITED));
+            let unlimited = |n: &&str| matches!(mba_global(n).value(), Value::Word(w) if w as i64 == UNLIMITED);
             after(p, || all.into_iter().filter(unlimited).collect::<Vec<_>>())
         };
         assert_eq!(unset(&DEFAULT), ["restarts", "iter_limit", "time_limit"]);
@@ -132,7 +132,7 @@ mod tests {
             ("minimal_max_vars", 31),
         ];
         let checked = |name: &str, value: &str| {
-            tenon_lang::run(format!("(import \"mba\")\nmba.{name} = {value}\n(parse num_type \"x - y\") |> check_limits"), &tenon_lang::Options::default()).err()
+            tenon_lang::run(format!("(import mba)\nmba.{name} = {value}\n(parse num_type \"x - y\") |> check_limits"), &tenon_lang::Options::default()).err()
         };
         for (name, cap) in caps {
             let msg = format!("{name} is at most {cap}");
@@ -152,14 +152,15 @@ mod tests {
         let p = read(&text).unwrap();
         assert_eq!([after_entry(&p, "many_g0"), after_entry(&p, "many_g150"), after_entry(&p, "many_g299")], [0, 150, 299]);
         let prepass = "mba.prepass_steps";
-        let r = crate::builtin_passes::with_fns_in(&p, [prepass, prepass], |s| s[0].call(Value::Seq(std::rc::Rc::new(vec![x()].into())))).unwrap().into_elems();
+        let r = crate::builtin_passes::with_fns_in(&p, [prepass, prepass], |s| s[0].call(tenon_lang::Rep::into_value(tenon_std::List(vec![x()])))).unwrap();
+        let r = tenon_std::List::of_value(&r).expect("a list");
         assert_eq!(crate::cand::Cand::from_ref(&r[0]).term().to_string(), crate::cand::Cand::from_ref(&x()).term().to_string());
     }
 
     #[test]
     fn time_limit_zero_is_a_deadline() {
-        let at = |cli: crate::Cli| after(&command(&cli), || (mba_var("time_limit").expect("a number"), tenon_lang::std::time::clock_ns()));
-        let limit = |ms: u64| crate::Cli { time_limit: Some(ms), ..Default::default() };
+        let at = |cli: crate::Cli| after(&command(&cli), || (mba_var("time_limit").expect("a number"), crate::builtin_passes::clock_ns() as i64));
+        let limit = |ms: i64| crate::Cli { time_limit: Some(ms), ..Default::default() };
         assert_eq!(at(limit(UNLIMITED)).0, UNLIMITED);
         let (deadline, now) = at(limit(0));
         assert!(deadline * 1_000_000 <= now, "0 is a deadline now");
@@ -172,11 +173,13 @@ mod tests {
     #[test]
     fn mba_tn_gives_no_warnings() {
         let mut prog = Program::new();
-        prog.read("(import \"mba\")").unwrap();
+        prog.read("(import mba)").unwrap();
         assert_eq!(prog.finish().unwrap().1, Vec::<String>::new(), "mba.tn gives no warnings");
-        let mut prog = Program::named("mba");
+        let mut prog = Program::new();
         let (defs, _externs) = include_str!("mba.tn").split_once("# The built-in functions of the library").unwrap();
-        prog.read(defs).unwrap();
+        let own = |l: &&str| !l.starts_with("(import") && !l.contains("@junction") && !l.contains("@convert");
+        let defs: String = defs.lines().filter(own).map(|l| format!("{l}\n")).collect();
+        prog.read(format!("(import mba)\n{defs}")).unwrap();
         let unused: Vec<String> = prog.finish().unwrap().1.into_iter().filter(|w| w.contains("never used")).collect();
         assert_eq!(unused, ["(def (simplify g) ...) is never used: it runs only where a later item calls it"], "mba.tn uses its definitions but the one a program calls");
         let (_, warnings) = crate::cli::parse(&crate::Cli::default(), Some(crate::cli::statement("x"))).unwrap();

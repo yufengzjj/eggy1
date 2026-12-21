@@ -1,5 +1,5 @@
 # The run settings are variables: their defaults, keep read as at least 1, a number variable holds where it is not 0.
-(import "mba")
+(import mba)
 mba.num_type = "u32"
 d = (parse num_type "x - y")
 (print "a run without -m leaves restarts unlimited:" keep extra restarts)
@@ -19,7 +19,7 @@ r4 = (d |> (if rerun_input empty (union id)))
 r5 = (d |> (if (time_limit && prove_minimal) empty (union id)))
 (print "unlimited holds:" r5)
 
-# expect stderr: a run without -m leaves restarts unlimited: 2 2 18446744073709551615
+# expect stderr: a run without -m leaves restarts unlimited: 2 2 9223372036854775807
 # expect stderr: assignments end with their sequence: 2
 # expect stderr: keep reads as at least 1: [(x - y)]
 # expect stderr: 0

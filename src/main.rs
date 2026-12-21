@@ -31,7 +31,7 @@ fn main() {
     finish(&cli, || match tenon_lang::execute(&program, &tenon_lang::Options::default()) {
         Ok(tenon_lang::Ran { value: Some(tenon_lang::Value::Str(v)), .. }) => Ok(Some(v.to_string())),
         Ok(_) => Ok(None),
-        Err(e) => Err(e.to_string()),
+        Err(e) => Err(e.report()),
     });
     // The process ends here: freeing the program, its IR and code would only cost time.
     std::mem::forget(program);

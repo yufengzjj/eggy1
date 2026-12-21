@@ -523,6 +523,7 @@ dependencies = [
  "rustc-hash",
  "tenon-lang",
  "tenon-rust",
+ "tenon-std",
 ]
 
 [[package]]
@@ -533,6 +534,7 @@ dependencies = [
  "pyo3",
  "tenon-lang",
  "tenon-py",
+ "tenon-std",
 ]
 
 [[package]]
@@ -846,6 +848,12 @@ name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+
+[[package]]
+name = "libm"
+version = "0.2.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
 name = "libmimalloc-sys"
@@ -1493,8 +1501,8 @@ dependencies = [
 
 [[package]]
 name = "tenon-lang"
-version = "0.1.0"
-source = "git+https://github.com/tenon-pl/tenon.git?rev=66ba4e698547535ae324875a3ed0e66a8194fd40#66ba4e698547535ae324875a3ed0e66a8194fd40"
+version = "0.2.0"
+source = "git+https://github.com/tenon-pl/tenon.git?rev=e3282e1ff34dc4d33f465c9bcd7666a43c2c50b8#e3282e1ff34dc4d33f465c9bcd7666a43c2c50b8"
 dependencies = [
  "rustc-hash",
  "rustyline",
@@ -1503,20 +1511,31 @@ dependencies = [
 
 [[package]]
 name = "tenon-py"
-version = "0.1.0"
-source = "git+https://github.com/tenon-pl/tenon.git?rev=66ba4e698547535ae324875a3ed0e66a8194fd40#66ba4e698547535ae324875a3ed0e66a8194fd40"
+version = "0.2.0"
+source = "git+https://github.com/tenon-pl/tenon.git?rev=e3282e1ff34dc4d33f465c9bcd7666a43c2c50b8#e3282e1ff34dc4d33f465c9bcd7666a43c2c50b8"
 dependencies = [
  "pyo3",
  "tenon-lang",
+ "tenon-std",
 ]
 
 [[package]]
 name = "tenon-rust"
-version = "0.1.0"
-source = "git+https://github.com/tenon-pl/tenon.git?rev=66ba4e698547535ae324875a3ed0e66a8194fd40#66ba4e698547535ae324875a3ed0e66a8194fd40"
+version = "0.2.0"
+source = "git+https://github.com/tenon-pl/tenon.git?rev=e3282e1ff34dc4d33f465c9bcd7666a43c2c50b8#e3282e1ff34dc4d33f465c9bcd7666a43c2c50b8"
 dependencies = [
  "rustc-hash",
  "serde_json",
+ "tenon-lang",
+ "tenon-std",
+]
+
+[[package]]
+name = "tenon-std"
+version = "0.2.0"
+source = "git+https://github.com/tenon-pl/tenon.git?rev=e3282e1ff34dc4d33f465c9bcd7666a43c2c50b8#e3282e1ff34dc4d33f465c9bcd7666a43c2c50b8"
+dependencies = [
+ "libm",
  "tenon-lang",
 ]
 

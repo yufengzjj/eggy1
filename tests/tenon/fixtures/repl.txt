@@ -1,4 +1,4 @@
-(import "mba")
+(import mba)
 mba.num_type = "u32"
 t = (parse num_type "(a ^ b) + 2*(a & b)")
 t |> simplify |> main

@@ -5,7 +5,7 @@ eggy1 是 Tenon 的一个宿主：它登记化简库（模块 `mba`、`term`）�
 <a id="library"></a>
 ## 1. 化简库、序言和 mba.tn
 
-**序言**里宿主的模块：eggy1 登记成每个程序都打开的模块是 `term`（`Library::opens`，源 `src/term.tn`：外部类型 `term` 和它的函数 `size`、`vars`、`depth`、`mul`、`bitconst`、`arith_in_bit`、`shift`、`div`、`parse`，`eq`、`show` 的实现）。`mba` 不打开，程序写 `(import "mba")` 读入（登记的源，`src/mba.tn` 编进程序）。程序的库（《[程序](https://github.com/tenon-pl/tenon/blob/master/docs/program.md#library)》 第 2 节）的缓存对所有文件都一样，不只 `"mba"`。
+**序言**里宿主的模块：eggy1 登记成每个程序都打开的模块是 `term`（`Library::opens`，源 `src/term.tn`：外部类型 `term` 和它的函数 `size`、`vars`、`depth`、`mul`、`bitconst`、`arith_in_bit`、`shift`、`div`、`parse`，`eq`、`show` 的实现）。`mba` 不打开，程序写 `(import mba)` 读入（登记的源，`src/mba.tn` 编进程序）。程序的库（《[程序](https://github.com/tenon-pl/tenon/blob/master/docs/program.md#library)》 第 2 节）的缓存对所有文件都一样，不只 `"mba"`。
 
 **`mba.tn` 是库**（模块 `mba`）：只有定义（全局变量和它们的默认值、`def`、化简库内置函数的 `extern` 声明），没有要执行的语句。它定义的 `(def (simplify g:[term]) g |> check_limits |> pipeline |> (if !(any 1) g id) |> settle)` 是一次化简：先 `check_limits`，再 `pipeline`，`pipeline` 给出空列表时用 `g`，最后 `settle` 记下统计。`repeat`、`repeat_then`、`main`、`on_main`、`all_of` 也在 `mba` 里（《[化简库的内置函数](builtins.md)》 第 3 节）。
 
@@ -14,7 +14,7 @@ eggy1 是 Tenon 的一个宿主：它登记化简库（模块 `mba`、`term`）�
 <a id="run"></a>
 ## 2. tenon
 
-`tenon FILE.tn` 运行一个程序文件，`tenon -e SOURCE` 运行一段源文本，`tenon -` 从标准输入读（《[宿主怎样登记](https://github.com/tenon-pl/tenon/blob/master/docs/host.md)》 第 6 节的 `shell::main`）。`tenon-lang` 的 bin `tenon` 只有 std；能 `(import "mba")` 的是 eggy1 的 feature `tenon` 编出的 `tenon-mba`（`cargo run --features tenon --bin tenon-mba -- FILE`），用法相同。程序的值写到 stdout，`print`、警告（`warning: ...`）和错误写到 stderr；`bench` 的父进程同样打印警告，`bench --one` 子进程不打印。`tenon FILE` 读的文件是文件名去掉 `.tn` 的模块（`tenon prog.tn` 是 `prog`，不是名字时报 `the module name of ... is ..., not a name: rename the file`）；别的程序（`tenon -e`、`tenon -`、命令行写出的程序、`tenon_lang::run` 给的文本）是模块 `program`。
+`tenon FILE.tn` 运行一个程序文件，`tenon -e SOURCE` 运行一段源文本，`tenon -` 从标准输入读（《[宿主怎样登记](https://github.com/tenon-pl/tenon/blob/master/docs/host.md)》 第 6 节的 `shell::main`）。`tenon-lang` 的 bin `tenon` 只有 std；能 `(import mba)` 的是 eggy1 的 feature `tenon` 编出的 `tenon-mba`（`cargo run --features tenon --bin tenon-mba -- FILE`），用法相同。程序的值写到 stdout，`print`、警告（`warning: ...`）和错误写到 stderr；`bench` 的父进程同样打印警告，`bench --one` 子进程不打印。`tenon FILE` 读的文件是文件名去掉 `.tn` 的模块（`tenon prog.tn` 是 `prog`，不是名字时报 `the module name of ... is ..., not a name: rename the file`）；别的程序（`tenon -e`、`tenon -`、命令行写出的程序、`tenon_lang::run` 给的文本）是模块 `program`。
 
 警告（《[检查与警告](https://github.com/tenon-pl/tenon/blob/master/docs/errors.md#warnings)》 第 3 节）在这里的用处：定义了却没人读的全局变量的警告发现 `--program` 的文件里 `kep = 3` 这样写错的名字（Rust 代码读的变量算读过）；导入的文件不做"定义了却没用到"的两条。默认管线没有警告：`mba.tn` 的 `def` 除了给程序调用的 `simplify` 都用到了，`mba.tn` 定义的变量除了给程序写进 `parse` 的 `num_type` 都有管线读，执行完 `mba.tn` 后为 `unlimited` 的变量正好是 `time_limit`，没有命令行时还有 `restarts`、`iter_limit`（都有测试检查）。库函数自己的失败（《[检查与警告](https://github.com/tenon-pl/tenon/blob/master/docs/errors.md#runtime)》 第 2 节）如 `(parse num_type "x +")` 读不了的文本。
 
@@ -24,7 +24,7 @@ eggy1 是 Tenon 的一个宿主：它登记化简库（模块 `mba`、`term`）�
 **命令行**写出的程序：
 
 ```
-(import "mba")
+(import mba)
 mba.num_type = "u32"    # -n
 mba.restarts = 2        # -m
 mba.iter_limit = 10     # -i
@@ -36,7 +36,7 @@ mba.time_limit = clock + 2000   # 只在 --time-limit 2000 时
 
 这些定义写全名（程序在模块 `program` 里，不带模块写会定义 `program` 自己的变量），照《[变量与作用域](https://github.com/tenon-pl/tenon/blob/master/docs/variables.md#top-level-definitions)》 第 7 节在 `mba.tn` 里的定义的位置替换它们，所以 `mba.tn` 里排在后面、读它们的定义（`semi_leaves = max_leaves`）读到的是命令行给的值。调用方设变量都这样写进源里（运行入口不另给变量的值，《[程序](https://github.com/tenon-pl/tenon/blob/master/docs/program.md#run-api)》 第 3 节）；eggy1 用默认的递归层数。
 
-**编译好的程序**：eggy1 的 `build.rs` 把 `src/command.tn`（`(import "mba")`、`expression = ""`、`(parse num_type expression) |> simplify |> main |> show`）编译成 Rust（`tenon_rust::build`；mba 只按它的源登记，`build.rs` 里不运行 eggy1 的代码；《[宿主怎样登记](https://github.com/tenon-pl/tenon/blob/master/docs/host.md#rust)》 第 10.2 节），include 成 `compiled::command`。没有 `--program` 时，`eggy1`、bench 的子进程、`eggy1::simplify`/`simplify_cut` 和 Python 的 `eggy1.simplify` 跑这个编译好的程序，不读入、不检查：要化简的表达式（`program.expression`）和 `-n -m -i --trace --time-limit` 的值进生成的 `Settings`，在各自的定义处代替右边，所以结果和 `--stats` 的计数同上面那段程序。有 `--program` 时，和 `--show-builtins`、`tenon-mba`、Python 的 `run` 一样读入上面那段程序，走闭包编译（进程里由 Tenon 的执行器运行），错误也由它报；`EGGY_CLOSURE=1` 让命令行和 `simplify` 总走闭包编译（《[命令行](../cli.md#compiled)》 第 5 节）。
+**编译好的程序**：eggy1 的 `build.rs` 把 `src/cli/command.tn`（`(import mba)`、`expression = ""`、`(parse num_type expression) |> simplify |> main |> show`）编译成 Rust（`tenon_rust::build`；mba 只按它的源登记，`build.rs` 里不运行 eggy1 的代码；《[宿主怎样登记](https://github.com/tenon-pl/tenon/blob/master/docs/host.md#rust)》 第 10.2 节），include 成 `compiled::command`。没有 `--program` 时，`eggy1`、bench 的子进程、`eggy1::simplify`/`simplify_cut` 和 Python 的 `eggy1.simplify` 跑这个编译好的程序，不读入、不检查：要化简的表达式（`program.expression`）和 `-n -m -i --trace --time-limit` 的值进生成的 `Settings`，在各自的定义处代替右边，所以结果和 `--stats` 的计数同上面那段程序。有 `--program` 时，和 `--show-builtins`、`tenon-mba`、Python 的 `run` 一样读入上面那段程序，走闭包编译（进程里由 Tenon 的执行器运行），错误也由它报；`EGGY_CLOSURE=1` 让命令行和 `simplify` 总走闭包编译（《[命令行](../cli.md#compiled)》 第 5 节）。
 
 `eggy1` 打印程序给出的文本。时限是 `mba` 的事：`mba` 的函数过了 `mba.time_limit` 给回最后一个参数的值并计数（`builtin_passes::skips`，不是语言里能读的值），`eggy1` 读这个计数，有跳过时在 stderr 写 `time limit reached: ...`，bench 据此记 `cut`。bench 的子进程、测试写同样的程序；`fuzz --prepass` 写 `(parse num_type "EXPR") |> (prepass prepass_steps)`。程序的读入、检查错误由命令行报成 `error: ...`，退出码 1。
 

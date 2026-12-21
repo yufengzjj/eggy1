@@ -1,5 +1,5 @@
 //! The command line as a program of the language: `-n`, `-m`, `-i`, `--trace` and
-//! `--time-limit` as definitions after `(import "mba")`, the items of `--program`, then the
+//! `--time-limit` as definitions after `(import mba)`, the items of `--program`, then the
 //! statement that simplifies the expression; and the listing of `--show-builtins`.
 
 use crate::Cli;
@@ -34,12 +34,12 @@ pub fn listing(program: &Compiled) -> String {
 /// The items the program starts with: the import of `mba`, then the numeric type, the
 /// rounds, the iteration limit, the trace and the time limit of `cli`.
 pub fn preamble(cli: &Cli) -> String {
-    let mut out = format!("(import \"mba\")\nmba.num_type = {}\nmba.restarts = {}\nmba.iter_limit = {}\n", quoted(&cli.num_type), cli.max_restarts, cli.iter_limit);
+    let mut out = format!("(import mba)\nmba.num_type = {}\nmba.restarts = {}\nmba.iter_limit = {}\n", quoted(&cli.num_type), cli.max_restarts, cli.iter_limit);
     if cli.trace {
         out += "mba.trace = 1\n";
     }
     match cli.time_limit {
-        Some(ms) if ms > crate::UNLIMITED - tenon_lang::std::time::clock() => out += "mba.time_limit = unlimited\n",
+        Some(ms) if ms > crate::UNLIMITED - crate::builtin_passes::clock() => out += "mba.time_limit = unlimited\n",
         Some(ms) => out += &format!("mba.time_limit = clock + {ms}\n"),
         None => {}
     }
@@ -59,7 +59,7 @@ pub fn parse(cli: &Cli, statement: Option<String>) -> Result<(Compiled, Vec<Stri
     crate::install();
     let mut prog = Program::new();
     for text in [Some(preamble(cli)), cli.program.clone(), statement].into_iter().flatten() {
-        prog.read(text).map_err(|e| e.to_string())?;
+        prog.read(text).map_err(|e| e.report())?;
     }
-    prog.finish().map_err(|e| e.to_string())
+    prog.finish().map_err(|e| e.report())
 }

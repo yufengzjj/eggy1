@@ -164,6 +164,6 @@ pub(crate) fn distinct(out: Vec<Cand>) -> Vec<Cand> {
 
 /// `out` without repeats, an element equal to one of `set` given as that one, so it keeps
 /// that one's origin.
-pub(crate) fn kept(out: Vec<Cand>, set: &[Cand]) -> Vec<Cand> {
+pub(crate) fn kept(out: Vec<Cand>, set: &[Cand]) -> tenon_std::List<Cand> {
     distinct(out).into_iter().map(|c| set.iter().find(|s| s.same(&c)).cloned().unwrap_or(c)).collect()
 }

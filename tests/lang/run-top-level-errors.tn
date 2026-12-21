@@ -1,6 +1,6 @@
 # mba's parse fails on a numeric type it does not know: the run's error.
-(import "mba")
+(import mba)
 mba.num_type = "u7"
 (parse num_type "x")
 
-# expect error: parse: no numeric type u7; the types are i64 u64 i32 u32 i16 u16 i8 u8
+# expect error: 4:1: parse: no numeric type u7; the types are i64 u64 i32 u32 i16 u16 i8 u8

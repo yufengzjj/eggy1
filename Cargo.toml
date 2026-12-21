@@ -11,17 +11,19 @@ members = [".", "py"]
 lto = "thin"
 
 [dependencies]
-tenon-lang = { git = "https://github.com/tenon-pl/tenon.git", rev = "66ba4e698547535ae324875a3ed0e66a8194fd40", default-features = false }
+tenon-lang = { git = "https://github.com/tenon-pl/tenon.git", rev = "e3282e1ff34dc4d33f465c9bcd7666a43c2c50b8", default-features = false }
+tenon-std = { git = "https://github.com/tenon-pl/tenon.git", rev = "e3282e1ff34dc4d33f465c9bcd7666a43c2c50b8", default-features = false }
 rustc-hash = "2.1.1"
 clap = { version = "4.5.57", features = ["derive"] }
 egglog = { git = "https://github.com/egraphs-good/egglog-experimental.git", rev = "617437d2204edbf7a53013ca78006f742d07aa0d", package = "egglog-experimental" }
 
 [build-dependencies]
-tenon-lang = { git = "https://github.com/tenon-pl/tenon.git", rev = "66ba4e698547535ae324875a3ed0e66a8194fd40", default-features = false }
-tenon-rust = { git = "https://github.com/tenon-pl/tenon.git", rev = "66ba4e698547535ae324875a3ed0e66a8194fd40" }
+tenon-lang = { git = "https://github.com/tenon-pl/tenon.git", rev = "e3282e1ff34dc4d33f465c9bcd7666a43c2c50b8", default-features = false }
+tenon-rust = { git = "https://github.com/tenon-pl/tenon.git", rev = "e3282e1ff34dc4d33f465c9bcd7666a43c2c50b8" }
+tenon-std = { git = "https://github.com/tenon-pl/tenon.git", rev = "e3282e1ff34dc4d33f465c9bcd7666a43c2c50b8", default-features = false }
 
 [dev-dependencies]
-tenon-lang = { git = "https://github.com/tenon-pl/tenon.git", rev = "66ba4e698547535ae324875a3ed0e66a8194fd40", default-features = false, features = ["testing"] }
+tenon-lang = { git = "https://github.com/tenon-pl/tenon.git", rev = "e3282e1ff34dc4d33f465c9bcd7666a43c2c50b8", default-features = false, features = ["testing"] }
 
 [[test]]
 name = "lang_files"
@@ -32,7 +34,7 @@ name = "tenon"
 harness = false
 
 [features]
-tenon = ["tenon-lang/repl"]
+tenon = ["tenon-lang/repl", "tenon-std/repl"]
 
 [[bin]]
 name = "tenon-mba"

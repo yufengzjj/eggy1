@@ -21,7 +21,7 @@ pub const DEFAULT: [(Step, &str); 6] = [
 
 /// The `run-schedule` command of an egglog round: `iter_limit` repetitions of `DEFAULT`, the
 /// back-off scheduler with `match_limit` and `ban_length`.
-pub fn command(iter_limit: u64, match_limit: u64, ban_length: u64) -> String {
+pub fn command(iter_limit: i64, match_limit: i64, ban_length: i64) -> String {
     let steps: String = DEFAULT
         .iter()
         .map(|(step, rs)| match step {

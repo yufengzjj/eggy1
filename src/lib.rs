@@ -26,7 +26,7 @@ extern crate self as eggy1;
 pub use crate::known_bits::{kz_add, kz_low, kz_mul, kz_shl, kz_shr};
 
 /// The value of mba's `unlimited`: no limit, as a budget, a count or a time limit.
-pub const UNLIMITED: u64 = u64::MAX;
+pub const UNLIMITED: i64 = i64::MAX;
 use crate::expr_convert::{egglog_to_infix, infix_to_egglog};
 use clap::Parser;
 use egglog::ast::Span;
@@ -1029,7 +1029,7 @@ pub(crate) fn egg_program(num_type: &'static str) -> std::rc::Rc<str> {
 pub fn install() {
     static DONE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     DONE.get_or_init(|| {
-        tenon_lang::install(vec![tenon_lang::std::library(), builtin_passes::library()]).unwrap_or_else(|e| panic!("{e}"));
+        tenon_lang::install(vec![tenon_std::library(), builtin_passes::library()]).unwrap_or_else(|e| panic!("{e}"));
     });
 }
 
@@ -1046,7 +1046,7 @@ pub fn simplify_cut(expr: &str, cli: &Cli) -> Result<(String, bool), String> {
         return compiled::run(&s);
     }
     let (program, _) = cli::parse(cli, Some(cli::statement(expr)))?;
-    match tenon_lang::execute(&program, &tenon_lang::Options::default()).map_err(|e| e.to_string())? {
+    match tenon_lang::execute(&program, &tenon_lang::Options::default()).map_err(|e| e.report())? {
         tenon_lang::Ran { value: Some(tenon_lang::Value::Str(t)), .. } => Ok((t.to_string(), builtin_passes::skips() > 0)),
         _ => Err("the program gave no text".into()),
     }
@@ -1065,7 +1065,7 @@ pub(crate) fn mixed(t: &eval::Term) -> bool {
 }
 
 /// `MS` of `--time-limit`: a number of milliseconds, or `inf` for no limit (`UNLIMITED`).
-fn milliseconds(s: &str) -> Result<u64, String> {
+fn milliseconds(s: &str) -> Result<i64, String> {
     match s {
         "inf" => Ok(UNLIMITED),
         _ => s.parse().map_err(|_| "a number of milliseconds or inf".to_string()),
@@ -1109,7 +1109,7 @@ pub struct Cli {
         value_parser = milliseconds,
         help = "Stop starting passes MS milliseconds after the start and print the smallest form found by then (0: at once, inf: no limit)"
     )]
-    pub time_limit: Option<u64>,
+    pub time_limit: Option<i64>,
     /// The text of the program file of `--program`.
     #[arg(
         long,

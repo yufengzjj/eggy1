@@ -1,6 +1,6 @@
 # Past the time limit, a step under mba's timed gives its input, as mba's built-ins do; the
 # other steps run.
-(import "mba")
+(import mba)
 mba.num_type = "u32"
 (def (f l:[term]) l |> (print 1))
 (def (g l:[term]) l |> (timed ((print 2) |> empty)))

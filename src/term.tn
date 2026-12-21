@@ -1,13 +1,16 @@
 # The module term: the functions of the host's element type, a term, which the host
 # registers and every program opens.
 
+(import std.num)
+(import std.io)
+
 (rust eggy1::builtin_passes)
 
 # A term: an expression in the numeric type it is read in.
 (foreign @clone @rust eggy1::cand::Cand term obj)
 
 # The node count; (size (main r)) of the first element of the list variable r.
-(extern @rust eggy1::cand::Cand::size @pure (size t:term) num)
+(extern @rust eggy1::builtin_passes::term_size @pure (size t:term) num)
 
 # The number of variables.
 (extern @pure (vars t:term) num)

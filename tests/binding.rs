@@ -1,9 +1,9 @@
 //! The algorithms do not know the language: only the files that bind the simplification to it
-//! name `tenon_lang` (docs/split-design.md 1.4).
+//! name `tenon_lang` or `tenon_std` (docs/split-design.md 1.4).
 
 use std::path::{Path, PathBuf};
 
-/// The files of `src/` that name `tenon_lang`, a directory ending in `/`.
+/// The files of `src/` that name `tenon_lang` or `tenon_std`, a directory ending in `/`.
 const BINDING: [&str; 12] = [
     "bin/tenon-mba.rs",
     "builtin_passes.rs",
@@ -38,13 +38,16 @@ fn only_the_binding_files_name_the_language() {
     rust_files(&src, &mut files);
     let mut naming: Vec<String> = files
         .iter()
-        .filter(|p| std::fs::read_to_string(p).unwrap().contains("tenon_lang"))
+        .filter(|p| {
+            let text = std::fs::read_to_string(p).unwrap();
+            text.contains("tenon_lang") || text.contains("tenon_std")
+        })
         .map(|p| p.strip_prefix(&src).unwrap().to_string_lossy().replace('\\', "/"))
         .collect();
     naming.sort();
     let listed = |f: &str| BINDING.iter().any(|b| if b.ends_with('/') { f.starts_with(b) } else { f == *b });
     let outside: Vec<&String> = naming.iter().filter(|f| !listed(f)).collect();
-    assert!(outside.is_empty(), "these files name tenon_lang and bind nothing: {outside:?}");
+    assert!(outside.is_empty(), "these files name the language and bind nothing: {outside:?}");
     let unused: Vec<&&str> = BINDING.iter().filter(|b| !naming.iter().any(|f| listed(f) && f.starts_with(**b))).collect();
-    assert!(unused.is_empty(), "listed as binding files, and they no longer name tenon_lang: {unused:?}");
+    assert!(unused.is_empty(), "listed as binding files, and they no longer name the language: {unused:?}");
 }

@@ -23,7 +23,7 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 
 ## 2. 化简库的声明
 
-内置函数的声明、类型、参数、`@pure`、运算符和实现的一般规则，和语言自己的模块（std：`opt`、`list`、`pipe`、`num`、`io`、`time`）的函数，见《[语言的模块](https://github.com/tenon-pl/tenon/blob/master/docs/std.md)》。化简库的函数声明在宿主登记的两个源里：`src/term.tn`（模块 `term`，外部类型 `term` 的函数，每个程序都打开）和 `src/mba.tn`（模块 `mba`，化简库，程序 `(import "mba")` 后才看得见）；本文第 3、4 节的表是它们的说明，完整的签名以这两个源为准（`--show-builtins` 按模块列出，写全名）。
+内置函数的声明、类型、参数、`@pure`、运算符和实现的一般规则，和语言自己的模块（std：`opt`、`list`、`pipe`、`num`、`io`、`time`）的函数，见《[语言的模块](https://github.com/tenon-pl/tenon/blob/master/docs/std.md)》。化简库的函数声明在宿主登记的两个源里：`src/term.tn`（模块 `term`，外部类型 `term` 的函数，每个程序都打开）和 `src/mba.tn`（模块 `mba`，化简库，程序 `(import mba)` 后才看得见）；本文第 3、4 节的表是它们的说明，完整的签名以这两个源为准（`--show-builtins` 按模块列出，写全名）。
 
 - 类型：外部类型 `term`（第 3.1 节）、`counter`（预算，第 4.1 节）和存各族 pass 的限值的 `NAME_lims`（第 4.7 节）；统计名、来源名、标签都是文本（`(tag "rerun_printed" trace p)`）。库的声明都是单态的。`TYPE...` 的函数参数可以一个实参都不写：`(best K)` 没有分支，给出空列表。
 - 值参数（`term`、`counter`、`NAME_lims` 也是）在调用时、函数运行之前求一次值（`best` 的个数、`tag` 的名字、`label` 的列表、`memo` 的计数器）；函数参数（`p:[term]->[term]`、`sub:[term]->[term]`，`retry` 的 `c:[term]->num`）原样传进去，在函数里运行，`memo` 的缓存键用到它的地址。每个内置函数都一样（`label`、`counter`、`egglog`、`memo`、`relate`、`best`、单项 pass）。
@@ -63,8 +63,9 @@ Rust 代码不按名字调用语言里的管线：一个内置函数要运行的
 **`cand`** 不是内置函数，是 `mba.tn` 里的 `@inline` 函数，过了时限给出它收到的值（不论开关），用库里写的跳过函数 `timed`：
 
 ```
-(def @inline (unlimited) 0xffffffffffffffff)
+(def @inline (unlimited) 0x7fffffffffffffff)
 time_limit = unlimited
+(extern (clock) num)
 (def (past) clock >= time_limit)
 (extern (skip x:a) a)
 (def @inline (timed p) (if past skip p all_of))

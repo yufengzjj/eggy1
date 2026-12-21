@@ -3,7 +3,7 @@ tenon-mba repl < tests/tenon/fixtures/repl.txt
 ==== exit
 0
 ==== stdout
-> (import "mba")
+> (import mba)
 > mba.num_type = "u32"
 > t = (parse num_type "(a ^ b) + 2*(a & b)")
 > t |> simplify |> main
@@ -18,7 +18,7 @@ term
 max_leaves is a variable of module mba
 max_leaves:num = 6
 > :i size
-size is a built-in function of module term
+size is a built-in function of module mba.term
 # The node count; (size (main r)) of the first element of the list variable r.
 (extern @pure (term.size t:term) num)
 > mba.max_leaves = 5
@@ -26,7 +26,7 @@ size is a built-in function of module term
 max_leaves is a variable of module mba
 max_leaves:num = 5
 > :show
-(import "mba")
+(import mba)
 num_type = "u32"
 t = (parse num_type "(a ^ b) + 2*(a & b)")
 t |> simplify |> main

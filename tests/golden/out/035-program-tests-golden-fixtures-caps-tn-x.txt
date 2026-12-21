@@ -4,4 +4,4 @@ eggy1 --program tests/golden/fixtures/caps.tn x
 1
 ==== stdout
 ==== stderr
-error: max_leaves is at most 6
+error: mba.tn:253:6: max_leaves is at most 6

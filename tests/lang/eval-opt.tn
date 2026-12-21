@@ -1,6 +1,6 @@
 # Past the time limit, a built-in of mba gives what it takes as the value it gives:
 # small_blocks, term -> term?, gives the some of its input.
-(import "mba")
+(import mba)
 mba.num_type = "u32"
 (def (value t:term?) t |> (case (some v) (v |> size) none 0))
 x = (parse num_type "x * y")

@@ -129,52 +129,52 @@
 # Malformed infix is an error.
 (parse "i64" "(a + ")
 
-# expect error: parse: "(a +": expected an operand, found the end of the expression
+# expect error: 2:1: parse: "(a +": expected an operand, found the end of the expression
 
 # ---
 # Malformed infix is an error.
 (parse "i64" "a + b)")
 
-# expect error: parse: "a + b)": unexpected ')' after the expression
+# expect error: 2:1: parse: "a + b)": unexpected ')' after the expression
 
 # ---
 # Malformed infix is an error.
 (parse "i64" "a < b")
 
-# expect error: parse: "a < b": '<' and '>' are only read as '<<' and '>>'
+# expect error: 2:1: parse: "a < b": '<' and '>' are only read as '<<' and '>>'
 
 # ---
 # Malformed infix is an error.
 (parse "i64" "a $ b")
 
-# expect error: parse: "a $ b": unexpected character '$'
+# expect error: 2:1: parse: "a $ b": unexpected character '$'
 
 # ---
 # Malformed infix is an error.
 (parse "i64" "foo(a, b)")
 
-# expect error: parse: "foo(a, b)": unknown function foo; the only one is mulhi(a, b)
+# expect error: 2:1: parse: "foo(a, b)": unknown function foo; the only one is mulhi(a, b)
 
 # ---
 # Malformed infix is an error.
 (parse "i64" "mulhi(a b)")
 
-# expect error: parse: "mulhi(a b)": expected ',' in call to mulhi, found 'b'
+# expect error: 2:1: parse: "mulhi(a b)": expected ',' in call to mulhi, found 'b'
 
 # ---
 # A malformed egglog term is an error.
 (parse "i64" "(Add (Var \"x\")")
 
-# expect error: parse: "(Add (Var \"x\")": the term ends early
+# expect error: 2:1: parse: "(Add (Var \"x\")": the term ends early
 
 # ---
 # A malformed egglog term is an error.
 (parse "i64" "(Add (Var \"x\") (Num 1) (Num 2))")
 
-# expect error: parse: "(Add (Var \"x\") (Num 1) (Num 2))": Add takes 2 operands, found 3
+# expect error: 2:1: parse: "(Add (Var \"x\") (Num 1) (Num 2))": Add takes 2 operands, found 3
 
 # ---
 # A malformed egglog term is an error.
 (parse "i64" "(Neg (Num x))")
 
-# expect error: parse: "(Neg (Num x))": bad Num literal 'x'
+# expect error: 2:1: parse: "(Neg (Num x))": bad Num literal 'x'
