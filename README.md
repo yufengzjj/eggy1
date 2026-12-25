@@ -31,6 +31,13 @@ cd eggy1
 cargo install --path .   # the first build fetches and compiles egglog-experimental
 ```
 
+To install `tenon-mba` as well, which runs Tenon programs with the simplifier as a library,
+turn on the feature `tenon`:
+
+```bash
+cargo install --path . --features tenon
+```
+
 ## Usage
 
 ```
@@ -86,6 +93,31 @@ eggy1 --program my.tn -n u32 "expr"
 
 [docs/cli.md](docs/cli.md) lists the command line and the program items for common changes; the
 language is described in [Tenon's docs](https://github.com/tenon-pl/tenon/blob/master/docs/README.md) (in Chinese).
+
+## Running Tenon programs with `tenon-mba`
+
+`tenon-mba` runs a whole Tenon program, which reads the simplifier with `(import mba)`:
+
+```
+# prog.tn
+(import mba)
+mba.num_type = "u32"
+(def (simplified e) (parse num_type e) |> simplify |> main |> show)
+(print (simplified "(x ^ y) + 2*(x & y)"))   # (x + y), to stderr
+(simplified "x + (~y + 1)")                  # the program's value (x - y), to stdout
+```
+
+```bash
+tenon-mba prog.tn       # run a file
+tenon-mba -             # read the program from standard input
+tenon-mba -e "SOURCE"   # run a piece of source text
+tenon-mba repl          # interactive session; :q leaves it
+```
+
+Each item of a program is on a line of its own, `(import mba)` too. From the repository,
+without installing: `cargo run --features tenon --bin tenon-mba -- prog.tn`. The functions and
+variables of `mba` are described in [docs/mba/](docs/mba/) (in Chinese); `eggy1 --show-builtins`
+lists the functions.
 
 ## Benchmarks and fuzzing
 

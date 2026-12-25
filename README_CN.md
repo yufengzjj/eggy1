@@ -27,6 +27,12 @@ cd eggy1
 cargo install --path .   # 第一次构建会下载并编译 egglog-experimental
 ```
 
+`tenon-mba` 运行 Tenon 程序，把化简器当作库来用。要一起安装它，打开 feature `tenon`：
+
+```bash
+cargo install --path . --features tenon
+```
+
 ## 用法
 
 ```
@@ -67,6 +73,28 @@ eggy1 --program my.tn -n u32 "expr"
 ```
 
 命令行和常用改动的程序项见 [docs/cli.md](docs/cli.md)，语言见 [Tenon 的文档](https://github.com/tenon-pl/tenon/blob/master/docs/README.md)。
+
+## 用 `tenon-mba` 运行 Tenon 程序
+
+`tenon-mba` 运行一个完整的 Tenon 程序，程序用 `(import mba)` 读入化简库：
+
+```
+# prog.tn
+(import mba)
+mba.num_type = "u32"
+(def (simplified e) (parse num_type e) |> simplify |> main |> show)
+(print (simplified "(x ^ y) + 2*(x & y)"))   # (x + y)，写到 stderr
+(simplified "x + (~y + 1)")                  # 程序的值 (x - y)，写到 stdout
+```
+
+```bash
+tenon-mba prog.tn       # 运行一个文件
+tenon-mba -             # 从标准输入读程序
+tenon-mba -e "SOURCE"   # 运行一段源代码
+tenon-mba repl          # 交互式运行，:q 退出
+```
+
+程序的每一项各占一行，`(import mba)` 也是。不安装、直接在仓库里运行：`cargo run --features tenon --bin tenon-mba -- prog.tn`。`mba` 的函数和变量见 [docs/mba/](docs/mba/)，`eggy1 --show-builtins` 列出函数。
 
 ## Benchmark 与 fuzz
 
