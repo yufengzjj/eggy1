@@ -1502,7 +1502,7 @@ dependencies = [
 [[package]]
 name = "tenon-lang"
 version = "0.2.0"
-source = "git+https://github.com/tenon-pl/tenon.git?rev=95def1c0c2dab3828e0d4352048e70354e4acf26#95def1c0c2dab3828e0d4352048e70354e4acf26"
+source = "git+https://github.com/tenon-pl/tenon.git?rev=c831eb9d462d596b4caba9453f97be5aff372b22#c831eb9d462d596b4caba9453f97be5aff372b22"
 dependencies = [
  "rustc-hash",
  "rustyline",
@@ -1512,7 +1512,7 @@ dependencies = [
 [[package]]
 name = "tenon-py"
 version = "0.2.0"
-source = "git+https://github.com/tenon-pl/tenon.git?rev=95def1c0c2dab3828e0d4352048e70354e4acf26#95def1c0c2dab3828e0d4352048e70354e4acf26"
+source = "git+https://github.com/tenon-pl/tenon.git?rev=c831eb9d462d596b4caba9453f97be5aff372b22#c831eb9d462d596b4caba9453f97be5aff372b22"
 dependencies = [
  "pyo3",
  "tenon-lang",
@@ -1522,7 +1522,7 @@ dependencies = [
 [[package]]
 name = "tenon-rust"
 version = "0.2.0"
-source = "git+https://github.com/tenon-pl/tenon.git?rev=95def1c0c2dab3828e0d4352048e70354e4acf26#95def1c0c2dab3828e0d4352048e70354e4acf26"
+source = "git+https://github.com/tenon-pl/tenon.git?rev=c831eb9d462d596b4caba9453f97be5aff372b22#c831eb9d462d596b4caba9453f97be5aff372b22"
 dependencies = [
  "rustc-hash",
  "serde_json",
@@ -1533,7 +1533,7 @@ dependencies = [
 [[package]]
 name = "tenon-std"
 version = "0.2.0"
-source = "git+https://github.com/tenon-pl/tenon.git?rev=95def1c0c2dab3828e0d4352048e70354e4acf26#95def1c0c2dab3828e0d4352048e70354e4acf26"
+source = "git+https://github.com/tenon-pl/tenon.git?rev=c831eb9d462d596b4caba9453f97be5aff372b22#c831eb9d462d596b4caba9453f97be5aff372b22"
 dependencies = [
  "libm",
  "tenon-lang",

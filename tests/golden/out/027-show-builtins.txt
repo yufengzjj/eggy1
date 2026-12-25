@@ -97,6 +97,10 @@ eggy1 --show-builtins
 # 1 when r and x are values that are equal, as in (same (index 0 r) (index 0)); else 0.
 (extern @pure (pipe.same r:a? x:a?) num where a: eq)
 
+# --- module std.flow (the language, which every program opens)
+# defined by def:
+@export @junction (flow.apply step:a->b x:a) b
+
 # --- module std.num (the language, which every program opens)
 # Integers from -2^63 to 2^63 - 1, two's complement.
 (foreign num word)
@@ -565,6 +569,12 @@ eggy1 --show-builtins
 (extern @pure (text.parse s:text) num?)
 # The f64 nearest to the decimal number s writes, or its inf, infinity or nan in any case; none for any other text.
 (extern @pure (text.parse_f64 s:text) f64?)
+# The integer x in hexadecimal, lower case, without 0x, - before a negative one.
+(extern @pure (text.hex x:a) text where a: bitwise + number)
+# The integer x in binary, without a prefix, - before a negative one.
+(extern @pure (text.bin x:a) text where a: bitwise + number)
+# rounded, halves away from 0; inf, -inf, nan.
+(extern @pure (text.fixed digits:num x:f64) text)
 
 # --- module std.dict (the language, which (import "std.dict") reads)
 # Maps from keys of k to values of v, each key once, in ascending key order; written {a: 1, b: 2}.

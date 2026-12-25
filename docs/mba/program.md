@@ -9,7 +9,7 @@ eggy1 是 Tenon 的一个宿主：它登记化简库（模块 `mba`、`term`）�
 
 **`mba.tn` 是库**（模块 `mba`）：只有定义（全局变量和它们的默认值、`def`、化简库内置函数的 `extern` 声明），没有要执行的语句。它定义的 `(def (simplify g:[term]) g |> check_limits |> pipeline |> (if !(any 1) g id) |> settle)` 是一次化简：先 `check_limits`，再 `pipeline`，`pipeline` 给出空列表时用 `g`，最后 `settle` 记下统计。`repeat`、`repeat_then`、`main`、`on_main`、`all_of` 也在 `mba` 里（《[化简库的内置函数](builtins.md)》 第 3 节）。
 
-**`mba` 的接点**：`mba.tn` 写的接点和转换就是《[求值](https://github.com/tenon-pl/tenon/blob/master/docs/evaluation.md#choosing)》 第 3.2 节的那一组（`apply`、`map`、`each`、`keep_some`、`@convert some`、`one`；`tests/lang/imports/flow.tn` 是同样一组），所以导入 `mba` 的程序不再写它们（再写 `@junction apply` 报 `@junction apply and apply both ...`，《[函数定义](https://github.com/tenon-pl/tenon/blob/master/docs/functions.md#junction-defs)》 第 10 节）。`mba` 不给 `X?` 写接点：要第一个元素上的值写 `case` 或 `(on_main D f)`（第一个元素上的 `f`，列表为空时 `D`）。
+**`mba` 的接点**：`mba.tn` 写的接点和转换就是《[求值](https://github.com/tenon-pl/tenon/blob/master/docs/evaluation.md#choosing)》 第 3.2 节的那一组（`apply`、`map`、`each`、`keep_some`、`@convert some`、`one`；`tests/lang/imports/flow.tn` 是同样一组），所以导入 `mba` 的程序不用再写它们。程序自己写的接点（如 `@junction apply`）先于 `mba` 的，`mba` 的先于每个程序都打开的 `std.flow` 的 `apply`（《[函数定义](https://github.com/tenon-pl/tenon/blob/master/docs/functions.md#junction-defs)》 第 10 节）。`mba` 不给 `X?` 写接点：要第一个元素上的值写 `case` 或 `(on_main D f)`（第一个元素上的 `f`，列表为空时 `D`）。
 
 <a id="run"></a>
 ## 2. tenon
