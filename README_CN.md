@@ -72,7 +72,7 @@ mba.use_relate = 0                 # 关掉一个内部 pass
 eggy1 --program my.tn -n u32 "expr"
 ```
 
-命令行和常用改动的程序项见 [docs/cli.md](docs/cli.md)，语言见 [Tenon 的文档](https://github.com/tenon-pl/tenon/blob/master/docs/README.md)。
+命令行和常用改动的程序项见 [docs/cli.md](docs/cli.md)，语言见 [Tenon 的文档](https://tenon-pl.github.io/tenon/)。
 
 ## 用 `tenon-mba` 运行 Tenon 程序
 

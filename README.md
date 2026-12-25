@@ -92,7 +92,7 @@ eggy1 --program my.tn -n u32 "expr"
 ```
 
 [docs/cli.md](docs/cli.md) lists the command line and the program items for common changes; the
-language is described in [Tenon's docs](https://github.com/tenon-pl/tenon/blob/master/docs/README.md) (in Chinese).
+language is described in [Tenon's docs](https://tenon-pl.github.io/tenon/).
 
 ## Running Tenon programs with `tenon-mba`
 
